@@ -17,6 +17,18 @@ namespace OpenNFS.Server.Internal.V41
     {
         private const string OpaqueFileSystemIdSeed = "opennfs-opaque-identity";
 
+        /// <summary>RFC 7862 Section 12.2.1: clone_blksize, the CLONE alignment (NFSv4.2 only).</summary>
+        internal const int CloneBlockSizeAttributeId = 77;
+
+        /// <summary>RFC 7862 Section 12.2.2: space_freed, the space a REMOVE of the object would free (NFSv4.2 only).</summary>
+        internal const int SpaceFreedAttributeId = 78;
+
+        /// <summary>RFC 7862 Section 12.2.3: change_attr_type, how the change attribute behaves (NFSv4.2 only).</summary>
+        internal const int ChangeAttributeTypeAttributeId = 79;
+
+        /// <summary>RFC 7862 Section 12.2.3: NFS4_CHANGE_TYPE_IS_UNDEFINED, no promise beyond RFC 8881 Section 5.8.1.4.</summary>
+        internal const uint ChangeTypeIsUndefined = 4U;
+
         private const uint MaximumLinkCount = 1024U;
         private const uint MaximumNameLength = 255U;
 
@@ -73,9 +85,29 @@ namespace OpenNFS.Server.Internal.V41
 
         internal static int[] GetSupportedAttributeIds(NfsServerCapabilities capabilities)
         {
+            return GetSupportedAttributeIds(capabilities, 1U);
+        }
+
+        /// <summary>
+        /// The attributes supported_attrs reports for a COMPOUND of the given minor version. Minor version 2 adds the RFC 7862
+        /// Section 12.2 attributes the server can answer truthfully: space_freed and change_attr_type always, clone_blksize only
+        /// when the host implements CLONE. sec_label (Labeled NFS, RFC 7862 Section 9) is not offered.
+        /// </summary>
+        internal static int[] GetSupportedAttributeIds(NfsServerCapabilities capabilities, uint minorVersion)
+        {
             ArgumentNullException.ThrowIfNull(capabilities);
 
             SortedSet<int> ids = new SortedSet<int>(_BaseSupportedAttributeIds);
+            if (minorVersion >= 2U)
+            {
+                ids.Add(SpaceFreedAttributeId);
+                ids.Add(ChangeAttributeTypeAttributeId);
+                if (capabilities.CopyClone is not null)
+                {
+                    ids.Add(CloneBlockSizeAttributeId);
+                }
+            }
+
             if (capabilities.Acls is not null)
             {
                 ids.Add((int)Nfs41Constants.FATTR4_ACL);
@@ -133,6 +165,16 @@ namespace OpenNFS.Server.Internal.V41
         /// </summary>
         internal static int[] GetExclusiveCreateAttributeIds(NfsServerCapabilities capabilities)
         {
+            return GetExclusiveCreateAttributeIds(capabilities, 1U);
+        }
+
+        /// <summary>
+        /// The EXCLUSIVE4_1 create attributes for a COMPOUND of the given minor version; minor version 2 adds no settable
+        /// attribute, so the set is the same.
+        /// </summary>
+        internal static int[] GetExclusiveCreateAttributeIds(NfsServerCapabilities capabilities, uint minorVersion)
+        {
+            _ = minorVersion;
             int[] settable = GetSettableAttributeIds(capabilities);
             List<int> result = new List<int>(settable.Length);
             for (int index = 0; index < settable.Length; index++)
@@ -223,7 +265,7 @@ namespace OpenNFS.Server.Internal.V41
                 }
             }
 
-            int[] supportedIds = GetSupportedAttributeIds(host.Capabilities);
+            int[] supportedIds = GetSupportedAttributeIds(host.Capabilities, options.MinorVersion);
             HashSet<int> supportedSet = new HashSet<int>(supportedIds);
             List<int> encodedIds = new List<int>(requestedIds.Count);
             for (int index = 0; index < requestedIds.Count; index++)
@@ -370,7 +412,7 @@ namespace OpenNFS.Server.Internal.V41
             switch (attributeId)
             {
                 case (int)Nfs41Constants.FATTR4_SUPPORTED_ATTRS:
-                    new fattr4_supported_attrs { Value = CreateBitmap(GetSupportedAttributeIds(capabilities)) }.WriteTo(writer);
+                    new fattr4_supported_attrs { Value = CreateBitmap(GetSupportedAttributeIds(capabilities, options.MinorVersion)) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_TYPE:
                     new fattr4_type { Value = MapPathKind(pathInfo.Kind) }.WriteTo(writer);
@@ -501,7 +543,20 @@ namespace OpenNFS.Server.Internal.V41
                     new fattr4_mounted_on_fileid { Value = CreateFileId(handle) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_SUPPATTR_EXCLCREAT:
-                    new fattr4_suppattr_exclcreat { Value = CreateBitmap(GetExclusiveCreateAttributeIds(capabilities)) }.WriteTo(writer);
+                    new fattr4_suppattr_exclcreat { Value = CreateBitmap(GetExclusiveCreateAttributeIds(capabilities, options.MinorVersion)) }.WriteTo(writer);
+                    break;
+                case CloneBlockSizeAttributeId:
+                    // RFC 7862 Section 12.2.1: the host clones any byte range, so there is no alignment beyond one byte.
+                    writer.WriteUInt32(1U);
+                    break;
+                case SpaceFreedAttributeId:
+                    // RFC 7862 Section 12.2.2: removing the object frees the space space_used reports for it.
+                    writer.WriteUInt64(pathInfo.Length);
+                    break;
+                case ChangeAttributeTypeAttributeId:
+                    // RFC 7862 Section 12.2.3: the change attribute is derived from ctime and size, which is neither a counter
+                    // nor strictly increasing, so the only truthful value is NFS4_CHANGE_TYPE_IS_UNDEFINED.
+                    writer.WriteUInt32(ChangeTypeIsUndefined);
                     break;
                 default:
                     throw new InvalidOperationException("Attempted to encode unsupported NFSv4.1 attribute id " + attributeId + ".");

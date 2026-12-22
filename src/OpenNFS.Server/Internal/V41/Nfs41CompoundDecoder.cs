@@ -18,6 +18,16 @@ namespace OpenNFS.Server.Internal.V41
         /// </summary>
         internal static Nfs41DecodedCompound? Decode(ReadOnlyMemory<byte> payload, uint maximumOperations)
         {
+            return Decode(payload, maximumOperations, null);
+        }
+
+        /// <summary>
+        /// Decodes the payload of minor version 1, or of the extension's minor version (RFC 7862 Section 15: the NFSv4.1
+        /// operations keep their numbers and arguments, the extension decodes the ones it adds). Returns null when even the
+        /// COMPOUND header cannot be decoded (GARBAGE_ARGS). Any other minor version is returned without operations.
+        /// </summary>
+        internal static Nfs41DecodedCompound? Decode(ReadOnlyMemory<byte> payload, uint maximumOperations, INfs41MinorVersionExtension? extension)
+        {
             int offset;
             byte[] tag;
             uint minorVersion;
@@ -40,7 +50,8 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             List<Nfs41DecodedOperation> operations = new List<Nfs41DecodedOperation>();
-            if (minorVersion != 1U)
+            bool extended = extension is not null && minorVersion == extension.MinorVersion;
+            if (minorVersion != 1U && !extended)
             {
                 return new Nfs41DecodedCompound(tag, minorVersion, count, operations);
             }
@@ -57,7 +68,8 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 uint opnum = new XdrReader(remaining).ReadUInt32();
-                if (!IsDefinedOperation(opnum))
+                bool extensionOperation = extended && extension!.DefinesOperation(opnum);
+                if (!IsDefinedOperation(opnum) && !extensionOperation)
                 {
                     operations.Add(new Nfs41DecodedOperation(nfs_opnum4.OP_ILLEGAL, null, nfsstat4.NFS4ERR_OP_ILLEGAL));
                     failed = true;
@@ -71,6 +83,24 @@ namespace OpenNFS.Server.Internal.V41
                     operations.Add(new Nfs41DecodedOperation((nfs_opnum4)opnum, null, nfsstat4.NFS4ERR_RESOURCE));
                     failed = true;
                     break;
+                }
+
+                if (extensionOperation)
+                {
+                    try
+                    {
+                        object extensionArguments = extension!.DecodeArguments(remaining, out int consumed);
+                        operations.Add(new Nfs41DecodedOperation((nfs_opnum4)opnum, null, nfsstat4.NFS4_OK, extensionArguments));
+                        offset += consumed;
+                        continue;
+                    }
+                    catch (XdrDataException)
+                    {
+                        // RFC 8881 Section 15.1.1.1, which NFSv4.2 keeps: undecodable arguments are NFS4ERR_BADXDR.
+                        operations.Add(new Nfs41DecodedOperation((nfs_opnum4)opnum, null, nfsstat4.NFS4ERR_BADXDR));
+                        failed = true;
+                        break;
+                    }
                 }
 
                 XdrReader reader = new XdrReader(remaining);

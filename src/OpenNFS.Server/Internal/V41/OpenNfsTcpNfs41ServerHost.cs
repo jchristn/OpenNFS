@@ -45,19 +45,27 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Nfs41CompoundService _Service;
         private readonly object _SyncRoot = new object();
         private readonly RpcServerConnectionOptions _ConnectionOptions;
+        private readonly string _ListenerName;
 
-        private OpenNfsTcpNfs41ServerHost(OpenNfsServerSettings settings, TcpListener listener, Nfs41CompoundService service)
+        private OpenNfsTcpNfs41ServerHost(
+            OpenNfsServerSettings settings,
+            TcpListener listener,
+            Nfs41CompoundService service,
+            string listenerName,
+            OpenNfsListeners listenerFlag,
+            bool runLeaseLoop)
         {
             _Listener = listener;
             _Service = service;
+            _ListenerName = listenerName;
             Nfs41ServerOptions options = service.Services.Options;
             _ConnectionOptions = settings.CreateConnectionOptions(
-                OpenNfsTelemetryNames.ListenerNfs41,
-                OpenNfsListeners.Nfs41,
+                listenerName,
+                listenerFlag,
                 ComputeIdleTimeout(options),
                 (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, (long)Math.Max(options.MaximumReadSize, options.MaximumWriteSize) + RpcServerLimits.RecordOverheadAllowance));
             _AcceptLoopTask = AcceptLoopAsync(_CancellationTokenSource.Token);
-            _LeaseLoopTask = RunLeaseLoopAsync(service, _CancellationTokenSource.Token);
+            _LeaseLoopTask = runLeaseLoop ? RunLeaseLoopAsync(service, _CancellationTokenSource.Token) : Task.CompletedTask;
         }
 
         /// <summary>
@@ -174,7 +182,7 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             _CancellationTokenSource.Dispose();
-            OpenNfsServerInstrumentation.ListenerStopped(OpenNfsTelemetryNames.ListenerNfs41);
+            OpenNfsServerInstrumentation.ListenerStopped(_ListenerName);
         }
 
         internal static Nfs41ServerOptions CreateOptions(
@@ -215,12 +223,37 @@ namespace OpenNFS.Server.Internal.V41
                 throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4.1 listener port must be between 0 and 65535.");
             }
 
-            IPAddress bindAddress = ResolveBindAddress(listenerAddress);
             Nfs41CompoundService service = new Nfs41CompoundService(new Nfs41OperationServices(server, options, utcNow));
+            return Start(server, service, OpenNfsTelemetryNames.ListenerNfs41, OpenNfsListeners.Nfs41, listenerAddress, nfsPort, true);
+        }
+
+        /// <summary>
+        /// Starts a listener over an existing dispatcher, so listeners for different minor versions (the NFSv4.1 port and the
+        /// NFSv4.2 port) share one set of client IDs, sessions and state. Exactly one of the listeners sharing services should
+        /// run the lease sweep.
+        /// </summary>
+        internal static OpenNfsTcpNfs41ServerHost Start(
+            OpenNfsServer server,
+            Nfs41CompoundService service,
+            string listenerName,
+            OpenNfsListeners listenerFlag,
+            string? listenerAddress,
+            int nfsPort,
+            bool runLeaseLoop)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            ArgumentNullException.ThrowIfNull(service);
+            ArgumentException.ThrowIfNullOrWhiteSpace(listenerName);
+            if (nfsPort < 0 || nfsPort > 65535)
+            {
+                throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4 listener port must be between 0 and 65535.");
+            }
+
+            IPAddress bindAddress = ResolveBindAddress(listenerAddress);
             TcpListener listener = new TcpListener(bindAddress, nfsPort);
             listener.Start();
-            OpenNfsServerInstrumentation.ListenerStarted(OpenNfsTelemetryNames.ListenerNfs41);
-            return new OpenNfsTcpNfs41ServerHost(server.Settings, listener, service);
+            OpenNfsServerInstrumentation.ListenerStarted(listenerName);
+            return new OpenNfsTcpNfs41ServerHost(server.Settings, listener, service, listenerName, listenerFlag, runLeaseLoop);
         }
 
         internal static Nfs41RequestHandlerHost StartRequestHandler(
@@ -232,6 +265,14 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(options);
             Nfs41CompoundService service = new Nfs41CompoundService(new Nfs41OperationServices(server, options, utcNow));
             return new Nfs41RequestHandlerHost(service, CreateHandler(service));
+        }
+
+        internal static Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> CreateHandler(Nfs41CompoundService service)
+        {
+            ArgumentNullException.ThrowIfNull(service);
+            return (request, connectionIdentity, cancellationToken) => OpenNfsServerInstrumentation.InstrumentHandler(
+                (message, token) => service.DispatchAsync(message, connectionIdentity, token),
+                connectionIdentity)(request, cancellationToken);
         }
 
         internal static async Task RunLeaseLoopAsync(Nfs41CompoundService service, CancellationToken cancellationToken)
@@ -253,13 +294,6 @@ namespace OpenNFS.Server.Internal.V41
                     // A host failure while releasing an expired client's locks must not stop lease expiry.
                 }
             }
-        }
-
-        private static Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> CreateHandler(Nfs41CompoundService service)
-        {
-            return (request, connectionIdentity, cancellationToken) => OpenNfsServerInstrumentation.InstrumentHandler(
-                (message, token) => service.DispatchAsync(message, connectionIdentity, token),
-                connectionIdentity)(request, cancellationToken);
         }
 
         private static TimeSpan ComputeIdleTimeout(Nfs41ServerOptions options)

@@ -177,7 +177,7 @@ namespace OpenNFS.Server.Internal.V41
                     _Services.Host,
                     child,
                     arguments.attr_request,
-                    _Services.AttributeOptions,
+                    environment.AttributeOptions,
                     cancellationToken).ConfigureAwait(false);
                 if (encoded.Attributes is null)
                 {

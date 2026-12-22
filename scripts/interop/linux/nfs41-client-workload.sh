@@ -1,7 +1,8 @@
 #!/bin/sh
-# OpenNFS NFSv4.1 Linux kernel client workload.
+# OpenNFS NFSv4.1 (and NFSv4.2) Linux kernel client workload.
 #
-# Mounts SERVER:EXPORT with vers=4.1 and exercises ordinary file work. Prints one
+# Mounts SERVER:EXPORT with vers=4.1 (or OPENNFS_NFS_VERS, for example 4.2) and exercises ordinary file work;
+# with vers=4.2 it also runs fallocate, SEEK_DATA/SEEK_HOLE and copy_file_range (ALLOCATE, SEEK, COPY). Prints one
 # "STEP <name> OK" line per step and exits non-zero with "STEP <name> FAILED: <reason>"
 # on the first failure. Runs inside the OpenNFS Linux NFS client image in a
 # privileged container (needs python3, sha256sum, tar).
@@ -9,7 +10,7 @@
 # Usage: nfs41-client-workload.sh <server-host> <port> [export-path] [file-count]
 # Environment overrides: OPENNFS_SERVER_HOST, OPENNFS_SERVER_PORT, OPENNFS_EXPORT_PATH,
 # OPENNFS_FILE_COUNT (default 3000), OPENNFS_MOUNT_POINT (default /mnt/opennfs41),
-# OPENNFS_MOUNT_OPTIONS (extra options appended to the mount option list).
+# OPENNFS_MOUNT_OPTIONS (extra options appended to the mount option list), OPENNFS_NFS_VERS (default 4.1).
 
 set -u
 
@@ -19,6 +20,7 @@ EXPORT_PATH="${3:-${OPENNFS_EXPORT_PATH:-/}}"
 FILE_COUNT="${4:-${OPENNFS_FILE_COUNT:-3000}}"
 MNT="${OPENNFS_MOUNT_POINT:-/mnt/opennfs41}"
 EXTRA_OPTIONS="${OPENNFS_MOUNT_OPTIONS:-}"
+VERS="${OPENNFS_NFS_VERS:-4.1}"
 CURRENT_STEP="setup"
 MOUNTED=0
 
@@ -50,13 +52,13 @@ trap cleanup EXIT
 
 step mount
 mkdir -p "$MNT" || fail "cannot create mount point $MNT"
-OPTIONS="vers=4.1,proto=tcp,port=$SERVER_PORT,soft,timeo=50,retrans=2"
+OPTIONS="vers=$VERS,proto=tcp,port=$SERVER_PORT,soft,timeo=50,retrans=2"
 if [ -n "$EXTRA_OPTIONS" ]; then
     OPTIONS="$OPTIONS,$EXTRA_OPTIONS"
 fi
 mount -t nfs4 -o "$OPTIONS" "$SERVER_HOST:$EXPORT_PATH" "$MNT" || fail "mount -t nfs4 -o $OPTIONS $SERVER_HOST:$EXPORT_PATH failed"
 MOUNTED=1
-grep " $MNT " /proc/mounts | grep -q "vers=4.1" || fail "mount is not NFSv4.1: $(grep " $MNT " /proc/mounts)"
+grep " $MNT " /proc/mounts | grep -q "vers=$VERS" || fail "mount is not NFS vers=$VERS: $(grep " $MNT " /proc/mounts)"
 ok
 
 WORK="$MNT/onfs-v41-work-$$"
@@ -257,6 +259,52 @@ sync -f "$WORK" || fail "syncfs on the mount"
 COUNT=$(find "$WORK/tree" -type f | wc -l | tr -d ' ')
 [ "$COUNT" = "$FILE_COUNT" ] || fail "found $COUNT files, expected $FILE_COUNT"
 ok
+
+if [ "$VERS" = "4.2" ]; then
+step nfs42
+python3 - "$WORK" <<'PY' || fail "NFSv4.2 fallocate, SEEK_DATA/SEEK_HOLE and copy_file_range"
+import os, sys
+work = sys.argv[1]
+src = os.path.join(work, "v42-src.bin")
+dst = os.path.join(work, "v42-dst.bin")
+data = os.urandom(65536)
+with open(src, "wb") as f:
+    f.write(data)
+fd = os.open(src, os.O_RDWR)
+try:
+    # RFC 7862 15.1: fallocate past the end extends the file (ALLOCATE).
+    os.posix_fallocate(fd, 0, 131072)
+    if os.fstat(fd).st_size != 131072:
+        sys.exit("size after fallocate is %d, expected 131072" % os.fstat(fd).st_size)
+    # RFC 7862 15.11: SEEK for data at 0 finds 0; for a hole finds the end (no holes are reported).
+    if os.lseek(fd, 0, os.SEEK_DATA) != 0:
+        sys.exit("SEEK_DATA from 0 did not return 0")
+    hole = os.lseek(fd, 0, os.SEEK_HOLE)
+    if hole <= 0 or hole > 131072:
+        sys.exit("SEEK_HOLE returned %d" % hole)
+finally:
+    os.close(fd)
+with open(dst, "wb"):
+    pass
+s = os.open(src, os.O_RDONLY)
+d = os.open(dst, os.O_WRONLY)
+try:
+    # RFC 7862 15.2: copy_file_range between files of one NFSv4.2 server is a server-side COPY.
+    copied = 0
+    while copied < len(data):
+        n = os.copy_file_range(s, d, len(data) - copied, copied, copied)
+        if n <= 0:
+            sys.exit("copy_file_range returned %d at %d" % (n, copied))
+        copied += n
+finally:
+    os.close(s)
+    os.close(d)
+with open(dst, "rb") as f:
+    if f.read() != data:
+        sys.exit("copy_file_range destination differs from the source")
+PY
+ok
+fi
 
 step remove
 rm -rf "$WORK" || fail "rm -rf"

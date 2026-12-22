@@ -1,0 +1,56 @@
+# pynfs nfs4.1/testserver.py --minorversion=2 tests that are expected to fail against the OpenNFS NFSv4.2 listener.
+#
+# Same format as nfs41-expected-failures.txt: one test code per line, and text after '#' is the required reason.
+# A failure not listed here fails the run; a listed test that passes is reported so the entry can be removed.
+# Compared by the Touchstone case HardeningV42Suites.PynfsMinorVersion2. Minor version 2 runs the NFSv4.1
+# implementation (RFC 7862 Section 1.2), so the NFSv4.1 entries below apply unchanged.
+
+# Delegations. OpenNFS grants no delegations (RFC 8881 10.4 lets a server decline every delegation and
+# report OPEN_DELEGATE_NONE or OPEN_DELEGATE_NONE_EXT); these tests fail with "Could not get delegation".
+DELEG1   # no delegations are granted (RFC 8881 10.4)
+DELEG2   # no delegations are granted (RFC 8881 10.4)
+DELEG3   # no delegations are granted (RFC 8881 10.4)
+DELEG5   # no delegations are granted (RFC 8881 10.4)
+DELEG6   # no delegations are granted (RFC 8881 10.4)
+DELEG7   # no delegations are granted (RFC 8881 10.4)
+DELEG8   # no delegations are granted (RFC 8881 10.4)
+DELEG23  # no delegations are granted (RFC 8881 10.4)
+DELEG26  # no delegations are granted (RFC 8881 10.4)
+DELEG24  # needs FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754) outside NFSv4.1, and a delegation
+DELEG25  # needs FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754) outside NFSv4.1, and a delegation
+
+# Special files. The host file system interface has no way to create block devices, character devices,
+# sockets or FIFOs, so CREATE of NF4BLK, NF4CHR, NF4SOCK and NF4FIFO returns NFS4ERR_BADTYPE as RFC 8881
+# 18.4.3 requires for an unsupported type. pynfs builds tree/block, tree/char, tree/socket and tree/fifo
+# with --maketree; when that fails every test variant that uses one of them (suffix b, c, s, f) fails too.
+RNM1b    # CREATE NF4BLK is NFS4ERR_BADTYPE (RFC 8881 18.4.3): the host interface cannot create special files
+RNM1c    # CREATE NF4CHR is NFS4ERR_BADTYPE (RFC 8881 18.4.3): the host interface cannot create special files
+RNM1f    # CREATE NF4FIFO is NFS4ERR_BADTYPE (RFC 8881 18.4.3): the host interface cannot create special files
+RNM1s    # CREATE NF4SOCK is NFS4ERR_BADTYPE (RFC 8881 18.4.3): the host interface cannot create special files
+RNM2b    # uses tree/block, which could not be created (see RNM1b)
+RNM2c    # uses tree/char, which could not be created (see RNM1c)
+RNM2f    # uses tree/fifo, which could not be created (see RNM1f)
+RNM2s    # uses tree/socket, which could not be created (see RNM1s)
+RNM3b    # uses tree/block, which could not be created (see RNM1b)
+RNM3c    # uses tree/char, which could not be created (see RNM1c)
+RNM3f    # uses tree/fifo, which could not be created (see RNM1f)
+RNM3s    # uses tree/socket, which could not be created (see RNM1s)
+LKPP1b   # uses tree/block, which could not be created (see RNM1b)
+LKPP1c   # uses tree/char, which could not be created (see RNM1c)
+LKPP1f   # uses tree/fifo, which could not be created (see RNM1f)
+LKPP1s   # uses tree/socket, which could not be created (see RNM1s)
+PUTFH1b  # uses tree/block, which could not be created (see RNM1b)
+PUTFH1c  # uses tree/char, which could not be created (see RNM1c)
+PUTFH1f  # uses tree/fifo, which could not be created (see RNM1f)
+PUTFH1s  # uses tree/socket, which could not be created (see RNM1s)
+
+# Filehandles. IFileHandleProvider.ResolveAsync reports only found or not found, so a handle the provider does
+# not recognize is NFS4ERR_STALE (RFC 8881 15.1.2.7) rather than NFS4ERR_BADHANDLE; the NFSv4.0 server behaves
+# the same way. Handles that are empty or longer than NFS4_FHSIZE are NFS4ERR_BADHANDLE.
+PUTFH2   # an unrecognized 3-byte handle is NFS4ERR_STALE, not NFS4ERR_BADHANDLE (provider contract, RFC 8881 15.1.2.7)
+
+# CREATE_SESSION reply cache. RFC 8881 18.36.4 processes csa_sequence (phase 2) before it examines the channel
+# attributes (phase 4), so a CREATE_SESSION that fails with NFS4ERR_TOOSMALL has consumed its sequence ID and a
+# retry with the same csa_sequence is a replay that returns the cached NFS4ERR_TOOSMALL. pynfs (like the Linux
+# server, which checks the attributes first) expects the same csa_sequence to then succeed.
+CSESS29  # an NFS4ERR_TOOSMALL CREATE_SESSION consumes csa_sequence (RFC 8881 18.36.4 phase 2 precedes phase 4)
