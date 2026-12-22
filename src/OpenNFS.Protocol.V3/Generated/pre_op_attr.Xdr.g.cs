@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V3.Generated
                 case true:
                     value.attributes = wcc_attr.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union pre_op_attr has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

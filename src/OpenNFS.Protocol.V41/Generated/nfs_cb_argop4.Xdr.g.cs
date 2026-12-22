@@ -107,6 +107,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case 14:
                     value.opcbnotify_deviceid = CB_NOTIFY_DEVICEID4args.ReadFrom(reader);
                     break;
+                case 10044:
+                    break;
+                default:
+                    throw new XdrDataException("The union nfs_cb_argop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

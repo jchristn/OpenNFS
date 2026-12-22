@@ -17,7 +17,18 @@ namespace OpenNFS.Protocol.V41.Generated
         public static filelayout_hint_care4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (filelayout_hint_care4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 64:
+                case 128:
+                    return (filelayout_hint_care4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum filelayout_hint_care4.", position);
+            }
         }
     }
 }

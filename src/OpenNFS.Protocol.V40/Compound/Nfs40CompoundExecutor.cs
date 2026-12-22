@@ -125,7 +125,16 @@ namespace OpenNFS.Protocol.V40.Compound
             }
         }
 
-        internal async Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        internal Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(arguments, null, nfsstat4.NFS4_OK, cancellationToken);
+        }
+
+        internal async Task<COMPOUND4res> ExecuteAsync(
+            COMPOUND4args arguments,
+            nfs_resop4? decodeFailure,
+            nfsstat4 decodeFailureStatus,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,6 +185,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     overallStatus = operationResult.Status;
                     break;
                 }
+            }
+
+            if (overallStatus == nfsstat4.NFS4_OK && decodeFailure is not null)
+            {
+                // RFC 7530 Section 15.2.4: the operation that could not be decoded ends the COMPOUND with its error.
+                results.Add(decodeFailure);
+                overallStatus = decodeFailureStatus;
             }
 
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);

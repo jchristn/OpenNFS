@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V41.Generated
         public static layoutrecall_type4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (layoutrecall_type4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                    return (layoutrecall_type4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum layoutrecall_type4.", position);
+            }
         }
     }
 }

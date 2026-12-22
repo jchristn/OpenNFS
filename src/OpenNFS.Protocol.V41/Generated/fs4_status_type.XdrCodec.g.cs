@@ -17,7 +17,19 @@ namespace OpenNFS.Protocol.V41.Generated
         public static fs4_status_type Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (fs4_status_type)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                    return (fs4_status_type)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum fs4_status_type.", position);
+            }
         }
     }
 }

@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V3.Generated
                 case true:
                     value.obj_ctime = nfstime3.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union sattrguard3 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

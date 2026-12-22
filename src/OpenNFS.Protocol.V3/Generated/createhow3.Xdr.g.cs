@@ -49,6 +49,8 @@ namespace OpenNFS.Protocol.V3.Generated
                 case (createmode3)2:
                     value.verf = createverf3.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union createhow3 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

@@ -189,7 +189,7 @@ namespace OpenNFS.Server.Internal.V42
             return Nfs42WireTypeBridge.ToV42(innerResult);
         }
 
-        internal Nfs42SequenceOutcome ProcessSequence(SEQUENCE4args arguments, Nfs42OperationContext context)
+        internal Nfs42SequenceOutcome ProcessSequence(SEQUENCE4args arguments, Nfs42OperationContext context, uint declaredOperationCount)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             ArgumentNullException.ThrowIfNull(context);
@@ -198,6 +198,18 @@ namespace OpenNFS.Server.Internal.V42
             innerContext.CurrentSession = context.CurrentSession;
             Nfs41SequenceOutcome innerOutcome =
                 innerProcessor.ProcessSequence(Nfs42WireTypeBridge.ToV41(arguments), innerContext);
+            if (innerOutcome.State == Nfs41SlotState.Fresh
+                && innerOutcome.Session is not null
+                && declaredOperationCount > innerOutcome.Session.ForeChannelAttributes.MaximumOperations)
+            {
+                // RFC 8881 Section 18.46.3: a COMPOUND with more operations than the session's ca_maxoperations gets
+                // NFS4ERR_TOO_MANY_OPS from SEQUENCE. The slot is not consumed (a fresh evaluation only commits when its
+                // reply is recorded), so the client can resend with the same sequenceid.
+                return Nfs42SequenceOutcome.FromInner(Nfs41SequenceOutcome.Reject(
+                    Nfs41SlotState.BadSlot,
+                    new Nfs41Generated.SEQUENCE4res { sr_status = Nfs41Generated.nfsstat4.NFS4ERR_TOO_MANY_OPS }));
+            }
+
             context.CurrentSession = innerContext.CurrentSession;
             return Nfs42SequenceOutcome.FromInner(innerOutcome);
         }

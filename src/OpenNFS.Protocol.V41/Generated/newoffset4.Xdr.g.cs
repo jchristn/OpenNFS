@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case true:
                     value.no_offset = offset4.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union newoffset4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

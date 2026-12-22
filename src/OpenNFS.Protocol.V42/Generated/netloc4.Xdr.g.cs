@@ -53,6 +53,8 @@ namespace OpenNFS.Protocol.V42.Generated
                 case (netloc_type4)3:
                     value.nl_addr = netaddr4.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union netloc4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

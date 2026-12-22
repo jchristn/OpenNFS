@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V3.Generated
                 case true:
                     value.handle = nfs_fh3.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union post_op_fh3 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

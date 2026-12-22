@@ -65,6 +65,11 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (open_claim_type4)5:
                     value.oc_delegate_stateid = stateid4.ReadFrom(reader);
                     break;
+                case (open_claim_type4)4:
+                case (open_claim_type4)6:
+                    break;
+                default:
+                    throw new XdrDataException("The union open_claim4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

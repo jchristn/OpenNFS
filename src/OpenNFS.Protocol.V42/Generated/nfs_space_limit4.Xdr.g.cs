@@ -47,6 +47,8 @@ namespace OpenNFS.Protocol.V42.Generated
                 case (limit_by4)2:
                     value.mod_blocks = nfs_modified_limit4.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union nfs_space_limit4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

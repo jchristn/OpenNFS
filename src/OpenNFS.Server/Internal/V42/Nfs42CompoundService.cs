@@ -95,22 +95,21 @@ namespace OpenNFS.Server.Internal.V42
             string connectionIdentity,
             CancellationToken cancellationToken)
         {
-            COMPOUND4args arguments;
-            try
-            {
-                arguments = Nfs42CompoundPayloadCodec.ReadPayload(request.ProcedurePayload, COMPOUND4args.ReadFrom);
-            }
-            catch (XdrDataException)
+            // RFC 8881 Section 16.2.3 and Section 15.1.1.1: operations are decoded one at a time, so an undecodable operation
+            // gets NFS4ERR_BADXDR after the results of the operations before it; only an undecodable header is GARBAGE_ARGS.
+            Nfs42DecodedCompound? decoded = Nfs42CompoundDecoder.Decode(request.ProcedurePayload);
+            if (decoded is null)
             {
                 return RpcMessageFactory.CreateAcceptedReply(
                     xid: request.Header.xid,
                     status: accept_stat.GARBAGE_ARGS);
             }
 
+            COMPOUND4args arguments = decoded.Arguments;
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: (int)Math.Min(arguments.minorversion, int.MaxValue), cancellationToken));
             Nfs42OperationContext context = new Nfs42OperationContext(connectionIdentity);
-            COMPOUND4res response = await executor.ExecuteAsync(arguments, context, cancellationToken).ConfigureAwait(false);
+            COMPOUND4res response = await executor.ExecuteAsync(arguments, context, decoded.DeclaredOperationCount, decoded.DecodeFailure, decoded.DecodeFailureStatus, cancellationToken).ConfigureAwait(false);
             return Nfs42CompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, response);
         }
     }

@@ -53,6 +53,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (open_delegation_type4)3:
                     value.od_whynone = open_none_delegation4.ReadFrom(reader);
                     break;
+                case (open_delegation_type4)0:
+                    break;
+                default:
+                    throw new XdrDataException("The union open_delegation4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }
