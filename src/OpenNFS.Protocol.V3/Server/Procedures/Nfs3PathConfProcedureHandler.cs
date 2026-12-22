@@ -10,7 +10,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     internal sealed class Nfs3PathConfProcedureHandler : Nfs3ProcedureHandlerBase<PATHCONF3args, PATHCONF3res>
     {
         private const uint DefaultLinkMaximum = 1024;
-        private const uint DefaultNameMaximum = 255;
+        private const uint DefaultNameMaximum = Nfs3NameSupport.NameMaximum;
 
         private readonly OpenNfsServer _server;
 

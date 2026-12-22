@@ -51,6 +51,16 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOENT, currentDirectoryWcc);
             }
 
+            if (Nfs3NameSupport.IsTooLong(entryName))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_NAMETOOLONG, currentDirectoryWcc);
+            }
+
+            if (await Nfs3ReadOnlyExportSupport.IsReadOnlyAsync(_server, directoryResolution.Target!, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_ROFS, currentDirectoryWcc);
+            }
+
             createmode3 createMode = arguments.how?.mode ?? createmode3.UNCHECKED;
             bool failIfExists = createMode != createmode3.UNCHECKED;
 

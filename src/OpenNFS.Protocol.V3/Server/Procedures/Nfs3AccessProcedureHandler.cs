@@ -38,6 +38,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             uint requestedAccess = arguments.access?.Value ?? 0;
             uint grantedAccess =
                 requestedAccess & Nfs3MetadataResolver.GetSupportedAccessMask(resolution.PathInfo!.Kind);
+            if (await Nfs3ReadOnlyExportSupport.IsReadOnlyAsync(_server, resolution.Target!, cancellationToken).ConfigureAwait(false))
+            {
+                // RFC 1813 3.3.4: ACCESS reports the rights the server will grant, and a read-only export refuses
+                // every modifying operation with NFS3ERR_ROFS.
+                grantedAccess &= ~(uint)(Nfs3Constants.ACCESS3_MODIFY | Nfs3Constants.ACCESS3_EXTEND | Nfs3Constants.ACCESS3_DELETE);
+            }
 
             return new ACCESS3res
             {

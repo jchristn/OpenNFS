@@ -68,6 +68,16 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOENT, fileAttributes, currentLinkDirectoryWcc);
             }
 
+            if (Nfs3NameSupport.IsTooLong(entryName))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_NAMETOOLONG, fileAttributes, currentLinkDirectoryWcc);
+            }
+
+            if (await Nfs3ReadOnlyExportSupport.IsReadOnlyAsync(_server, linkDirectoryTarget, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_ROFS, fileAttributes, currentLinkDirectoryWcc);
+            }
+
             NfsPathInfo existingChildPathInfo =
                 await Nfs3DirectoryMutationSupport.LookupChildPathInfoAsync(
                     _server,
