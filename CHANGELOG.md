@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added: storage seam for multi-node and database-backed hosts
+
+All additions are opt-in; hosts that use none of them, including `LocalNfsFileSystem`, behave as before. See `docs/hosting-a-custom-filesystem.md`.
+
+- Caller context: every request passed to `INfsFileSystem`, the capability interfaces (`INfsLocking`, `INfsAttributeMutation`, `INfsAcls`, `INfsDelegations`, `INfsIdMapper`, `INfsSparse`, `INfsCopyClone`, and the new ones below), `INfsExportProvider`, `INfsMountAuthorization`, and `IFileHandleProvider` has a `Caller` property (`NfsCallerContext`): transport (`NfsTransportKind` TCP, UDP, or TLS), remote and local endpoints, RPC auth flavor (`NfsAuthFlavor`), the AUTH_SYS credential (`NfsAuthSysCredential`: machine name, uid, gid, auxiliary gids; RFC 5531 Appendix A), the RPCSEC_GSS principal and service (`NfsGssServiceLevel`), the TLS client certificate (null until RPC-over-TLS lands), NFS version and minor version, NFSv4.1+ session ID and client ID, and the call's cancellation token. It is captured once per RPC call on the NFSv3, MOUNT, NLM, NFSv4.0, and NFSv4.2 paths and is null for requests that do not come from a protocol call (and, for now, on the NFSv4.1 path). Each request type gained a constructor overload taking a trailing `NfsCallerContext? caller`. `RpcMessageEnvelope` gained a constructor taking an `RpcConnectionInfo` (new, in `OpenNFS.Rpc.Transport`) and a `Connection` property.
+- Opaque host identity: a file system that implements the new `INfsObjectIdentity` (`GetParentAsync`, `CheckExportMembershipAsync`, `RetainObjectAsync`, `ReleaseObjectAsync`) declares its source identifiers opaque. The library then never splits, combines, normalizes, or prefix-compares them: children come only from the host's lookup, create, and directory answers, `..` / `LOOKUPP` and the directory-into-itself `RENAME` check come from `GetParentAsync`, export membership from `CheckExportMembershipAsync`, and NFSv4.0 open, lock, and delegation state is keyed by the object's stable identity (the new `NfsPathInfo.Identity`, carried in `NfsFileHandleTarget.StableIdentity`). Open files survive renames of themselves and their parents, filehandles stay valid across renames, and a file removed while open stays readable through its filehandle until `CLOSE` (RFC 7530 sections 9 and 16.24). New request and response types: `NfsGetParentRequest`/`Response`, `NfsCheckExportMembershipRequest`/`Response`, `NfsObjectReferenceRequest`/`Response`. `OpenNfsServerSettings.ObjectIdentity` exposes the discovered capability.
+- Directory paging: a file system that implements the new `INfsDirectoryPaging` (`ReadDirectoryPageAsync`, with `NfsReadDirectoryPageRequest`, `NfsReadDirectoryPageResponse`, `NfsReadDirectoryPageStatus`, `NfsDirectoryPageEntry`) serves NFSv3 `READDIR` / `READDIRPLUS` (RFC 1813 3.3.16, 3.3.17) and NFSv4.0 `READDIR` (RFC 7530 16.24) one page at a time with host cookies and verifier passed through unchanged, `NFS4ERR_NOT_SAME` / `NFS3ERR_BAD_COOKIE` for a stale verifier, and `NFS4ERR_TOOSMALL` / `NFS3ERR_TOOSMALL` when no entry fits. `OpenNfsServerSettings.DirectoryPaging` exposes the discovered capability.
+
+### Fixed
+
+- NFSv4.0 `READDIR` returned cookies starting at 1. RFC 7530 16.24.4 reserves cookies 0, 1, and 2 ("MUST NOT be returned"). Entry cookies now start at 3, and a request with cookie 1 or 2 is refused with `NFS4ERR_BAD_COOKIE`.
+- NFSv4.0 `READDIR` answered a cookie verifier that no longer matched the directory with `NFS4ERR_BAD_COOKIE`; RFC 7530 16.24.4 requires `NFS4ERR_NOT_SAME`. The verifier of a listing host now depends only on the entry names, so writing to a file in the directory no longer invalidates a listing in progress.
+
+### Tests
+
+- New `NfsSeamSuites` (12 cases) over an in-memory opaque-identity reference file system (`Test.Shared/Infrastructure/OpaqueIdentityReferenceFileSystem.cs`): uid 1000 WRITE refused and uid 0 allowed by the host over `OpenNFS.Client` AUTH_SYS on NFSv3 and NFSv4.0; open state, a lock, and READ/WRITE through the open stateid across renames of the file and its parent; unlinked-while-open reads until `CLOSE`; NFSv3 filehandles, `.` and `..` across renames; 5,000-entry paged directories through `OpenNFS.Client`; reserved cookies, stale verifiers, and `NFS4ERR_TOOSMALL`; and the Linux kernel NFSv3 and NFSv4.0 clients in Docker (uid 1000 vs uid 0 writes, `ls` and `find` counts on 5,000 entries, a descriptor held across renames).
+
 ## v0.2.1
 
 This `v0.2.1` line is still an alpha baseline, not a stability or support claim. No public API signature or package dependency of `OpenNFS.Server` or `OpenNFS.Client` changed.
