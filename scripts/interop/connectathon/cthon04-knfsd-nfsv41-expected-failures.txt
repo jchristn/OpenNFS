@@ -1,0 +1,3 @@
+# Connectathon (cthon04) tests that are expected to fail against the Linux kernel NFS server (knfsd) over a Linux kernel vers=4.1 mount.
+# Harness self-check: this list shows which cthon04 failures come from the harness or the kernel rather than OpenNFS.
+# Same format as cthon04-nfsv41-expected-failures.txt. Compared by Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck.

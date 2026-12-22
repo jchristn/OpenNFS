@@ -60,23 +60,42 @@ namespace Test.Shared.Infrastructure
             }
         }
 
+        internal static Task<NfsV41PynfsRunResult> RunPynfsAsync(
+            NfsV41DockerTarget target,
+            IReadOnlyList<string> testSelection,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
+            return RunPynfsAsync(target, "nfs4.1", 1, "onfs-v41-pynfs-", testSelection, timeout, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs a pynfs test server suite: <paramref name="suiteDirectory"/> is <c>nfs4.0</c> or <c>nfs4.1</c>, and
+        /// <paramref name="minorVersion"/> the <c>--minorversion</c> passed to it. The container is named with
+        /// <paramref name="containerPrefix"/> and removed afterwards.
+        /// </summary>
         internal static async Task<NfsV41PynfsRunResult> RunPynfsAsync(
             NfsV41DockerTarget target,
+            string suiteDirectory,
+            int minorVersion,
+            string containerPrefix,
             IReadOnlyList<string> testSelection,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(testSelection);
+            ArgumentException.ThrowIfNullOrWhiteSpace(suiteDirectory);
+            ArgumentException.ThrowIfNullOrWhiteSpace(containerPrefix);
             await NfsV41DockerImages.EnsurePynfsAsync(cancellationToken).ConfigureAwait(false);
 
-            string containerName = "onfs-v41-pynfs-" + Guid.NewGuid().ToString("N");
+            string containerName = containerPrefix + Guid.NewGuid().ToString("N");
             List<string> words = new List<string>
             {
-                "cd", "nfs4.1", "&&", "python3", "testserver.py",
+                "cd", suiteDirectory, "&&", "python3", "testserver.py",
                 QuoteShell(target.ToPynfsUrl()),
                 "--maketree",
-                "--minorversion=1",
+                "--minorversion=" + minorVersion.ToString(CultureInfo.InvariantCulture),
                 "--security=sys",
                 "--jsonout=" + ContainerResultsPath,
             };

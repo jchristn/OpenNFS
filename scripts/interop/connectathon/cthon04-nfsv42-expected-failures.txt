@@ -1,0 +1,8 @@
+# Connectathon (cthon04) tests that are expected to fail against OpenNFS over a Linux kernel vers=4.2 mount.
+#
+# One test per line as <subset>/<test> (printed as "CTHON <subset>/<test> PASS|FAIL" by run-cthon04.sh); MOUNT is the
+# mount itself. Text after "#" is the reason and is required for every entry: name the specification section or the
+# missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
+# Compared by the Touchstone case Compliance-NFSv4-2.Cthon04AgainstOpenNfs.
+
+MOUNT             # the NFSv4.2 listener implements only the session operations, PUTFH, PUTROOTFH, SAVEFH, LOOKUP and the RFC 7862 operations; every other operation (GETATTR, OPEN, ...) is NFS4ERR_NOTSUPP, which RFC 7862 Section 13 and RFC 8881 Section 17 do not allow for REQUIRED operations, so the kernel cannot mount (known violation)

@@ -141,8 +141,13 @@ namespace Test.Shared.Infrastructure
 
         internal string Describe()
         {
+            return Describe("pynfs NFSv4.1");
+        }
+
+        internal string Describe(string label)
+        {
             StringBuilder builder = new StringBuilder();
-            builder.Append(CultureInfo.InvariantCulture, $"pynfs NFSv4.1: {Total} tests, {Passed} passed, {Failed} failed ({ExpectedFailures.Count} expected), {NotRun} not run.");
+            builder.Append(CultureInfo.InvariantCulture, $"{label}: {Total} tests, {Passed} passed, {Failed} failed ({ExpectedFailures.Count} expected), {NotRun} not run.");
             AppendList(builder, "Unexpected failures", UnexpectedFailures, includeMessages: true);
             AppendList(builder, "Expected failures", ExpectedFailures, includeMessages: false);
             AppendList(builder, "Listed as expected failures but passed (remove from the list)", UnexpectedPasses, includeMessages: false);

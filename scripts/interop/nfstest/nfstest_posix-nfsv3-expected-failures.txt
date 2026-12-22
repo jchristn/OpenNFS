@@ -1,0 +1,11 @@
+# NetApp nfstest_posix tests that are expected to fail against OpenNFS over a Linux kernel vers=3 mount.
+#
+# Same format as nfstest_posix-nfsv41-expected-failures.txt. Compared by Compliance-NFSv3.NfstestPosixAgainstOpenNfs.
+
+nfstest_posix/access   # ACCESS grants uid 1000 write to a mode 0555 file: LocalNfsFileSystem answers with the server process's own rights, not the caller's (RFC 1813 3.3.4: ACCESS reports the rights of the caller's credential); the OpenNFS process runs unprivileged and does not impersonate callers
+nfstest_posix/fstat    # a file created by uid 1000 reports st_uid 0: LocalNfsFileSystem creates files as the unprivileged server process, which cannot give them the caller's uid and gid, and reports uid 0
+nfstest_posix/lstat    # same as fstat
+nfstest_posix/stat     # same as fstat
+nfstest_posix/link     # fattr3 nlink stays 1 after LINK (Nfs3MetadataResolver ignores NfsPathInfo.LinkCount); RFC 1813 3.3.15: nlink should be one greater after LINK
+nfstest_posix/chmod    # st_ctime does not change after chmod(): the ctime OpenNFS reports for LocalNfsFileSystem files does not move on SETATTR of the mode (RFC 1813 2.5 fattr3 ctime is the time of the last attribute change)
+nfstest_posix/unlink   # close() after unlink of an open file gets ESTALE: the client's silly rename moves the file and the path-mapped handles of PersistentMappingHandleProvider go stale (handles that survive renames are another 0.3.0 item)

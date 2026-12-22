@@ -1,0 +1,4 @@
+# NetApp nfstest_lock tests that are expected to fail against OpenNFS over a Linux kernel vers=4.1 mount.
+#
+# Same format as nfstest_posix-nfsv41-expected-failures.txt. Compared by Compliance-NFSv4-1.NfstestLockAgainstOpenNfs.
+# None: all 14 tests pass.

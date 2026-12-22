@@ -1,0 +1,8 @@
+# NetApp nfstest_posix tests that are expected to fail against the Linux kernel NFS server (knfsd) over a Linux kernel
+# vers=4.1 mount. Harness self-check: shows which nfstest_posix failures come from the harness, the client or the
+# reference server rather than OpenNFS. Same format as nfstest_posix-nfsv41-expected-failures.txt. Compared by
+# Compliance-NFSv4-1.NfstestPosixAgainstKnfsdHarnessSelfCheck.
+
+nfstest_posix/link     # knfsd with a tmpfs export: the parent directory st_ctime the client sees after link() does not change (the client keeps the directory's cached attributes); a reference-peer behavior, not an OpenNFS one
+nfstest_posix/rmdir    # same as link, after rmdir()
+nfstest_posix/unlink   # same as link, after unlink()
