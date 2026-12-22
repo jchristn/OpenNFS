@@ -3388,6 +3388,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
+            if (childPathInfo.Kind == NfsPathKind.Directory
+                && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false))
+            {
+                // RFC 7530 13.1.4.10: removing a directory that is not empty is NFS4ERR_NOTEMPTY.
+                return CreateRemoveResult(nfsstat4.NFS4ERR_NOTEMPTY);
+            }
+
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
 
             try
