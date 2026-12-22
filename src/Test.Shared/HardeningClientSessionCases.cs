@@ -34,6 +34,7 @@ namespace Test.Shared
                 Case("V41StallHonoursCancellation", "NFSv4.1 EXCHANGE_ID to a server that never replies returns OperationCanceledException soon after the caller cancels", ExecuteV41StallCancellationAsync),
                 Case("V41ResetFailsFast", "NFSv4.1 EXCHANGE_ID answered by a connection reset fails at once with an IOException", ExecuteV41ResetAsync),
                 Case("V41GarbageRecordFailsFast", "NFSv4.1 EXCHANGE_ID answered by a record that is not an RPC message fails at once with an IOException", ExecuteV41GarbageAsync),
+                Case("V41CallTimeoutClosesConnectionAndReconnects", "An NFSv4.1 COMPOUND stalled mid-record fails with TimeoutException, the connection is closed, and the next call reconnects", ExecuteV41CallTimeoutAsync),
                 Case("V42StallHonoursCancellation", "The grouped NFSv4.2 path returns OperationCanceledException soon after the caller cancels a stalled EXCHANGE_ID", ExecuteV42StallCancellationAsync),
                 Case("V42WrongXidDuringSessionSetupIsDiscarded", "The grouped NFSv4.2 path discards a wrong-xid EXCHANGE_ID reply and completes session setup from the right one", ExecuteV42WrongXidAsync),
             };
