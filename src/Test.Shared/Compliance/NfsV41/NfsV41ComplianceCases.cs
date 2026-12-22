@@ -1,11 +1,10 @@
 namespace Test.Shared.Compliance
 {
-    using System;
     using System.Collections.Generic;
     using Touchstone.Core;
 
     /// <summary>
-    /// Compliance cases for NFS version 4.1 (RFC 8881, RFC 5662), in the suite <c>ComplianceProtocols.GetSuiteId(ComplianceProtocol.NfsV41)</c>.
+    /// Compliance cases for NFS version 4.1 (RFC 8881, RFC 5662), in the suite <c>Compliance-NFSv4-1</c>.
     /// </summary>
     internal static class NfsV41ComplianceCases
     {
@@ -15,7 +14,9 @@ namespace Test.Shared.Compliance
         /// <returns>The cases.</returns>
         internal static IReadOnlyList<TestCaseDescriptor> Create()
         {
-            return Array.Empty<TestCaseDescriptor>();
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+            cases.AddRange(NfsV41XdrComplianceCases.Create());
+            return cases;
         }
     }
 }
