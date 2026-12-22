@@ -17,6 +17,7 @@ namespace Test.Shared
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(ClusterStateStoreCases.CreateCases());
             cases.AddRange(ClusterStateV40Cases.CreateCases());
+            cases.AddRange(ClusterStateV41Cases.CreateCases());
             cases.AddRange(ClusterStateNlmCases.CreateCases());
             cases.AddRange(ClusterStateIdentityCases.CreateCases());
             cases.AddRange(ClusterStateInteropCases.CreateCases());

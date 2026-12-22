@@ -1,33 +1,38 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
-    using OpenNFS.Protocol.V41.Compound;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
 
+    /// <summary>
+    /// The NFSv4 program (100003, version 4) dispatcher for minor version 1: NULL and COMPOUND.
+    /// </summary>
     internal sealed class Nfs41CompoundService
     {
-        private readonly Nfs41CompoundExecutor executor;
+        private const uint AuthNoneFlavor = 0U;
+        private const uint AuthSysFlavor = 1U;
+        private const uint RpcSecGssFlavor = 6U;
 
-        internal Nfs41CompoundService(OpenNfsServer server, Nfs41SessionOperationProcessor sessionProcessor)
+        private readonly Nfs41CompoundExecutor _Executor;
+
+        internal Nfs41CompoundService(Nfs41OperationServices services)
         {
-            ArgumentNullException.ThrowIfNull(server);
-            ArgumentNullException.ThrowIfNull(sessionProcessor);
-
-            executor = new Nfs41CompoundExecutor(server, sessionProcessor);
+            ArgumentNullException.ThrowIfNull(services);
+            _Executor = new Nfs41CompoundExecutor(services);
         }
 
-        internal async Task<RpcMessageEnvelope> DispatchAsync(
-            RpcMessageEnvelope request,
-            string connectionIdentity,
-            CancellationToken cancellationToken)
+        internal Nfs41OperationServices Services => _Executor.Services;
+
+        internal async Task<RpcMessageEnvelope> DispatchAsync(RpcMessageEnvelope request, string connectionId, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(request);
-            ArgumentException.ThrowIfNullOrWhiteSpace(connectionIdentity);
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
             cancellationToken.ThrowIfCancellationRequested();
 
             rpc_msg_body? body = request.Header.body;
@@ -36,8 +41,8 @@ namespace OpenNFS.Server.Internal.V41
                 throw new ArgumentException("The NFSv4.1 COMPOUND service requires an ONC RPC call envelope.", nameof(request));
             }
 
-            call_body callBody = body.cbody;
-            if (callBody.rpcvers != RpcProtocolConstants.RpcVersion)
+            call_body call = body.cbody;
+            if (call.rpcvers != RpcProtocolConstants.RpcVersion)
             {
                 return RpcMessageFactory.CreateRejectedReply(
                     xid: request.Header.xid,
@@ -46,14 +51,12 @@ namespace OpenNFS.Server.Internal.V41
                     mismatchHighVersion: RpcProtocolConstants.RpcVersion);
             }
 
-            if (callBody.prog != (uint)NFS4_PROGRAM_Program.Program)
+            if (call.prog != (uint)NFS4_PROGRAM_Program.Program)
             {
-                return RpcMessageFactory.CreateAcceptedReply(
-                    xid: request.Header.xid,
-                    status: accept_stat.PROG_UNAVAIL);
+                return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.PROG_UNAVAIL);
             }
 
-            if (callBody.vers != (uint)NFS4_PROGRAM_Program.Version_NFS_V4)
+            if (call.vers != (uint)NFS4_PROGRAM_Program.Version_NFS_V4)
             {
                 return RpcMessageFactory.CreateAcceptedReply(
                     xid: request.Header.xid,
@@ -62,55 +65,129 @@ namespace OpenNFS.Server.Internal.V41
                     mismatchHighVersion: (uint)NFS4_PROGRAM_Program.Version_NFS_V4);
             }
 
-            switch (callBody.proc)
+            Nfs41RequestContext? context = CreateRequestContext(call, connectionId, request.ProcedurePayload.Length, out auth_stat authenticationStatus);
+            if (context is null)
+            {
+                return RpcMessageFactory.CreateRejectedReply(
+                    xid: request.Header.xid,
+                    status: reject_stat.AUTH_ERROR,
+                    authenticationStatus: authenticationStatus);
+            }
+
+            switch (call.proc)
             {
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_NULL:
-                    return HandleNull(request);
+                    if (request.ProcedurePayload.Length != 0)
+                    {
+                        return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.GARBAGE_ARGS);
+                    }
+
+                    return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.SUCCESS);
 
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_COMPOUND:
-                    return await HandleCompoundAsync(request, connectionIdentity, cancellationToken).ConfigureAwait(false);
+                    byte[]? reply;
+                    using (NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                        NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: 1, cancellationToken)))
+                    {
+                        reply = await _Executor.ExecuteAsync(request.ProcedurePayload, context, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
+                    if (reply is null)
+                    {
+                        return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.GARBAGE_ARGS);
+                    }
+
+                    return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.SUCCESS, procedurePayload: reply);
 
                 default:
-                    return RpcMessageFactory.CreateAcceptedReply(
-                        xid: request.Header.xid,
-                        status: accept_stat.PROC_UNAVAIL);
+                    return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.PROC_UNAVAIL);
             }
         }
 
-        private static RpcMessageEnvelope HandleNull(RpcMessageEnvelope request)
+        /// <summary>
+        /// Expires clients whose lease ran out (RFC 8881 8.3) and releases their host-held byte-range locks.
+        /// </summary>
+        internal async Task SweepLeasesAsync(CancellationToken cancellationToken)
         {
-            if (request.ProcedurePayload.Length != 0)
+            IReadOnlyList<Nfs41HostLockRelease> releases = _Executor.Services.State.ExpireLeases();
+            await FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+            await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
+            releases = _Executor.Services.State.DrainHostReleases();
+            if (releases.Count > 0)
             {
-                return RpcMessageFactory.CreateAcceptedReply(
-                    xid: request.Header.xid,
-                    status: accept_stat.GARBAGE_ARGS);
+                // Clients whose lease in the shared state store ended were removed by the flush.
+                await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
             }
 
-            return RpcMessageFactory.CreateAcceptedReply(
-                xid: request.Header.xid,
-                status: accept_stat.SUCCESS);
+            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<RpcMessageEnvelope> HandleCompoundAsync(
-            RpcMessageEnvelope request,
-            string connectionIdentity,
-            CancellationToken cancellationToken)
+        private async Task FlushStoreAsync(CancellationToken cancellationToken)
         {
-            COMPOUND4args arguments;
             try
             {
-                arguments = Nfs41ServerCompoundPayloadCodec.ReadPayload(request.ProcedurePayload, COMPOUND4args.ReadFrom);
+                await _Executor.Services.State.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (XdrDataException)
+            catch (InvalidOperationException)
             {
-                return RpcMessageFactory.CreateAcceptedReply(
-                    xid: request.Header.xid,
-                    status: accept_stat.GARBAGE_ARGS);
+                // A failed write to the shared state store must not fail the reply already produced; the next flush
+                // renews the client records, and removals are idempotent.
+            }
+        }
+
+        internal void ConnectionClosed(string connectionId)
+        {
+            _Executor.Services.State.ConnectionClosed(connectionId);
+        }
+
+        private static Nfs41RequestContext? CreateRequestContext(call_body call, string connectionId, int payloadSize, out auth_stat failure)
+        {
+            failure = auth_stat.AUTH_OK;
+            opaque_auth? credential = call.cred;
+            uint flavor = credential?.flavor is null ? AuthNoneFlavor : (uint)credential.flavor.Value;
+            int requestSize = payloadSize + 40 + (credential?.body?.Length ?? 0);
+            if (flavor == AuthNoneFlavor)
+            {
+                return new Nfs41RequestContext(connectionId, "none", flavor, null, null, requestSize);
             }
 
-            Nfs41OperationContext context = new Nfs41OperationContext(connectionIdentity);
-            COMPOUND4res response = await executor.ExecuteAsync(arguments, context, cancellationToken).ConfigureAwait(false);
-            return Nfs41ServerCompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, response);
+            if (flavor == AuthSysFlavor)
+            {
+                authsys_parms parameters;
+                try
+                {
+                    parameters = RpcAuthenticationCodec.ReadSystem(credential!);
+                }
+                catch (XdrDataException)
+                {
+                    failure = auth_stat.AUTH_BADCRED;
+                    return null;
+                }
+                catch (ArgumentException)
+                {
+                    failure = auth_stat.AUTH_BADCRED;
+                    return null;
+                }
+
+                return new Nfs41RequestContext(connectionId, "sys:" + parameters.uid.ToString(CultureInfo.InvariantCulture), flavor, parameters.uid, parameters.gid, requestSize);
+            }
+
+            // RPCSEC_GSS is not offered on the NFSv4.1 listener; SECINFO advertises AUTH_SYS and AUTH_NONE.
+            failure = flavor == RpcSecGssFlavor ? auth_stat.AUTH_TOOWEAK : auth_stat.AUTH_BADCRED;
+            return null;
+        }
+
+        private async Task ReleaseHostLocksAsync(CancellationToken cancellationToken)
+        {
+            await FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<Nfs41HostLockRelease> releases = _Executor.Services.State.DrainHostReleases();
+            if (releases.Count > 0)
+            {
+                await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
+            }
+
+            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }

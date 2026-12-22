@@ -66,6 +66,10 @@ namespace Sample.OpenNfsServer
                         MountPort = configuration.MountPort,
                         NfsPort = configuration.NfsPort,
                         Nfs40Port = configuration.Nfs40Port,
+                        EnableNfs41 = configuration.EnableNfs41,
+                        Nfs41Port = configuration.Nfs41Port,
+                        Nfs41LeaseTimeSeconds = configuration.Nfs41LeaseTimeSeconds,
+                        Nfs41GracePeriodSeconds = configuration.Nfs41GracePeriodSeconds,
                     });
 
                 using CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
@@ -84,6 +88,7 @@ namespace Sample.OpenNfsServer
                     + application.NfsPort
                     + " nfs40Port="
                     + application.Nfs40Port
+                    + (configuration.EnableNfs41 ? " nfs41Port=" + application.Nfs41Port : string.Empty)
                     + " exportPath="
                     + configuration.ExportPath
                     + " kerberos="

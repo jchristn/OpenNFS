@@ -37,10 +37,10 @@ namespace Test.Shared
                 {
                     Case("LinuxKernelClientMountsV3OnSinglePort", "The Linux kernel client mounts vers=3 through the single NFS port and reads a file", token => ExecuteSinglePortMountAsync("3", "3", 0, token), dockerSkip),
                     Case("LinuxKernelClientMountsV40OnSinglePort", "The Linux kernel client mounts vers=4.0 through the same single NFS port and reads a file", token => ExecuteSinglePortMountAsync("4.0", "4.0", 2, token), dockerSkip),
-                    Case("LinuxKernelClientV41ReachesV41HandlerOnSinglePort", "The Linux kernel client's vers=4.1 mount reaches the NFSv4.1 handler on the same single port (EXCHANGE_ID and CREATE_SESSION succeed there); it also reads a file once the NFSv4.1 server completes the kernel's mount sequence", token => ExecuteSinglePortMountAsync("4.1", "4.1", 4, token), dockerSkip),
+                    Case("LinuxKernelClientV41ReachesV41HandlerOnSinglePort", "The Linux kernel client mounts vers=4.1 through the same single NFS port and reads a file; only the NFSv4.1 handler served its COMPOUNDs (EXCHANGE_ID, CREATE_SESSION and RECLAIM_COMPLETE succeed there)", token => ExecuteSinglePortMountAsync("4.1", "4.1", 4, token), dockerSkip),
                     Case("LinuxKernelClientV42ReachesV42HandlerOnSinglePort", "The Linux kernel client's vers=4.2 mount reaches the NFSv4.2 handler on the same single port (EXCHANGE_ID and CREATE_SESSION succeed there); it also reads a file once the NFSv4.2 server completes the kernel's mount sequence", token => ExecuteSinglePortMountAsync("4.2", "4.2", 6, token), dockerSkip),
                     Case("LinuxKernelClientNegotiatesDownToV40", "With NFSv4.1 and 4.2 disabled, mount -o vers=4 negotiates down through NFS4ERR_MINOR_VERS_MISMATCH and lands on 4.0", token => ExecuteNegotiateDownAsync(enable41: false, expectedVersion: "4.0", portOffset: 8, token), dockerSkip),
-                    Case("LinuxKernelClientNegotiatesDownToV41", "With NFSv4.2 disabled, mount -o vers=4 is refused at minor version 2 and continues at 4.1 (EXCHANGE_ID and CREATE_SESSION succeed at minor version 1)", token => ExecuteNegotiateDownAsync(enable41: true, expectedVersion: "4.1", portOffset: 10, token), dockerSkip),
+                    Case("LinuxKernelClientNegotiatesDownToV41", "With NFSv4.2 disabled, mount -o vers=4 is refused at minor version 2, continues at 4.1 and completes the mount there", token => ExecuteNegotiateDownAsync(enable41: true, expectedVersion: "4.1", portOffset: 10, token), dockerSkip),
                     Case("LinuxKernelClientMountsWithXprtsecTls", "The Linux kernel client with tlshd mounts with -o xprtsec=tls and the server sees TLS 1.3 calls (RFC 9289)", token => ExecuteKernelTlsAsync(mutual: false, portOffset: 12, token), kernelTlsSkip),
                     Case("LinuxKernelClientMountsWithXprtsecMtls", "The Linux kernel client with tlshd mounts with -o xprtsec=mtls against a server that requires a client certificate", token => ExecuteKernelTlsAsync(mutual: true, portOffset: 14, token), kernelTlsSkip),
                 });
@@ -73,7 +73,13 @@ namespace Test.Shared
                 ? "vers=3,proto=tcp,mountproto=tcp,port=" + nfsPort.ToString(CultureInfo.InvariantCulture) + ",mountport=" + mountPort.ToString(CultureInfo.InvariantCulture) + ",nolock"
                 : "vers=" + version + ",proto=tcp,port=" + nfsPort.ToString(CultureInfo.InvariantCulture);
             using CompoundOperationRecorder recorder = new CompoundOperationRecorder();
-            if (version == "4.1" || version == "4.2")
+            if (version == "4.1")
+            {
+                await MountAndRequireMinorVersionAsync(options, 1, expectedVersion, recorder, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (version == "4.2")
             {
                 await MountOrRequireRoutingAsync(options, int.Parse(version.Substring(2), CultureInfo.InvariantCulture), expectedVersion, recorder, cancellationToken).ConfigureAwait(false);
                 return;
@@ -108,6 +114,26 @@ namespace Test.Shared
             }
         }
 
+        /// <summary>
+        /// Mounts and reads a file, then requires that the mount sequence ran on the handler for <paramref name="minorVersion"/>
+        /// only: EXCHANGE_ID, CREATE_SESSION and RECLAIM_COMPLETE (RFC 8881 18.51) succeeded there and no other minor version
+        /// handled anything.
+        /// </summary>
+        private static async Task MountAndRequireMinorVersionAsync(string options, int minorVersion, string expectedVersion, CompoundOperationRecorder recorder, CancellationToken cancellationToken)
+        {
+            await MountAndVerifyAsync(options, "/", expectedVersion, null, cancellationToken).ConfigureAwait(false);
+            bool completed = recorder.Saw(minorVersion, "EXCHANGE_ID", "NFS4_OK")
+                && recorder.Saw(minorVersion, "CREATE_SESSION", "NFS4_OK")
+                && recorder.Saw(minorVersion, "RECLAIM_COMPLETE", "NFS4_OK");
+            bool leaked = recorder.Operations.Any(entry => !entry.StartsWith(minorVersion.ToString(CultureInfo.InvariantCulture) + ":", StringComparison.Ordinal));
+            if (!completed || leaked)
+            {
+                throw new InvalidOperationException(
+                    "The mount completed, but not through the minor version " + minorVersion + " handler alone. Operations (minor:op:status): "
+                    + recorder.Describe());
+            }
+        }
+
         private static async Task ExecuteNegotiateDownAsync(bool enable41, string expectedVersion, int portOffset, CancellationToken cancellationToken)
         {
             int nfsPort = FirstPort + portOffset;
@@ -128,7 +154,7 @@ namespace Test.Shared
 
             // The kernel starts at 4.2; the refused minor version 2 must leave no trace in any handler.
             using CompoundOperationRecorder recorder = new CompoundOperationRecorder();
-            await MountOrRequireRoutingAsync(options, 1, expectedVersion, recorder, cancellationToken).ConfigureAwait(false);
+            await MountAndRequireMinorVersionAsync(options, 1, expectedVersion, recorder, cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task ExecuteKernelTlsAsync(bool mutual, int portOffset, CancellationToken cancellationToken)

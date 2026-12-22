@@ -110,6 +110,15 @@ namespace OpenNFS.TestServer
                 case "nfs40port":
                     SetPort(arguments, PortTarget.NfsV40);
                     return;
+                case "nfs41port":
+                    SetPort(arguments, PortTarget.NfsV41);
+                    return;
+                case "nfs41lease":
+                    SetSeconds(arguments, "NFSv4.1 lease seconds", 10, 3600, value => Configuration.Nfs41LeaseTimeSeconds = value, Configuration.Nfs41LeaseTimeSeconds);
+                    return;
+                case "nfs41grace":
+                    SetSeconds(arguments, "NFSv4.1 grace seconds", 0, 3600, value => Configuration.Nfs41GracePeriodSeconds = value, Configuration.Nfs41GracePeriodSeconds);
+                    return;
                 case "export":
                     SetExportPath(arguments);
                     return;
@@ -127,6 +136,9 @@ namespace OpenNFS.TestServer
                     return;
                 case "v40":
                     SetToggle(arguments, ToggleTarget.EnableNfsV40);
+                    return;
+                case "v41":
+                    SetToggle(arguments, ToggleTarget.EnableNfsV41);
                     return;
                 case "root":
                     Console.WriteLine(Configuration.RootPath);
@@ -182,11 +194,15 @@ namespace OpenNFS.TestServer
             WriteCommandLine("mountport [port]", "set the MOUNT v3 TCP port (0 allowed)", Configuration.MountPort.ToString(CultureInfo.InvariantCulture));
             WriteCommandLine("nfsport [port]", "set the NFSv3 TCP port (0 allowed)", Configuration.NfsPort.ToString(CultureInfo.InvariantCulture));
             WriteCommandLine("nfs40port [port]", "set the NFSv4.0 TCP port (0 allowed)", Configuration.Nfs40Port.ToString(CultureInfo.InvariantCulture));
+            WriteCommandLine("nfs41port [port]", "set the NFSv4.1 TCP port (0 allowed)", Configuration.Nfs41Port.ToString(CultureInfo.InvariantCulture));
+            WriteCommandLine("nfs41lease [seconds]", "set the NFSv4.1 lease time (10 to 3600)", Configuration.Nfs41LeaseTimeSeconds.ToString(CultureInfo.InvariantCulture));
+            WriteCommandLine("nfs41grace [seconds]", "set the NFSv4.1 grace period after start (0 to 3600)", Configuration.Nfs41GracePeriodSeconds.ToString(CultureInfo.InvariantCulture));
             WriteCommandLine("export [path]", "set the client-visible export path", Configuration.ExportPath);
             WriteCommandLine("readonly [on|off]", "toggle read-only export mode", FormatToggle(Configuration.ReadOnly));
             WriteCommandLine("denymounts [on|off]", "toggle explicit mount denial", FormatToggle(Configuration.DenyMounts));
             WriteCommandLine("v3 [on|off]", "enable or disable the NFSv3-era listener surface", FormatToggle(Configuration.EnableNfsV3));
             WriteCommandLine("v40 [on|off]", "enable or disable the NFSv4.0 listener surface", FormatToggle(Configuration.EnableNfsV40));
+            WriteCommandLine("v41 [on|off]", "enable or disable the NFSv4.1 (RFC 8881) listener", FormatToggle(Configuration.EnableNfsV41));
             WriteCommandLine("preserve [on|off]", "preserve the temporary backing store on exit", FormatToggle(Configuration.PreserveOnExit));
             Console.WriteLine();
             Console.WriteLine("Backing store helpers:");
@@ -224,12 +240,16 @@ namespace OpenNFS.TestServer
             Console.WriteLine("  Preserve root  : " + Configuration.PreserveOnExit);
             Console.WriteLine("  Enable NFSv3   : " + Configuration.EnableNfsV3);
             Console.WriteLine("  Enable NFSv4.0 : " + Configuration.EnableNfsV40);
+            Console.WriteLine("  Enable NFSv4.1 : " + Configuration.EnableNfsV41);
+            Console.WriteLine("  NFSv4.1 lease  : " + Configuration.Nfs41LeaseTimeSeconds.ToString(CultureInfo.InvariantCulture) + "s");
+            Console.WriteLine("  NFSv4.1 grace  : " + Configuration.Nfs41GracePeriodSeconds.ToString(CultureInfo.InvariantCulture) + "s");
 
             if (_application is null || !_application.IsRunning)
             {
                 Console.WriteLine("  Mount port     : " + Configuration.MountPort.ToString(CultureInfo.InvariantCulture) + " (configured)");
                 Console.WriteLine("  NFSv3 port     : " + Configuration.NfsPort.ToString(CultureInfo.InvariantCulture) + " (configured)");
                 Console.WriteLine("  NFSv4.0 port   : " + Configuration.Nfs40Port.ToString(CultureInfo.InvariantCulture) + " (configured)");
+                Console.WriteLine("  NFSv4.1 port   : " + Configuration.Nfs41Port.ToString(CultureInfo.InvariantCulture) + " (configured)");
                 Console.WriteLine("  Running        : false");
             }
             else
@@ -237,6 +257,7 @@ namespace OpenNFS.TestServer
                 Console.WriteLine("  Mount port     : " + _application.MountPort.ToString(CultureInfo.InvariantCulture) + " (bound)");
                 Console.WriteLine("  NFSv3 port     : " + _application.NfsPort.ToString(CultureInfo.InvariantCulture) + " (bound)");
                 Console.WriteLine("  NFSv4.0 port   : " + _application.Nfs40Port.ToString(CultureInfo.InvariantCulture) + " (bound)");
+                Console.WriteLine("  NFSv4.1 port   : " + _application.Nfs41Port.ToString(CultureInfo.InvariantCulture) + " (bound)");
                 Console.WriteLine("  Running        : true");
             }
 
@@ -265,6 +286,7 @@ namespace OpenNFS.TestServer
                 PortTarget.Mount => "MOUNT port",
                 PortTarget.NfsV3 => "NFSv3 port",
                 PortTarget.NfsV40 => "NFSv4.0 port",
+                PortTarget.NfsV41 => "NFSv4.1 port",
                 _ => "Port",
             };
 
@@ -273,6 +295,7 @@ namespace OpenNFS.TestServer
                 PortTarget.Mount => Configuration.MountPort,
                 PortTarget.NfsV3 => Configuration.NfsPort,
                 PortTarget.NfsV40 => Configuration.Nfs40Port,
+                PortTarget.NfsV41 => Configuration.Nfs41Port,
                 _ => 0,
             };
 
@@ -289,9 +312,30 @@ namespace OpenNFS.TestServer
                 case PortTarget.NfsV40:
                     Configuration.Nfs40Port = port;
                     break;
+                case PortTarget.NfsV41:
+                    Configuration.Nfs41Port = port;
+                    break;
             }
 
             Console.WriteLine("[OK] " + prompt + " set to " + port.ToString(CultureInfo.InvariantCulture) + ".");
+        }
+
+        private static void SetSeconds(IReadOnlyList<string> arguments, string name, int minimum, int maximum, Action<int> assign, int currentValue)
+        {
+            EnsureConfigurationCanChange();
+            string? text = arguments.Count > 1 ? arguments[1] : ReadValue(name + " [" + currentValue.ToString(CultureInfo.InvariantCulture) + "]");
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value < minimum || value > maximum)
+            {
+                throw new ArgumentOutOfRangeException(name, name + " must be between " + minimum.ToString(CultureInfo.InvariantCulture) + " and " + maximum.ToString(CultureInfo.InvariantCulture) + ".");
+            }
+
+            assign(value);
+            Console.WriteLine("[OK] " + name + " set to " + value.ToString(CultureInfo.InvariantCulture) + ".");
         }
 
         private static void SetExportPath(IReadOnlyList<string> arguments)
@@ -311,6 +355,7 @@ namespace OpenNFS.TestServer
                 ToggleTarget.PreserveOnExit => "Preserve-on-exit",
                 ToggleTarget.EnableNfsV3 => "Enable NFSv3",
                 ToggleTarget.EnableNfsV40 => "Enable NFSv4.0",
+                ToggleTarget.EnableNfsV41 => "Enable NFSv4.1",
                 _ => "Toggle",
             };
 
@@ -321,6 +366,7 @@ namespace OpenNFS.TestServer
                 ToggleTarget.PreserveOnExit => Configuration.PreserveOnExit,
                 ToggleTarget.EnableNfsV3 => Configuration.EnableNfsV3,
                 ToggleTarget.EnableNfsV40 => Configuration.EnableNfsV40,
+                ToggleTarget.EnableNfsV41 => Configuration.EnableNfsV41,
                 _ => false,
             };
 
@@ -342,6 +388,9 @@ namespace OpenNFS.TestServer
                     break;
                 case ToggleTarget.EnableNfsV40:
                     Configuration.EnableNfsV40 = value;
+                    break;
+                case ToggleTarget.EnableNfsV41:
+                    Configuration.EnableNfsV41 = value;
                     break;
             }
 
@@ -379,6 +428,10 @@ namespace OpenNFS.TestServer
                     MountPort = Configuration.MountPort,
                     NfsPort = Configuration.NfsPort,
                     Nfs40Port = Configuration.Nfs40Port,
+                    EnableNfs41 = Configuration.EnableNfsV41,
+                    Nfs41Port = Configuration.Nfs41Port,
+                    Nfs41LeaseTimeSeconds = Configuration.Nfs41LeaseTimeSeconds,
+                    Nfs41GracePeriodSeconds = Configuration.Nfs41GracePeriodSeconds,
                 });
 
             try
@@ -392,6 +445,7 @@ namespace OpenNFS.TestServer
                     + _application.NfsPort.ToString(CultureInfo.InvariantCulture)
                     + " nfs40Port="
                     + _application.Nfs40Port.ToString(CultureInfo.InvariantCulture)
+                    + (Configuration.EnableNfsV41 ? " nfs41Port=" + _application.Nfs41Port.ToString(CultureInfo.InvariantCulture) : string.Empty)
                     + " exportPath="
                     + Configuration.ExportPath
                     + " rootPath="

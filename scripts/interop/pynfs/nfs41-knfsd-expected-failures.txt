@@ -1,0 +1,8 @@
+# pynfs nfs4.1/testserver.py tests that are expected to fail against the Linux kernel NFS server (knfsd) in the
+# harness self-check (NfsV41DockerInteropCases.PynfsNfs41SuiteAgainstKnfsdHarnessSelfCheck).
+#
+# Same format as nfs41-expected-failures.txt. These are pynfs behaviors at --minorversion=1, not OpenNFS
+# results; they show the harness itself is sound.
+
+DELEG24  # requests FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754); knfsd does not offer it at minor version 1
+DELEG25  # requests FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754); knfsd does not offer it at minor version 1

@@ -35,7 +35,7 @@ requests, has a `Caller` property of type `NfsCallerContext` (namespace `OpenNFS
 | `CancellationToken` | Cancelled when the call is abandoned (for example the connection closes). |
 
 `Caller` is null when a request does not come from a protocol call: requests the host makes itself, export validation at
-startup, lease-expiry cleanup, and (for now) the NFSv4.1 protocol path. Treat null as "no client identity" and decide
+startup, and lease-expiry cleanup. Treat null as "no client identity" and decide
 what that means for your host; do not assume it means root.
 
 The context is captured once per RPC call. AUTH_SYS identities are asserted by the client, not verified; use

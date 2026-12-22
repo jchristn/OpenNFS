@@ -319,7 +319,16 @@ namespace OpenNFS.Server.FileSystems
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
-            throw new NotSupportedException("The built-in local filesystem does not currently support hard-link creation.");
+
+            RequireRepresentableEntryName(request.DestinationEntryName);
+            string linkPath = Path.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
+            if (!File.Exists(request.SourcePath))
+            {
+                throw new FileNotFoundException("The hard-link source does not exist or is not a file.", request.SourcePath);
+            }
+
+            LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);
+            return Task.FromResult(new NfsCreateHardLinkResponse(GetPathInfo(request.SourcePath), GetPathInfo(linkPath)));
         }
 
         /// <summary>
@@ -618,6 +627,14 @@ namespace OpenNFS.Server.FileSystems
         {
             if (!OperatingSystem.IsWindows())
             {
+                if (pathKind == NfsPathKind.SymbolicLink)
+                {
+                    // A symbolic link has no permission bits of its own on Linux (they are always 0777) and chmod
+                    // follows the link, so applying the mode would change the target or fail on a dangling link.
+                    // The mode is accepted and ignored, as Linux and its NFS server do.
+                    return;
+                }
+
                 File.SetUnixFileMode(sourcePath, (UnixFileMode)mode);
                 return;
             }
@@ -715,7 +732,10 @@ namespace OpenNFS.Server.FileSystems
                     CreateAccessTime(fileInfo),
                     CreateModificationTime(fileInfo),
                     CreateChangeTime(fileInfo),
-                    GetMode(fileInfo, isDirectory: false, isSymbolicLink: false));
+                    GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
+                {
+                    LinkCount = LocalNfsFileSystemHardLinks.TryGetLinkCount(sourcePath),
+                };
             }
 
             return new NfsPathInfo(sourcePath, NfsPathKind.Missing);
