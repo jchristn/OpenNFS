@@ -1166,6 +1166,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCreateResult(nameStatus);
             }
 
+            Nfs40SetAttributeUpdate? createAttributes = null;
+            if (HasRequestedAttributes(arguments.createattrs)
+                && !Nfs40AttributeEncoder.TryReadSettableAttributes(
+                    arguments.createattrs,
+                    includeIdentityAttributes: _server.Capabilities.IdMapper is not null,
+                    includeAclAttributes: _server.Capabilities.Acls is not null,
+                    includeMutationAttributes: _server.Capabilities.AttributeMutation is not null,
+                    out createAttributes,
+                    out nfsstat4 createAttributesStatus))
+            {
+                // RFC 7530 16.4.4: a read-only attribute in createattrs is NFS4ERR_INVAL, an unsupported one
+                // NFS4ERR_ATTRNOTSUPP.
+                return CreateCreateResult(createAttributesStatus);
+            }
+
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
             Nfs40CompoundResolvedHandle? createdHandle = null;
 
@@ -1296,6 +1311,31 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
             }
 
+            int[] appliedAttributeIds = Array.Empty<int>();
+            if (createAttributes is not null)
+            {
+                // RFC 7530 16.4.4: createattrs are set on the new object and attrset reports the ones that were. The
+                // mode of a symbolic link is not set: the host would follow the link.
+                Nfs40SetAttributeUpdate objectAttributes = createdHandle.PathInfo.Kind == NfsPathKind.SymbolicLink
+                    ? new Nfs40SetAttributeUpdate(
+                        createAttributes.HasAclUpdate ? createAttributes.AclEntries : null,
+                        createAttributes.Owner,
+                        createAttributes.OwnerGroup,
+                        null,
+                        null,
+                        null,
+                        null)
+                    : createAttributes;
+                (nfsstat4 attributeStatus, int[] attributeIds) =
+                    await ApplyCreateAttributesAsync(createdHandle, objectAttributes, existingFile: false, cancellationToken).ConfigureAwait(false);
+                if (attributeStatus != nfsstat4.NFS4_OK)
+                {
+                    return CreateCreateResult(attributeStatus);
+                }
+
+                appliedAttributeIds = attributeIds;
+            }
+
             NfsPathInfo afterDirectoryPathInfo =
                 await GetPathInfoAsync(refreshedDirectory.Target.SourcePath, cancellationToken).ConfigureAwait(false);
             state.SetCurrentHandle(createdHandle);
@@ -1304,7 +1344,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 new CREATE4resok
                 {
                     cinfo = Nfs40MutationSupport.CreateChangeInfo(beforeDirectoryPathInfo, afterDirectoryPathInfo),
-                    attrset = Nfs40MutationSupport.CreateEmptyAttributeSet(),
+                    attrset = appliedAttributeIds.Length == 0
+                        ? Nfs40MutationSupport.CreateEmptyAttributeSet()
+                        : Nfs40AttributeEncoder.CreateBitmap(appliedAttributeIds),
                 });
         }
 
@@ -2444,19 +2486,18 @@ namespace OpenNFS.Protocol.V40.Compound
                             }
 
                             Nfs40SetAttributeUpdate? createAttributes = null;
-                            if (HasRequestedAttributes(createHow.createattrs))
+                            if (HasRequestedAttributes(createHow.createattrs)
+                                && !Nfs40AttributeEncoder.TryReadSettableAttributes(
+                                    createHow.createattrs,
+                                    includeIdentityAttributes: _server.Capabilities.IdMapper is not null,
+                                    includeAclAttributes: _server.Capabilities.Acls is not null,
+                                    includeMutationAttributes: _server.Capabilities.AttributeMutation is not null,
+                                    out createAttributes,
+                                    out nfsstat4 createAttributesStatus))
                             {
-                                if (_server.Capabilities.AttributeMutation is null
-                                    || !Nfs40AttributeEncoder.TryReadSettableAttributes(
-                                        createHow.createattrs,
-                                        includeIdentityAttributes: false,
-                                        includeAclAttributes: false,
-                                        includeMutationAttributes: true,
-                                        out createAttributes,
-                                        out _))
-                                {
-                                    return CreateOpenResult(nfsstat4.NFS4ERR_ATTRNOTSUPP);
-                                }
+                                // RFC 7530 16.16.4: a read-only attribute in createattrs is NFS4ERR_INVAL, an
+                                // unsupported one NFS4ERR_ATTRNOTSUPP.
+                                return CreateOpenResult(createAttributesStatus);
                             }
 
                             NfsPathInfo childPathInfo =
@@ -4053,14 +4094,27 @@ namespace OpenNFS.Protocol.V40.Compound
             bool existingFile,
             CancellationToken cancellationToken)
         {
-            ulong? size = update.Size;
+            // RFC 7530 16.16.5: when an UNCHECKED4 create finds the file, createattrs are not used, except that a
+            // size of zero truncates it.
+            ulong? size = existingFile && update.Size != 0UL ? null : update.Size;
             uint? mode = existingFile ? null : update.Mode;
             DateTimeOffset? accessTimeUtc = existingFile ? null : update.AccessTimeUtc;
             DateTimeOffset? modificationTimeUtc = existingFile ? null : update.ModificationTimeUtc;
+            List<int> applied = new List<int>();
+            if (!existingFile)
+            {
+                nfsstat4 identityAndAclStatus =
+                    await ApplyIdentityAndAclAsync(openedHandle, update, applied, cancellationToken).ConfigureAwait(false);
+                if (identityAndAclStatus != nfsstat4.NFS4_OK)
+                {
+                    return (identityAndAclStatus, Array.Empty<int>());
+                }
+            }
 
             if (!size.HasValue && !mode.HasValue && !accessTimeUtc.HasValue && !modificationTimeUtc.HasValue)
             {
-                return (nfsstat4.NFS4_OK, Array.Empty<int>());
+                applied.Sort();
+                return (nfsstat4.NFS4_OK, applied.ToArray());
             }
 
             try
@@ -4084,7 +4138,6 @@ namespace OpenNFS.Protocol.V40.Compound
                 return (MapAttributeMutationException(exception), Array.Empty<int>());
             }
 
-            List<int> applied = new List<int>();
             if (size.HasValue)
             {
                 applied.Add((int)Nfs40Constants.FATTR4_SIZE);
@@ -4105,7 +4158,61 @@ namespace OpenNFS.Protocol.V40.Compound
                 applied.Add((int)Nfs40Constants.FATTR4_TIME_MODIFY_SET);
             }
 
+            applied.Sort();
             return (nfsstat4.NFS4_OK, applied.ToArray());
+        }
+
+        private async Task<nfsstat4> ApplyIdentityAndAclAsync(
+            Nfs40CompoundResolvedHandle handle,
+            Nfs40SetAttributeUpdate update,
+            List<int> appliedAttributeIds,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (update.HasAclUpdate)
+                {
+                    await _server.Capabilities.TrackedAcls!.SetAclAsync(
+                        new NfsSetAclRequest(
+                            handle.Target.SourcePath,
+                            handle.PathInfo.Kind,
+                            update.AclEntries,
+                            cancellationToken)).ConfigureAwait(false);
+                    appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_ACL);
+                }
+
+                if (update.HasIdentityUpdate)
+                {
+                    _ = await _server.Capabilities.TrackedIdMapper!.SetIdentityAsync(
+                        new NfsSetIdentityRequest(
+                            handle.Target.SourcePath,
+                            handle.PathInfo.Kind,
+                            update.Owner,
+                            update.OwnerGroup,
+                            cancellationToken)).ConfigureAwait(false);
+                    if (update.Owner is not null)
+                    {
+                        appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_OWNER);
+                    }
+
+                    if (update.OwnerGroup is not null)
+                    {
+                        appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_OWNER_GROUP);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                return update.HasIdentityUpdate
+                    ? Nfs40MutationSupport.MapIdentityException(exception)
+                    : Nfs40MutationSupport.MapAclException(exception);
+            }
+
+            return nfsstat4.NFS4_OK;
         }
 
         private static bool HasRequestedAttributes(fattr4? attributes)

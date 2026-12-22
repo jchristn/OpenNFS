@@ -122,14 +122,9 @@ CID4d    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for diff
 CID4e    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 
 # Attribute handling: unknown, write-only and read-only attributes in GETATTR, CREATE, OPEN and SETATTR get the wrong error (RFC 7530 5.2, 16.7.5, 16.16.5, 16.32.5); ACCESS reports bits that were not requested (16.1.5); change does not move on SETATTR (5.8.1.4); READDIR with write-only attributes or maxcount 16 fails.
-CR11     # attribute validation: Using read-only attr in CREATE should return NFS4ERR_INVAL, instead got NFS4_OK
-CR12     # attribute validation: Using unsupported attr acl in CREATE should return NFS4ERR_ATTRNOTSUPP, instead got NFS4_OK
-OPEN14   # attribute validation: Trying to OPEN with read-only attribute should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
 SATT14   # attribute validation: change attribute not affected by SETATTR(mode)
 SATT15   # attribute validation: consecutive SETATTR(mode)'s don't all change change attribute
 SATT18   # attribute validation: Changing size from 0 to 10 and owner to b'65534' using stateid=0 should return NFS4_OK, instead got NFS4ERR...
-SATT6d   # attribute validation: SETATTR the supported read-only attribute supported_attrs should return NFS4ERR_INVAL, instead got NFS4ERR_...
-SATT6r   # attribute validation: SETATTR the supported read-only attribute supported_attrs should return NFS4ERR_INVAL, instead got NFS4ERR_...
 
 # Missing current filehandle checks: OPEN_CONFIRM, OPEN_DOWNGRADE and CLOSE without a filehandle succeed (RFC 7530 15.2, NFS4ERR_NOFILEHANDLE), and OPEN_DOWNGRADE to a mode never opened is accepted (16.19.4).
 CLOSE7   # filehandle and downgrade checks: CLOSE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
@@ -145,6 +140,5 @@ LINK7    # see group comment: LINK with very long name should return NFS4ERR_NAM
 LOOK4    # see group comment: LOOKUP with very long component should return NFS4ERR_NAMETOOLONG, instead got NFS4ERR_NOENT
 LOOK6    # see group comment: LOOKUP object in a dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
 LOOK9    # see group comment: LOOKUP off of dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
-OPEN2    # see group comment: Attrs on recreate should be ignored: For size expected 32, got 16
 OPEN4    # see group comment: AttributeError: 'NFS4Client' object has no attribute 'fail_support'
 PUTFH2   # see group comment: PUTFH with bad filehandle='abc' should return NFS4ERR_BADHANDLE, instead got NFS4ERR_STALE

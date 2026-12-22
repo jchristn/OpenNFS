@@ -413,7 +413,9 @@ namespace OpenNFS.Protocol.V40.Compound
                             break;
 
                         default:
-                            errorStatus = nfsstat4.NFS4ERR_ATTRNOTSUPP;
+                            // RFC 7530 16.32.4 (and 16.4.4, 16.16.4 for createattrs): setting a read-only attribute
+                            // is NFS4ERR_INVAL; an attribute the server does not support is NFS4ERR_ATTRNOTSUPP.
+                            errorStatus = IsReadOnlyAttribute(attributeId) ? nfsstat4.NFS4ERR_INVAL : nfsstat4.NFS4ERR_ATTRNOTSUPP;
                             return false;
                     }
                 }
@@ -461,6 +463,31 @@ namespace OpenNFS.Protocol.V40.Compound
                 update = null;
                 return false;
             }
+        }
+
+        private static bool IsReadOnlyAttribute(int attributeId)
+        {
+            // RFC 7530 5.6 and 5.7: the NFSv4.0 attributes 0 to 55 are read-only except size, acl, archive, hidden,
+            // mimetype, mode, owner, owner_group, system, time_access_set, time_backup, time_create and
+            // time_modify_set.
+            if (attributeId < 0 || attributeId > (int)Nfs40Constants.FATTR4_MOUNTED_ON_FILEID)
+            {
+                return false;
+            }
+
+            return attributeId != (int)Nfs40Constants.FATTR4_SIZE
+                && attributeId != (int)Nfs40Constants.FATTR4_ACL
+                && attributeId != (int)Nfs40Constants.FATTR4_ARCHIVE
+                && attributeId != (int)Nfs40Constants.FATTR4_HIDDEN
+                && attributeId != (int)Nfs40Constants.FATTR4_MIMETYPE
+                && attributeId != (int)Nfs40Constants.FATTR4_MODE
+                && attributeId != (int)Nfs40Constants.FATTR4_OWNER
+                && attributeId != (int)Nfs40Constants.FATTR4_OWNER_GROUP
+                && attributeId != (int)Nfs40Constants.FATTR4_SYSTEM
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_ACCESS_SET
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_BACKUP
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_CREATE
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_MODIFY_SET;
         }
 
         private static DateTimeOffset ReadSetTime(settime4? value)
