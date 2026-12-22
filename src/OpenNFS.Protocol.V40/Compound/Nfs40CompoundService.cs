@@ -27,7 +27,13 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             ArgumentNullException.ThrowIfNull(server);
             _executor = new Nfs40CompoundExecutor(server, leaseWindow, gracePeriodDuration, utcNow);
+
+            // Lease expiry must not depend on another request arriving; the sweeper holds the executor weakly, so it stops
+            // once the listener that owns this service is gone.
+            Nfs40LeaseSweeper.Start(_executor);
         }
+
+        internal Nfs40CompoundExecutor Executor => _executor;
 
         internal bool IsGracePeriodActive()
         {
