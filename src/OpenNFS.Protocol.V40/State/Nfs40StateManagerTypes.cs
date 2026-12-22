@@ -302,6 +302,8 @@ namespace OpenNFS.Protocol.V40.State
 
         internal ClientRecord Client { get; }
 
+        internal Nfs40SeqidReplayEntry? LastReply { get; set; }
+
         internal uint NextExpectedSequenceId { get; set; } = 1U;
 
         internal byte[] OwnerBytes { get; }
@@ -326,6 +328,8 @@ namespace OpenNFS.Protocol.V40.State
         }
 
         internal ClientRecord Client { get; }
+
+        internal Nfs40SeqidReplayEntry? LastReply { get; set; }
 
         internal uint NextExpectedSequenceId { get; set; }
 

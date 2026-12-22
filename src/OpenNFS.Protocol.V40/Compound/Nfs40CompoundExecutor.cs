@@ -26,6 +26,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
         private readonly OpenNfsServer _server;
         private readonly Nfs40StateManager _stateManager;
+        private readonly Nfs40CompoundSeqidReplay _seqidReplay;
         private readonly Nfs40WriteStateTracker _writeState;
         private readonly Dictionary<string, Nfs40RetainedObject> _retainedObjects = new Dictionary<string, Nfs40RetainedObject>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _retainedObjectsGate = new SemaphoreSlim(1, 1);
@@ -46,6 +47,7 @@ namespace OpenNFS.Protocol.V40.Compound
             _server = server;
             _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
             server.Settings.RemovedFiles?.Register(_stateManager);
+            _seqidReplay = new Nfs40CompoundSeqidReplay(_stateManager);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
 
@@ -169,7 +171,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 Nfs40CompoundOperationResult operationResult;
                 try
                 {
-                    operationResult = await ExecuteOperationAsync(operations[index], state, cancellationToken).ConfigureAwait(false);
+                    nfs_argop4 operation = operations[index];
+                    operationResult = await _seqidReplay.ExecuteAsync(
+                        operation,
+                        state,
+                        () => ExecuteOperationAsync(operation, state, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {

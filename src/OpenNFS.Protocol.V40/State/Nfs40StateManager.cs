@@ -21,6 +21,7 @@ namespace OpenNFS.Protocol.V40.State
 
         private const int MaximumRememberedExpiredClients = 1024;
         private const int MaximumRememberedExpiredStateTokens = 8192;
+        private const int MaximumRememberedClosedStates = 4096;
 
         private readonly Func<DateTimeOffset> _utcNow;
         private readonly TimeSpan _gracePeriodDuration;
@@ -39,6 +40,8 @@ namespace OpenNFS.Protocol.V40.State
         private readonly Queue<ulong> _expiredClientIdOrder = new Queue<ulong>();
         private readonly HashSet<string> _expiredStateTokens = new HashSet<string>(StringComparer.Ordinal);
         private readonly Queue<string> _expiredStateTokenOrder = new Queue<string>();
+        private readonly Dictionary<string, OpenOwnerRecord> _closedStateOwners = new Dictionary<string, OpenOwnerRecord>(StringComparer.Ordinal);
+        private readonly Queue<string> _closedStateOrder = new Queue<string>();
         private readonly Dictionary<string, DelegationStateRecord> _delegationStatesByToken = new Dictionary<string, DelegationStateRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, OpenStateRecord> _statesByToken = new Dictionary<string, OpenStateRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, LockStateRecord> _lockStatesByToken = new Dictionary<string, LockStateRecord>(StringComparer.Ordinal);
@@ -313,6 +316,187 @@ namespace OpenNFS.Protocol.V40.State
 
                 record.LastRenewUtc = now;
                 return nfsstat4.NFS4_OK;
+            }
+        }
+
+        /// <summary>
+        /// Finds the open-owner or lock-owner whose seqid <paramref name="operation"/> uses (RFC 7530 9.1.3), with that
+        /// seqid; null for an operation without a seqid or an owner the server does not know.
+        /// </summary>
+        /// <param name="operation">The operation.</param>
+        /// <returns>The owner and seqid, or null.</returns>
+        internal Nfs40SeqidOwnerReference? FindSeqidOwner(nfs_argop4 operation)
+        {
+            ArgumentNullException.ThrowIfNull(operation);
+            lock (_syncRoot)
+            {
+                switch (operation.argop)
+                {
+                    case nfs_opnum4.OP_OPEN:
+                    {
+                        OPEN4args? arguments = operation.opopen;
+                        if (arguments?.seqid is null
+                            || arguments.owner?.clientid is null
+                            || arguments.owner.owner is null
+                            || !_clientsById.TryGetValue(arguments.owner.clientid.Value, out ClientRecord? client)
+                            || !client.OpenOwners.TryGetValue(Convert.ToHexString(arguments.owner.owner), out OpenOwnerRecord? owner))
+                        {
+                            return null;
+                        }
+
+                        return new Nfs40SeqidOwnerReference(owner, arguments.seqid.Value);
+                    }
+
+                    case nfs_opnum4.OP_OPEN_CONFIRM:
+                        return FindOpenSeqidOwnerUnlocked(operation.opopen_confirm?.open_stateid, operation.opopen_confirm?.seqid);
+
+                    case nfs_opnum4.OP_OPEN_DOWNGRADE:
+                        return FindOpenSeqidOwnerUnlocked(operation.opopen_downgrade?.open_stateid, operation.opopen_downgrade?.seqid);
+
+                    case nfs_opnum4.OP_CLOSE:
+                        return FindOpenSeqidOwnerUnlocked(operation.opclose?.open_stateid, operation.opclose?.seqid);
+
+                    case nfs_opnum4.OP_LOCK:
+                    {
+                        locker4? locker = operation.oplock?.locker;
+                        if (locker?.new_lock_owner == true)
+                        {
+                            return FindOpenSeqidOwnerUnlocked(locker.open_owner?.open_stateid, locker.open_owner?.open_seqid);
+                        }
+
+                        return FindLockSeqidOwnerUnlocked(locker?.lock_owner?.lock_stateid, locker?.lock_owner?.lock_seqid);
+                    }
+
+                    case nfs_opnum4.OP_LOCKU:
+                        return FindLockSeqidOwnerUnlocked(operation.oplocku?.lock_stateid, operation.oplocku?.seqid);
+
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// RFC 7530 9.1.9: the reply the owner last gave, when <paramref name="request"/> repeats that request with the
+        /// same seqid (the seqid just before the one the owner expects next).
+        /// </summary>
+        /// <param name="owner">The owner and the request's seqid.</param>
+        /// <param name="request">The encoded operation.</param>
+        /// <returns>The cached reply, or null.</returns>
+        internal object? FindSeqidReplay(Nfs40SeqidOwnerReference owner, byte[] request)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(request);
+            lock (_syncRoot)
+            {
+                Nfs40SeqidReplayEntry? entry = owner.LastReply;
+                if (entry is null
+                    || entry.SequenceId != owner.SequenceId
+                    || owner.NextExpectedSequenceId != unchecked(owner.SequenceId + 1U)
+                    || !BytesEqual(entry.Request, request)
+                    || !_clientsById.TryGetValue(owner.Client.ClientId, out ClientRecord? client)
+                    || !ReferenceEquals(client, owner.Client))
+                {
+                    return null;
+                }
+
+                return entry.Reply;
+            }
+        }
+
+        /// <summary>
+        /// Records the outcome of a seqid-bearing operation. RFC 7530 9.1.7: the client advances the seqid after every
+        /// result except NFS4ERR_STALE_CLIENTID, NFS4ERR_STALE_STATEID, NFS4ERR_BAD_STATEID, NFS4ERR_BAD_SEQID,
+        /// NFS4ERR_BADXDR, NFS4ERR_RESOURCE, NFS4ERR_NOFILEHANDLE and NFS4ERR_MOVED, so the server advances the owner's
+        /// seqid for any other error the operation returned without doing so, and keeps the reply for a replay (9.1.9).
+        /// </summary>
+        /// <param name="owner">The owner and the request's seqid.</param>
+        /// <param name="request">The encoded operation.</param>
+        /// <param name="status">The operation's status.</param>
+        /// <param name="reply">The reply to return to a replay.</param>
+        internal void RecordSeqidOutcome(Nfs40SeqidOwnerReference owner, byte[] request, nfsstat4 status, object reply)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(reply);
+            if (!AdvancesSequenceId(status))
+            {
+                return;
+            }
+
+            lock (_syncRoot)
+            {
+                if (owner.NextExpectedSequenceId == owner.SequenceId)
+                {
+                    owner.NextExpectedSequenceId = unchecked(owner.SequenceId + 1U);
+                }
+
+                if (owner.NextExpectedSequenceId == unchecked(owner.SequenceId + 1U))
+                {
+                    owner.LastReply = new Nfs40SeqidReplayEntry(owner.SequenceId, request, reply);
+                }
+            }
+        }
+
+        private static bool AdvancesSequenceId(nfsstat4 status)
+        {
+            switch (status)
+            {
+                case nfsstat4.NFS4ERR_STALE_CLIENTID:
+                case nfsstat4.NFS4ERR_STALE_STATEID:
+                case nfsstat4.NFS4ERR_BAD_STATEID:
+                case nfsstat4.NFS4ERR_BAD_SEQID:
+                case nfsstat4.NFS4ERR_BADXDR:
+                case nfsstat4.NFS4ERR_RESOURCE:
+                case nfsstat4.NFS4ERR_NOFILEHANDLE:
+                case nfsstat4.NFS4ERR_MOVED:
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        private Nfs40SeqidOwnerReference? FindOpenSeqidOwnerUnlocked(stateid4? stateId, seqid4? sequenceId)
+        {
+            if (sequenceId is null || stateId?.other is not { Length: 12 } tokenBytes)
+            {
+                return null;
+            }
+
+            string tokenKey = Convert.ToHexString(tokenBytes);
+            if (_statesByToken.TryGetValue(tokenKey, out OpenStateRecord? state))
+            {
+                return new Nfs40SeqidOwnerReference(state.Owner, sequenceId.Value);
+            }
+
+            return _closedStateOwners.TryGetValue(tokenKey, out OpenOwnerRecord? closedOwner)
+                ? new Nfs40SeqidOwnerReference(closedOwner, sequenceId.Value)
+                : null;
+        }
+
+        private Nfs40SeqidOwnerReference? FindLockSeqidOwnerUnlocked(stateid4? stateId, seqid4? sequenceId)
+        {
+            if (sequenceId is null
+                || stateId?.other is not { Length: 12 } tokenBytes
+                || !_lockStatesByToken.TryGetValue(Convert.ToHexString(tokenBytes), out LockStateRecord? state))
+            {
+                return null;
+            }
+
+            return new Nfs40SeqidOwnerReference(state.Owner, sequenceId.Value);
+        }
+
+        private void RememberClosedStateUnlocked(OpenStateRecord stateRecord)
+        {
+            // RFC 7530 9.1.9 and 9.10: a CLOSE is answered again from the open-owner's last reply, so the open-owner of a
+            // closed stateid stays findable for a while.
+            if (_closedStateOwners.TryAdd(stateRecord.TokenKey, stateRecord.Owner))
+            {
+                _closedStateOrder.Enqueue(stateRecord.TokenKey);
+                while (_closedStateOrder.Count > MaximumRememberedClosedStates)
+                {
+                    _closedStateOwners.Remove(_closedStateOrder.Dequeue());
+                }
             }
         }
 
@@ -960,6 +1144,7 @@ namespace OpenNFS.Protocol.V40.State
                 }
 
                 RemoveOpenStateUnlocked(stateRecord);
+                RememberClosedStateUnlocked(stateRecord);
 
                 return new Nfs40OpenStateTransitionResult(
                     nfsstat4.NFS4_OK,
