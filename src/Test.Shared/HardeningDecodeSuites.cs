@@ -47,6 +47,7 @@ namespace Test.Shared
                     Case("GssInitArgumentsAreValidated", "RPCSEC_GSS_INIT arguments that are not one rpc_gss_init_arg token are GARBAGE_ARGS (RFC 2203 Section 5.2.2, RFC 5531 Section 9)", HardeningDecodeGssCases.InitArgumentsAreValidatedAsync),
                     Case("FuzzGssCredentials", "Fuzzed RPCSEC_GSS credentials and bodies, against the call processor and the NFSv3 dispatcher, get only the replies RFC 2203 Section 5.3.3 allows and never SYSTEM_ERR", HardeningDecodeGssCases.FuzzCredentialsAsync),
                     Case("HostileArgumentsOverTcp", "Over a real TCP connection (single NFS port 46610), hostile NFSv3 and NFSv4.0 arguments get GARBAGE_ARGS, NFS4ERR_BADXDR, and OP_ILLEGAL, and the connection keeps answering", HardeningDecodeTcpCases.HostileArgumentsOverTcpAsync),
+                    Case("MalformedIntrinsicHandlesNameNothing", "A client-written intrinsic handle with an empty source path, a relative export path, or half a stable identity is NFS3ERR_STALE / NFS4ERR_STALE or BADHANDLE, never an exception (RFC 1813 Section 2.6, RFC 8881 Section 15.1.2.1)", HardeningDecodeHandleCases.MalformedIntrinsicHandlesNameNothingAsync),
                     Case("V4TrailingBytesAndBadHeaderAreGarbageArgs", "Bytes after the last declared operation, and a COMPOUND header that cannot be decoded, are GARBAGE_ARGS (RFC 5531 Section 9)", HardeningDecodeCompoundCases.TrailingBytesAndBadHeaderAreGarbageArgsAsync),
                 });
         }
