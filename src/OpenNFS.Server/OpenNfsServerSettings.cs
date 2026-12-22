@@ -132,6 +132,7 @@ namespace OpenNFS.Server
             InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
+            SpecialFiles = fileSystem as INfsSpecialFiles;
             ServerName = serverName;
             ListenerAddress = listenerAddress;
             ListenerPort = listenerPort;
@@ -254,6 +255,12 @@ namespace OpenNFS.Server
         /// implement <see cref="INfsDirectoryPaging"/> and directories are read whole.
         /// </summary>
         public INfsDirectoryPaging? DirectoryPaging { get; }
+
+        /// <summary>
+        /// Gets the special-file create contract of the configured file system, or <c>null</c> when the file system does not
+        /// implement <see cref="INfsSpecialFiles"/> and the server refuses to create named pipes, sockets and devices.
+        /// </summary>
+        public INfsSpecialFiles? SpecialFiles { get; }
 
         internal INfsObjectIdentity? InstrumentedObjectIdentity { get; }
 

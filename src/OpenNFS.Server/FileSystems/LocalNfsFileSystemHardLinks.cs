@@ -83,17 +83,17 @@ namespace OpenNFS.Server.FileSystems
         internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId)
         {
             ArgumentException.ThrowIfNullOrEmpty(path);
-            return TryStat(path, null, out linkCount, out fileId, out _);
+            return TryStat(path, null, out linkCount, out fileId, out _, out _);
         }
 
         /// <summary>
-        /// Reads the link count, the object's number and the status change time (st_ctime, which chmod, chown, link
-        /// and writes all advance) with one lstat call.
+        /// Reads the link count, the object's number, the status change time (st_ctime, which chmod, chown, link
+        /// and writes all advance) and st_mode (file type and permission bits) with one lstat call.
         /// </summary>
-        internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc)
+        internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc, out uint fileMode)
         {
             ArgumentException.ThrowIfNullOrEmpty(path);
-            return TryStat(path, null, out linkCount, out fileId, out changeTimeUtc);
+            return TryStat(path, null, out linkCount, out fileId, out changeTimeUtc, out fileMode);
         }
 
         /// <summary>
@@ -131,7 +131,7 @@ namespace OpenNFS.Server.FileSystems
         internal static bool TryReadStat(SafeFileHandle handle, out uint linkCount, out ulong fileId)
         {
             ArgumentNullException.ThrowIfNull(handle);
-            return TryStat(null, handle, out linkCount, out fileId, out _);
+            return TryStat(null, handle, out linkCount, out fileId, out _, out _);
         }
 
         /// <summary>
@@ -164,11 +164,12 @@ namespace OpenNFS.Server.FileSystems
             }
         }
 
-        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc)
+        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc, out uint fileMode)
         {
             linkCount = 0;
             fileId = 0;
             changeTimeUtc = DateTimeOffset.UnixEpoch;
+            fileMode = 0;
             if (OperatingSystem.IsWindows())
             {
                 return false;
@@ -198,6 +199,7 @@ namespace OpenNFS.Server.FileSystems
 
                     // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16, st_ino uint64.
                     // st_uid, st_gid and st_rdev follow, then st_atimespec at 32, st_mtimespec at 48, st_ctimespec at 64.
+                    fileMode = BitConverter.ToUInt16(buffer, 4);
                     linkCount = BitConverter.ToUInt16(buffer, 6);
                     fileId = MixFileId(BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
                     changeTimeUtc = ReadTimespec(buffer, MacOsChangeTimeOffset);
@@ -220,9 +222,11 @@ namespace OpenNFS.Server.FileSystems
                 if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
                 {
                     linkCount = (uint)Math.Min(BitConverter.ToUInt64(buffer, 16), uint.MaxValue);
+                    fileMode = BitConverter.ToUInt32(buffer, 24);
                 }
                 else if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
                 {
+                    fileMode = BitConverter.ToUInt32(buffer, 16);
                     linkCount = BitConverter.ToUInt32(buffer, 20);
                 }
                 else

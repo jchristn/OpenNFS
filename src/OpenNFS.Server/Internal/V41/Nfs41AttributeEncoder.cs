@@ -373,7 +373,7 @@ namespace OpenNFS.Server.Internal.V41
                     new fattr4_supported_attrs { Value = CreateBitmap(GetSupportedAttributeIds(capabilities)) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_TYPE:
-                    new fattr4_type { Value = MapPathKind(pathInfo.Kind) }.WriteTo(writer);
+                    new fattr4_type { Value = MapPathKind(pathInfo) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_FH_EXPIRE_TYPE:
                     // RFC 8881 5.8.1.3 and 4.2.3: FH4_PERSISTENT only when the handle provider keeps handles for the
@@ -586,9 +586,21 @@ namespace OpenNFS.Server.Internal.V41
             };
         }
 
-        private static nfs_ftype4 MapPathKind(NfsPathKind pathKind)
+        private static nfs_ftype4 MapPathKind(NfsPathInfo pathInfo)
         {
-            return pathKind switch
+            if (pathInfo.Kind == NfsPathKind.Other && pathInfo.SpecialFileKind.HasValue)
+            {
+                // RFC 8881 5.8.1.2: the type attribute of a named pipe, a socket or a device.
+                return pathInfo.SpecialFileKind.Value switch
+                {
+                    NfsSpecialFileKind.Fifo => nfs_ftype4.NF4FIFO,
+                    NfsSpecialFileKind.Socket => nfs_ftype4.NF4SOCK,
+                    NfsSpecialFileKind.CharacterDevice => nfs_ftype4.NF4CHR,
+                    _ => nfs_ftype4.NF4BLK,
+                };
+            }
+
+            return pathInfo.Kind switch
             {
                 NfsPathKind.Directory => nfs_ftype4.NF4DIR,
                 NfsPathKind.File => nfs_ftype4.NF4REG,
