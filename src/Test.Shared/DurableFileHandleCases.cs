@@ -41,7 +41,7 @@ namespace Test.Shared
                 Create("DurableStoreBoundsMemoryAndCompacts", "The durable store's memory is bounded by its cache, dead records are compacted away, and handle ids are not reused after compaction or restart", BoundsAndCompactsAsync),
                 Create("DurableStateDirectoryIsExclusive", "A second DurableFileHandleProvider on a state directory in use fails with InvalidOperationException and starts once the first is disposed", ExclusiveAsync),
                 Create("IntrinsicDigestMapIsBounded", "IntrinsicHandleProvider remembers at most MaximumDigestTargets digest handles and reports its handles as volatile", IntrinsicBoundedAsync),
-                Create("PersistentMappingDropsRemovedPaths", "PersistentMappingHandleProvider reports volatile handles, drops the handles of a removed path and the paths under it, and writes its file atomically", MappingDropsRemovedPathsAsync),
+                Create("PersistentMappingDropsRemovedPaths", "PersistentMappingHandleProvider reports persistent handles, drops the handles of a removed path and the paths under it, and writes its file atomically", MappingDropsRemovedPathsAsync),
             };
         }
 
@@ -401,7 +401,7 @@ namespace Test.Shared
                 string file = Path.Combine(directory, "file.txt");
                 string other = Path.Combine(scratch, "other.txt");
                 PersistentMappingHandleProvider provider = new PersistentMappingHandleProvider(mapping);
-                Expect(!provider.HandlesArePersistent, "PersistentMappingHandleProvider must report volatile handles: a path-keyed handle does not follow a rename.");
+                Expect(provider.HandlesArePersistent, "PersistentMappingHandleProvider must report persistent handles: its mapping survives restarts and follows renames.");
                 byte[] fileHandle = (await provider.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, file), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
                 byte[] otherHandle = (await provider.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, other), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
                 await provider.PathRemovedAsync(new NfsFileHandlePathRemovedRequest(directory, cancellationToken)).ConfigureAwait(false);

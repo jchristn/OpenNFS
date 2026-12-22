@@ -86,6 +86,12 @@ namespace OpenNFS.Server.Internal.V41
 
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_COMPOUND:
                     byte[]? reply;
+                    if (_Executor.Services.RemovedFiles is not null)
+                    {
+                        // Another instance may have renamed, or kept after a removal, a file this instance's clients hold.
+                        await _Executor.Services.RemovedFiles.ApplyMovesOfOtherInstancesAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
                     using (NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                         NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: 1, cancellationToken)))
                     {
@@ -120,7 +126,7 @@ namespace OpenNFS.Server.Internal.V41
                 await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
             }
 
-            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            await _Executor.Services.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
 
         private async Task FlushStoreAsync(CancellationToken cancellationToken)
@@ -187,7 +193,7 @@ namespace OpenNFS.Server.Internal.V41
                 await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
             }
 
-            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            await _Executor.Services.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }

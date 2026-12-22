@@ -15,11 +15,14 @@ namespace OpenNFS.Server.FileHandles
     /// Filehandle provider that persists identity-to-handle mappings across process restarts.
     /// </summary>
     /// <remarks>
-    /// Without a host-supplied stable identity (<see cref="NfsPathInfo.Identity"/>) a mapping is keyed by the path, so after
-    /// a rename the handle keeps naming the old path, not the object. The handles are therefore volatile
-    /// (<see cref="HandlesArePersistent"/> is false; RFC 7530 section 4.2.3). Removals made through the server drop the
-    /// mapping, so a new object at a removed path gets a new handle. Hosts that need handles which follow renames use
-    /// <see cref="DurableFileHandleProvider"/>.
+    /// The mapping is saved to <see cref="StoragePath"/> after every change, so a handle resolves to the same object after
+    /// a restart. Renames made through the server move the mapping with the object (and everything under it), a rename
+    /// that replaces an object drops the replaced object's mapping, and removals drop the mapping, so a new object at a
+    /// removed path gets a new handle. A file that clients still hold open when it is removed or replaced keeps its handle
+    /// until the last open is closed, when the file system keeps it (see
+    /// <see cref="Abstractions.Capabilities.INfsRemovedFileRetention"/>). The handles are therefore persistent
+    /// (<see cref="HandlesArePersistent"/> is true; RFC 7530 and RFC 8881 section 4.2.2). Each change rewrites the whole
+    /// mapping file; hosts with many objects use <see cref="DurableFileHandleProvider"/>, which appends to a log.
     /// </remarks>
     public sealed class PersistentMappingHandleProvider : IFileHandleProvider, IFileHandleLifecycle
     {
@@ -70,10 +73,10 @@ namespace OpenNFS.Server.FileHandles
         public int RandomHandleLengthBytes { get; }
 
         /// <summary>
-        /// Gets a value indicating whether handles are persistent: false, because a path-keyed handle does not follow a
-        /// rename. NFSv4 reports <c>FH4_VOLATILE_ANY</c>.
+        /// Gets a value indicating whether handles are persistent: true, because the mapping survives restarts and follows
+        /// renames and removals made through the server. NFSv4 reports <c>FH4_PERSISTENT</c>.
         /// </summary>
-        public bool HandlesArePersistent => false;
+        public bool HandlesArePersistent => true;
 
         /// <summary>
         /// Creates or reuses a stable filehandle for a target.
@@ -177,16 +180,38 @@ namespace OpenNFS.Server.FileHandles
         }
 
         /// <summary>
-        /// Does nothing: a path-keyed handle keeps naming the old path after a rename (see the remarks), as it always has.
-        /// Keeping it there lets a client still close a file a rename replaced.
+        /// Moves the mappings of the renamed object, and of everything under it, to the new path, and drops the mapping of
+        /// an object the rename replaced. The change is saved before the task completes.
         /// </summary>
         /// <param name="request">The rename that took place.</param>
-        /// <returns>A completed task.</returns>
+        /// <returns>A task that completes when the rename is recorded.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
-        public Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
+        public async Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
-            return Task.CompletedTask;
+            await _Gate.WaitAsync(request.CancellationToken).ConfigureAwait(false);
+            try
+            {
+                PersistentHandleProviderState state = await LoadStateAsync(request.CancellationToken).ConfigureAwait(false);
+                bool changed = false;
+                if (!string.Equals(request.SourcePath, request.DestinationPath, StringComparison.Ordinal))
+                {
+                    // RFC 7530 16.26.4 / RFC 8881 18.26.4: a rename over an existing name replaces that object, so its
+                    // handles become stale. A replaced file that clients still hold open was already moved to its
+                    // retained path by the server, so nothing names it here any more.
+                    changed = RemovePaths(state, request.DestinationPath);
+                    changed |= RebasePaths(state, request.SourcePath, request.DestinationPath);
+                }
+
+                if (changed)
+                {
+                    await SaveStateAsync(state, request.CancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _Gate.Release();
+            }
         }
 
         /// <summary>
@@ -241,6 +266,39 @@ namespace OpenNFS.Server.FileHandles
 
                 state.IdentityToHandle.Remove(BuildIdentityKey(ToTarget(entry.Value)));
                 state.HandleToTarget.Remove(entry.Key);
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RebasePaths(PersistentHandleProviderState state, string fromPath, string toPath)
+        {
+            bool changed = false;
+            foreach (KeyValuePair<string, PersistentHandleTargetRecord> entry in new List<KeyValuePair<string, PersistentHandleTargetRecord>>(state.HandleToTarget))
+            {
+                string? rebased = Rebase(entry.Value.SourcePath, fromPath, toPath);
+                if (rebased is null)
+                {
+                    continue;
+                }
+
+                string oldIdentityKey = BuildIdentityKey(ToTarget(entry.Value));
+                PersistentHandleTargetRecord moved = new PersistentHandleTargetRecord
+                {
+                    ExportPath = entry.Value.ExportPath,
+                    SourcePath = rebased,
+                    IdentityScheme = entry.Value.IdentityScheme,
+                    IdentityValue = entry.Value.IdentityValue,
+                };
+
+                if (state.IdentityToHandle.TryGetValue(oldIdentityKey, out string? mapped) && string.Equals(mapped, entry.Key, StringComparison.Ordinal))
+                {
+                    state.IdentityToHandle.Remove(oldIdentityKey);
+                }
+
+                state.IdentityToHandle[BuildIdentityKey(ToTarget(moved))] = entry.Key;
+                state.HandleToTarget[entry.Key] = moved;
                 changed = true;
             }
 

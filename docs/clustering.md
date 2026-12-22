@@ -69,6 +69,10 @@ Per instance, in memory:
 
 Compare keys with `NfsStateFileKeys.AreSame` or `NfsStateFileKeys.Comparer`. For hosts with opaque identity, OpenNFS retains an object (`INfsObjectIdentity.RetainObjectAsync`) on its first OPEN and releases it (`ReleaseObjectAsync`) on the final CLOSE or when the client's lease ends, including when the store's lease for one of the instance's clients ends.
 
+### Path keys after a rename or a removal while open
+
+A path key names a path, so OpenNFS moves it when the object moves. After every rename it makes, and before it removes or replaces a file that clients still hold open (see "Files removed while open" in [filehandles.md](./filehandles.md)), an instance calls `MoveSourcePathStateAsync`, which moves the opens, locks, lock owners, and delegations recorded under the old path (and under every path below it) to the new one, and records the move. Before and after every request it handles, each instance reads the moves other instances recorded (`GetSourcePathMovesAsync`) and moves the state it keeps in memory for its own clients. Before a removal or a replacing rename, an instance asks `HasStateForSourcePathAsync` whether any instance's client still has the file open or locked. A store that does not implement these default methods leaves state on the old path and lets an instance see only its own clients' opens. Identity keys never move.
+
 ## Conflict detection
 
 The store's conflict checks must be atomic: `TryAddOpenAsync` and `TryAcquireLockAsync` check and record in one step, so two instances cannot both win (RFC 7530 sections 9.9 and 16.10; NLM per the Open Group XNFS specification and RFC 1813). A conflict detected only by the store is reported to the client exactly like a local one: `NFS4ERR_SHARE_DENIED`, `NFS4ERR_DENIED` with the holder in `LOCK4denied`, NLM `LCK_DENIED`, or `LCK_BLOCKED` for a blocking NLM request (the Linux client then polls).

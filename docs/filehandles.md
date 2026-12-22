@@ -18,7 +18,7 @@ Each provider says which kind it issues through `IFileHandleLifecycle.HandlesAre
 |---|---|---|---|---|
 | `IntrinsicHandleProvider` (the default) | Volatile | Short paths only | No | Memory, bounded |
 | `DurableFileHandleProvider(stateDirectory)` | Persistent | Yes | Yes | Log and index in `stateDirectory`, bounded memory |
-| `PersistentMappingHandleProvider(storagePath)` | Volatile | Yes | Only with host identities | One JSON file, all of it in memory |
+| `PersistentMappingHandleProvider(storagePath)` | Persistent | Yes | Yes | One JSON file, all of it in memory |
 
 ### IntrinsicHandleProvider (default)
 
@@ -68,7 +68,24 @@ Dispose the provider after the server stops, so the index is marked clean and th
 
 The earlier provider. It keeps a random handle per target in one JSON file, loads all of it into memory, and rewrites the whole file on every new handle, so it suits small exports. The file is written to a temporary file, flushed to disk, and moved over the old one.
 
-Its handles survive restarts, but without a host-supplied stable identity (`NfsPathInfo.Identity`) a mapping is keyed by the path. After a rename the handle keeps naming the old path, not the object, so the provider reports its handles as volatile. Removals made through the server drop the mapping, so a new object at a removed path gets a new handle.
+Its handles survive restarts, and the server tells it about renames and removals as it does `DurableFileHandleProvider`. A rename moves the mappings of the renamed object and of everything under it to the new path; a rename that replaces an object drops the replaced object's mapping; a removal drops the mapping, so a new object at a removed path gets a new handle. Its handles are therefore persistent: `HandlesArePersistent` is true and NFSv4 reports `FH4_PERSISTENT`.
+
+Following renames would be wrong if a rename that replaces a file a client still has open made that client's handle stale (pynfs RNM21 checks this). Files removed while open (below) keep such a handle working until the last CLOSE, so the handles name one object for the object's lifetime, which is what RFC 7530 and RFC 8881 section 4.2.2 ask of a persistent handle. The limits in the Limitations section (changes made outside the server, recording failures) apply to both persistent providers alike.
+
+## Files removed while open
+
+A file a client holds open continues to exist until its last open is closed (RFC 7530 sections 16.16 and 16.17, RFC 8881 sections 18.25 and 18.26), and a server must not make the filehandle of an object that still exists stale (section 4.2.3). When a client removes such a file, or renames another file over it, the server keeps it:
+
+1. Before the removal or the replacing rename, the server checks whether NFSv4.0 or NFSv4.1 open state in this process, or an open or byte-range lock (NFSv4 or NLM) in the `INfsStateStore`, refers to the file.
+2. If one does, it asks the file system to keep the file (`INfsRemovedFileRetention.RetainRemovedFileAsync`). The file system returns a retained source path, which names no directory entry.
+3. The server moves the file's handles there (`IFileHandleLifecycle.PathRenamedAsync`) and moves its open, lock, and delegation state there, in this process and in the store. Then it performs the removal or rename. The name now belongs to the new file, which gets its own handle and its own state.
+4. READ, WRITE, COMMIT, GETATTR, SETATTR, LOCK, and CLOSE through the kept file's handle act on the kept file. After each request, and after each NLM unlock, the server checks whether anything still refers to a kept file. Once nothing does, it releases the file (`ReleaseRemovedFileAsync`) and tells the handle provider the retained path was removed, so the handle is `NFS4ERR_STALE` (`NFS3ERR_STALE` for NFSv3) from then on.
+
+`LocalNfsFileSystem` implements the capability on Linux and macOS: it keeps the file open, so the data lives on after its last name is gone, as it does for a local process. Its retained path is a name directly under the file system root (`/.onfs-retained-` and a random id); no entry with that name exists, so clients can neither see it nor look it up. GETATTR reports the link count from the open file (0 unless other hard links remain), the same fileid as before, and the current size. On Windows it keeps nothing, and a removed or replaced open file's handle is stale at once, as before.
+
+The server keeps files only with a path-based file system that implements `INfsRemovedFileRetention` and a provider that implements `IFileHandleLifecycle`, because only such a handle can follow the file to its retained path. With `IntrinsicHandleProvider`, or a file system that implements `INfsObjectIdentity` (whose opaque handles already name the object, see [hosting-a-custom-filesystem.md](./hosting-a-custom-filesystem.md)), nothing changes.
+
+The same state move happens for every rename the server makes: the open, lock, and delegation state of a renamed file, or of everything under a renamed directory, moves with it, so an open stateid keeps working through the file's handle after the rename. With a shared store, each instance reads the moves other instances recorded (`INfsStateStore.GetSourcePathMovesAsync`) before and after every request, and moves the state it keeps for its own clients.
 
 ## Fileids
 
@@ -93,7 +110,10 @@ For an unknown volatile handle the server answers `NFS4ERR_STALE`, not `NFS4ERR_
 - With a file system that implements `INfsObjectIdentity`, source identifiers are opaque and already name the object, so the server does not tell the provider about renames and removals.
 - The provider records a rename or removal after the host has made it. If recording fails, for example because the state directory is not writable, the client gets an I/O error for an operation the host completed.
 - On Windows `LocalNfsFileSystem` reports no `FileId`, so the fileid follows the path. A client that keeps using a `DurableFileHandleProvider` handle after its object is renamed sees the fileid change and treats the handle as stale.
-- A file that a rename replaces is removed, so its handle is stale at once, also while a client still has it open. A later `CLOSE` through that handle gets `NFS4ERR_STALE` (pynfs RNM21 expects `NFS4_OK`, because knfsd keeps the replaced inode until the last close). `PersistentMappingHandleProvider` keeps such a handle on the path, so `CLOSE` works there.
+- A file removed or replaced while open is kept only in the process that removed it: `LocalNfsFileSystem` holds it open in memory. In a cluster of separate processes, an instance that removes a file a client of another instance holds open keeps the file, but the other instance cannot read it; its client gets an error on I/O until it closes the file. A host whose `INfsRemovedFileRetention` keeps files on storage every instance can reach avoids this. A kept file is not kept across a server restart (the open file is closed), so its handle is stale after the restart; the object no longer exists then.
+- After a restart, a kept file's handle record stays in the provider's state until that path is removed again; it resolves to nothing and is answered as stale.
+- The check in step 1 and the removal are not one atomic step. An OPEN that arrives between them, through another connection, finds the file gone.
+- A host `INfsLocking` that keys its locks by source path sees a lock taken before the removal under the old path. The server's own lock records (the state store) move with the file.
 - A hard link is a second name. Each name gets its own handle, and removing one name makes that name's handle stale even though the object still exists under the other.
 - `DurableFileHandleProvider` flushes its log, but does not flush the state directory itself after the rename that ends a compaction or an index growth. On file systems that need a directory `fsync` to make a rename durable, a power failure at that moment can bring back the previous log or index. The previous log still holds every live record, and a previous index is detected and rebuilt.
 - One provider owns a state directory at a time. Instances in a cluster cannot share one directory. Their handles must still be resolvable by every instance (see [clustering.md](./clustering.md)), so give a cluster a host-defined provider whose handles any instance can decode.

@@ -44,6 +44,7 @@ namespace OpenNFS.Protocol.V40.Compound
             ArgumentNullException.ThrowIfNull(server);
             _server = server;
             _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
+            server.Settings.RemovedFiles?.Register(_stateManager);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
 
@@ -130,6 +131,10 @@ namespace OpenNFS.Protocol.V40.Compound
             cancellationToken.ThrowIfCancellationRequested();
 
             await ReleaseExpiredLocksAsync(cancellationToken).ConfigureAwait(false);
+            if (_server.Settings.RemovedFiles is not null)
+            {
+                await _server.Settings.RemovedFiles.ApplyMovesOfOtherInstancesAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             if (arguments.minorversion != 0U)
             {
@@ -174,6 +179,10 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
+            if (_server.Settings.RemovedFiles is not null)
+            {
+                await _server.Settings.RemovedFiles.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             return new COMPOUND4res
             {
