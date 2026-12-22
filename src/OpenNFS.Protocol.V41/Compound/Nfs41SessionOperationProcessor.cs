@@ -81,7 +81,9 @@ namespace OpenNFS.Protocol.V41.Compound
                 {
                     eir_clientid = new clientid4 { Value = registration.ClientId },
                     eir_sequenceid = new sequenceid4 { Value = registration.SequenceId },
-                    eir_flags = 0,
+                    // RFC 8881 Section 18.35.3: the server MUST set an acceptable combination of the pNFS role bits
+                    // (Section 13.1). OpenNFS is not a pNFS server, so its only role is non-metadata server.
+                    eir_flags = (uint)Nfs41Constants.EXCHGID4_FLAG_USE_NON_PNFS,
                     eir_state_protect = new state_protect4_r
                     {
                         spr_how = state_protect_how4.SP4_NONE,
