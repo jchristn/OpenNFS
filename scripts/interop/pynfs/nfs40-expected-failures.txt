@@ -7,55 +7,12 @@
 # Most groups below are open RFC 7530 gaps in the NFSv4.0 server, recorded for its owner; they are not allowed
 # behavior unless the group says so.
 
-# LOCK, LOCKT and LOCKU are NFS4ERR_NOTSUPP because LocalNfsFileSystem has no INfsLocking. RFC 7530 13.2 does not list NFS4ERR_NOTSUPP for these operations: an open violation, reported to the NFSv4.0 owner.
-CLOSE10  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_CLOSE should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-CLOSE12  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_CLOSE should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-CLOSE9   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKT1     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT on unlocked file should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKT2a    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT on non-file object should return NFS4ERR_INVAL or NFS4ERR_SYMLINK, instead got NFS4ERR_NOTSUPP
-LKT2d    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT on non-file object should return NFS4ERR_ISDIR, instead got NFS4ERR_NOTSUPP
-LKT3     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LKT3-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKT4     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LKT4-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKT6     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT with len=0 should return NFS4ERR_INVAL, instead got NFS4ERR_NOTSUPP
-LKT7     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT with offset+len overflow should return NFS4ERR_INVAL, instead got NFS4ERR_NOTSUPP
-LKT9     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCKT with a bad clientid should return NFS4ERR_STALE_CLIENTID, instead got NFS4ERR_NOTSUPP
-LKTOVER  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LKTOVER-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU10    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU3     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU4     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU5     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU6     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU6b    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU7     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU8     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKU9     # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKUNONE  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LKUNONE-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LKUSPLIT # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LKUSPLIT-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK1    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LOCK1-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK10   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with a bad clientid should return NFS4ERR_BAD_STATEID or NFS4ERR_STALE_CLIENTID, instead got NFS4ERR_N...
-LOCK11   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with a bad stateid should return NFS4ERR_BAD_STATEID, instead got NFS4ERR_NOTSUPP
-LOCK12a  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK12b  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with stale openstateid should return NFS4ERR_STALE_STATEID, instead got NFS4ERR_NOTSUPP
-LOCK13   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK14   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): nfs4lib.BadCompoundRes: Creating file b'/tmp/LOCK14-1': operation OP_OPEN should return NFS4_OK, instead go...
-LOCK15   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): nfs4lib.BadCompoundRes: Creating file b'/tmp/LOCK15-1': operation OP_OPEN should return NFS4_OK, instead go...
-LOCK16   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): nfs4lib.BadCompoundRes: Creating file b'/tmp/LOCK16-1': operation OP_OPEN should return NFS4_OK, instead go...
-LOCK17   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK20   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'LOCK20-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK23   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): AttributeError: 'COMPOUND4res' object has no attribute 'lockid'
-LOCK24   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK4    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Write-locking a read-mode file should return NFS4_OK or NFS4ERR_OPENMODE, instead got NFS4ERR_NOTSUPP
-LOCK5    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with len=0 should return NFS4ERR_INVAL, instead got NFS4ERR_NOTSUPP
-LOCK6    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with offset+len overflow should return NFS4ERR_INVAL, instead got NFS4ERR_NOTSUPP
-LOCK8a   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK8b   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with a bad openseqid=50 should return NFS4ERR_BAD_SEQID, instead got NFS4ERR_NOTSUPP
-LOCK9a   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-LOCK9b   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with old openstateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_NOTSUPP
-LOCK9c   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK with old openstateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_NOTSUPP
-LOCKRNG  # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): LOCK range over 32 bits should return NFS4_OK or NFS4ERR_BAD_RANGE, instead got NFS4ERR_NOTSUPP
-RLOWN1   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-RLOWN2   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-RLOWN3   # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): OP_LOCK should return NFS4_OK, instead got NFS4ERR_NOTSUPP
+# Open-state and lock tests that still fail now that LOCK, LOCKT and LOCKU work (server-arbitrated locks); each entry names its cause. Entries still reading NFS4ERR_NOTSUPP were recorded before locking worked and need a fresh reason from the seqid replay owner.
+CLOSE10  # seqid replay cache (RFC 7530 9.1.9): a replayed CLOSE is not answered from the reply cache: OP_CLOSE should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
+CLOSE12  # seqid replay cache (RFC 7530 9.1.9): a replayed CLOSE is not answered from the reply cache: OP_CLOSE should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
+CLOSE9   # lease expiry (RFC 7530 9.1.4.4, 9.6.3): the state of an expired client is discarded, so its stateid is NFS4ERR_BAD_STATEID instead of NFS4ERR_EXPIRED (same cause as CLOSE8)
+LKU10    # lease expiry (RFC 7530 9.1.4.4, 9.6.3): the state of an expired client is discarded, so its lock stateid is NFS4ERR_BAD_STATEID instead of NFS4ERR_EXPIRED (same cause as CLOSE8)
+LOCK24   # pynfs disagrees with RFC 7530 16.10.5: after LOCK and LOCKU the lock-owner has locking state for the open file, and a LOCK with new_lock_owner TRUE for it "the server rejects ... with the error NFS4ERR_BAD_SEQID"; pynfs expects NFS4_OK (Linux reuses the lock stateid)
 RPLY5    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'RPLY5-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 RPLY6    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'RPLY6-1' for first owner should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 RPLY7    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'RPLY7-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
@@ -73,31 +30,12 @@ MKSOCK   # special file types cannot be created on the host: CREATE in empty dir
 SATT16   # special file types cannot be created on the host: OP_CREATE should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 SATT17   # special file types cannot be created on the host: OP_CREATE should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 
-# Stateid checks: stale, old and special stateids are all NFS4ERR_BAD_STATEID or accepted where RFC 7530 9.1.4 and 9.1.4.3 to 9.1.4.5 want NFS4ERR_STALE_STATEID, NFS4ERR_OLD_STATEID, NFS4ERR_EXPIRED, or NFS4_OK for the anonymous and READ-bypass stateids; READ does not check the stateid at all.
-CLOSE5   # stateid validation (RFC 7530 9.1.4): CLOSE with an old stateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_BAD_STATEID
-CLOSE6   # stateid validation (RFC 7530 9.1.4): CLOSE with a stale stateid should return NFS4ERR_STALE_STATEID, instead got NFS4ERR_BAD_STATEID
+# Stateid checks: a stateid of a client whose lease expired is NFS4ERR_BAD_STATEID after its state is discarded, where RFC 7530 9.1.4.4 and 9.6.3 want NFS4ERR_EXPIRED; and WRITE has no AUTH_SYS permission check.
 CLOSE8   # stateid validation (RFC 7530 9.1.4): CLOSE after lease timeout should return NFS4ERR_EXPIRED, instead got NFS4ERR_BAD_STATEID
-OPCF6    # stateid validation (RFC 7530 9.1.4): OPEN_CONFIRM with a stale state should return NFS4ERR_STALE_STATEID, instead got NFS4ERR_BAD_STATEID
-OPDG6    # stateid validation (RFC 7530 9.1.4): OPENDOWNGRADE with stale stateid should return NFS4ERR_STALE_STATEID, instead got NFS4ERR_BAD_STATEID
-OPDG7    # stateid validation (RFC 7530 9.1.4): OPENDOWNGRADE with old stateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_BAD_STATEID
-RD10     # stateid validation (RFC 7530 9.1.4): READ with stale stateid should return NFS4ERR_STALE_STATEID, instead got NFS4_OK
-RD11     # stateid validation (RFC 7530 9.1.4): READ with old stateid should return NFS4ERR_OLD_STATEID, instead got NFS4_OK
 RENEW3   # stateid validation (RFC 7530 9.1.4): RENEW with expired lease should return NFS4ERR_EXPIRED, instead got NFS4ERR_STALE_CLIENTID
-SATT3d   # stateid validation (RFC 7530 9.1.4): SETATTR(_SIZE) with wrong openstateid should return NFS4ERR_BAD_STATEID, instead got NFS4_OK
-SATT4    # stateid validation (RFC 7530 9.1.4): SETATTR(_SIZE) on file with _ACCESS_READ should return NFS4ERR_OPENMODE, instead got NFS4_OK
-WRT1     # stateid validation (RFC 7530 9.1.4): WRITE with stateid=zeros and UNSTABLE4 should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-WRT11    # stateid validation (RFC 7530 9.1.4): WRITE with stale stateid should return NFS4ERR_STALE_STATEID, instead got NFS4ERR_BAD_STATEID
-WRT12    # stateid validation (RFC 7530 9.1.4): WRITE with old stateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_BAD_STATEID
-WRT13    # stateid validation (RFC 7530 9.1.4): READ returned EOF after getting b'', expected b'onetwo'
-WRT14    # stateid validation (RFC 7530 9.1.4): WRITE with stateid=zeros and UNSTABLE4 should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-WRT15    # stateid validation (RFC 7530 9.1.4): length 0 WRITE should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-WRT19    # stateid validation (RFC 7530 9.1.4): WRITE with stolen stateid should return NFS4ERR_ACCESS or NFS4ERR_PERM, instead got NFS4_OK
-WRT1b    # stateid validation (RFC 7530 9.1.4): WRITE with stateid=zeros changing size should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-WRT2     # stateid validation (RFC 7530 9.1.4): WRITE with stateid=ones and DATA_SYNC4 should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
-WRT9     # stateid validation (RFC 7530 9.1.4): WRITE to file with DENY set should return NFS4ERR_LOCKED, instead got NFS4ERR_BAD_STATEID
+WRT19    # no AUTH_SYS permission checks (RFC 7530 16.36.5, 16.1): WRITE with another principal's stateid to a mode 0600 file succeeds instead of NFS4ERR_ACCESS or NFS4ERR_PERM, because the server does not check the mode bits against the caller
 
 # Open-owner seqid replay: a replayed request is not answered from the reply cache (RFC 7530 9.1.9), and later OPENs then get NFS4ERR_BAD_SEQID.
-OPDG11   # seqid replay cache (RFC 7530 9.1.9): nfs4lib.BadCompoundRes: Creating file b'OPDG11-1': operation OP_OPEN should return NFS4_OK, instead got NFS...
 OPEN15   # seqid replay cache (RFC 7530 9.1.9): Trying to OPEN with unsupported attribute should return NFS4ERR_ATTRNOTSUPP, instead got NFS4ERR_BAD_SEQID
 OPEN30   # seqid replay cache (RFC 7530 9.1.9): replayed open should succeed again should return NFS4_OK, instead got NFS4ERR_BAD_SEQID
 RPLY1    # seqid replay cache (RFC 7530 9.1.9): Replay the first time should return NFS4_OK, instead got NFS4ERR_BAD_SEQID
@@ -106,12 +44,8 @@ RPLY12   # seqid replay cache (RFC 7530 9.1.9): Replay the first time should ret
 RPLY14   # seqid replay cache (RFC 7530 9.1.9): Replay the first time should return NFS4_OK, instead got NFS4ERR_EXIST
 RPLY9    # seqid replay cache (RFC 7530 9.1.9): Replay the first time should return NFS4_OK, instead got NFS4ERR_BAD_STATEID
 
-# Share reservations: OPEN deny modes are not enforced against other open-owners' OPEN, READ and WRITE (RFC 7530 9.9).
-OPEN20   # share deny not enforced (RFC 7530 9.9): Opening file with mode 0o700 as 'other' should return NFS4ERR_ACCESS, instead got NFS4ERR_SHARE_DENIED
-OPEN21   # share deny not enforced (RFC 7530 9.9): OPEN with access==read on a read-denied file should return NFS4ERR_SHARE_DENIED, instead got NFS4_OK
-OPEN23   # share deny not enforced (RFC 7530 9.9): Trying to READ a read-denied file should return NFS4ERR_LOCKED, instead got NFS4_OK
-OPEN25   # share deny not enforced (RFC 7530 9.9): OPEN with access==write on a write-denied file should return NFS4ERR_SHARE_DENIED, instead got NFS4_OK
-OPEN27   # share deny not enforced (RFC 7530 9.9): Trying to WRITE a write-denied file should return NFS4ERR_LOCKED, instead got NFS4ERR_BAD_STATEID
+# Permission checks: OPEN does not check the mode bits against the AUTH_SYS caller (RFC 7530 16.16.5), so the share check answers first.
+OPEN20   # no AUTH_SYS permission checks (RFC 7530 16.16.5, 16.1): the server does not check the mode bits of a file against the caller, so OPEN of a mode 0700 file by another principal gets the share check (NFS4ERR_SHARE_DENIED) instead of NFS4ERR_ACCESS
 
 # SETCLIENTID: a reused id with a new verifier or principal is not handled as RFC 7530 16.33.5 describes (NFS4ERR_CLID_INUSE, a new clientid, state purged on confirm).
 CID1     # SETCLIENTID cases (RFC 7530 16.33.5): Trying to use old stateid after SETCLIENTID_CONFIRM purges state should return NFS4ERR_EXPIRED, instead got...
@@ -122,8 +56,6 @@ CID4d    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for diff
 CID4e    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 
 # Attribute handling: unknown, write-only and read-only attributes in GETATTR, CREATE, OPEN and SETATTR get the wrong error (RFC 7530 5.2, 16.7.5, 16.16.5, 16.32.5); ACCESS reports bits that were not requested (16.1.5); change does not move on SETATTR (5.8.1.4); READDIR with write-only attributes or maxcount 16 fails.
-ACC2a    # attribute validation: ACCESS4resok.supported = 0x1 is not a subset of requested 0x0
-ACC2d    # attribute validation: ACCESS4resok.supported = 0x1f is not a subset of requested 0x0
 ACC2r    # attribute validation: ACCESS4resok.supported = 0x3d is not a subset of requested 0x0
 CR11     # attribute validation: Using read-only attr in CREATE should return NFS4ERR_INVAL, instead got NFS4_OK
 CR12     # attribute validation: Using unsupported attr acl in CREATE should return NFS4ERR_ATTRNOTSUPP, instead got NFS4_OK
@@ -147,18 +79,9 @@ SATT18   # attribute validation: Changing size from 0 to 10 and owner to b'65534
 SATT6d   # attribute validation: SETATTR the supported read-only attribute supported_attrs should return NFS4ERR_INVAL, instead got NFS4ERR_...
 SATT6r   # attribute validation: SETATTR the supported read-only attribute supported_attrs should return NFS4ERR_INVAL, instead got NFS4ERR_...
 
-# Missing current filehandle checks: OPEN_CONFIRM, OPEN_DOWNGRADE and CLOSE without a filehandle succeed (RFC 7530 15.2, NFS4ERR_NOFILEHANDLE), and OPEN_DOWNGRADE to a mode never opened is accepted (16.19.4).
-CLOSE7   # filehandle and downgrade checks: CLOSE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
-OPCF2    # filehandle and downgrade checks: OPEN_CONFIRM with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
-OPDG2    # filehandle and downgrade checks: OPENDOWNGRADE to never opened mode should return NFS4ERR_INVAL, instead got NFS4_OK
-OPDG3    # filehandle and downgrade checks: OPENDOWNGRADE to never opened mode should return NFS4ERR_INVAL, instead got NFS4_OK
-OPDG8    # filehandle and downgrade checks: OPENDOWNGRADE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
-
 # Other: LINK of a symlink is NFS4ERR_INVAL and numlinks stays 1 (RFC 7530 5.8.2.21); long names get NFS4ERR_IO or NFS4ERR_NOENT instead of NFS4ERR_NAMETOOLONG (13.1.2.x); LOOKUP below a mode 000 directory is NFS4ERR_NOENT because the unprivileged host process cannot read it; OPEN2 sets attributes on an UNCHECKED4 recreate (16.16.5); PUTFH2 as in nfs41-expected-failures.txt; OPEN4 and LOCK23 are pynfs errors after EXCLUSIVE4 NOTSUPP and LOCK NOTSUPP.
 LINK1a   # see group comment: Creating hard link b'LINK1a-1' to /b'tree/link' should return NFS4_OK, instead got NFS4ERR_INVAL
 LINK1r   # see group comment: Numlinks went from 1 to 1
-LINK7    # see group comment: LINK with very long name should return NFS4ERR_NAMETOOLONG, instead got NFS4ERR_IO
-LOOK4    # see group comment: LOOKUP with very long component should return NFS4ERR_NAMETOOLONG, instead got NFS4ERR_NOENT
 LOOK6    # see group comment: LOOKUP object in a dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
 LOOK9    # see group comment: LOOKUP off of dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
 OPEN2    # see group comment: Attrs on recreate should be ignored: For size expected 32, got 16
