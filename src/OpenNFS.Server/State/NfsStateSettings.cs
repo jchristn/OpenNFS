@@ -33,6 +33,7 @@ namespace OpenNFS.Server.State
         private string _InstanceId = Guid.NewGuid().ToString("N");
         private TimeSpan _GracePeriod = DefaultGracePeriod;
         private NfsStateConflictScope _LockConflictScope = NfsStateConflictScope.OtherInstances;
+        private NfsStateLimits _Limits = new NfsStateLimits();
 
         /// <summary>
         /// Initializes a new instance of the <see cref="NfsStateSettings"/> class with the defaults: a private
@@ -116,6 +117,22 @@ namespace OpenNFS.Server.State
         }
 
         /// <summary>
+        /// Gets the bounds on the client, open, lock, session, and duplicate-request-cache state this instance keeps in
+        /// memory (see <see cref="NfsStateLimits"/> and <c>docs/hardening-limits.md</c>).
+        /// Default value: a new <see cref="NfsStateLimits"/> with the documented defaults.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public NfsStateLimits Limits
+        {
+            get => _Limits;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _Limits = value;
+            }
+        }
+
+        /// <summary>
         /// Gets the store in use: <see cref="Store"/> when set, otherwise this settings object's private in-memory store.
         /// </summary>
         public INfsStateStore ResolvedStore
@@ -129,7 +146,7 @@ namespace OpenNFS.Server.State
 
                 lock (_SyncRoot)
                 {
-                    return _DefaultStore ??= new InMemoryNfsStateStore();
+                    return _DefaultStore ??= new InMemoryNfsStateStore(_Limits.MaximumLockRangesPerOwner);
                 }
             }
         }

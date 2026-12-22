@@ -10,21 +10,35 @@ namespace OpenNFS.Protocol.V3.Replay
     using OpenNFS.Rpc.Replay;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Server.State;
     using OpenNFS.Telemetry;
 
     internal sealed class Nfs3DuplicateRequestCache
     {
         private readonly RpcReplayCache<RpcRequestCorrelationKey, ReplayEntry> _cache;
         private readonly Func<DateTimeOffset> _utcNow;
+        private const int PurgeInterval = 256;
+
         private long _reportedEntryCount;
+        private long _storeCount;
 
         internal Nfs3DuplicateRequestCache(
             TimeSpan? entryLifetime = null,
-            Func<DateTimeOffset>? utcNow = null)
+            Func<DateTimeOffset>? utcNow = null,
+            NfsStateLimits? limits = null)
         {
-            _cache = new RpcReplayCache<RpcRequestCorrelationKey, ReplayEntry>(entryLifetime ?? TimeSpan.FromMinutes(5));
+            NfsStateLimits resolvedLimits = limits ?? new NfsStateLimits();
+            _cache = new RpcReplayCache<RpcRequestCorrelationKey, ReplayEntry>(
+                entryLifetime ?? TimeSpan.FromMinutes(5),
+                resolvedLimits.MaximumDuplicateRequestEntries,
+                resolvedLimits.MaximumDuplicateRequestBytes,
+                static entry => entry.Size);
             _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         }
+
+        internal int Count => _cache.Count;
+
+        internal long TotalBytes => _cache.TotalBytes;
 
         internal bool TryGetReplay(RpcMessageEnvelope request, out RpcMessageEnvelope? reply)
         {
@@ -70,10 +84,17 @@ namespace OpenNFS.Protocol.V3.Replay
                 return;
             }
 
+            DateTimeOffset now = _utcNow();
+            if (Interlocked.Increment(ref _storeCount) % PurgeInterval == 0L)
+            {
+                // Expired replies are dropped regularly so they do not sit in the cache until the bounds evict them.
+                _cache.PurgeExpired(now);
+            }
+
             _cache.Store(
                 key,
                 new ReplayEntry(CreateRequestFingerprint(request), RpcMessageCodec.Encode(reply)),
-                _utcNow());
+                now);
             ReportEntryCount();
         }
 
@@ -107,9 +128,30 @@ namespace OpenNFS.Protocol.V3.Replay
                 return false;
             }
 
-            return body.cbody.prog == (uint)NFS_PROGRAM_Program.Program
-                && body.cbody.vers == (uint)NFS_PROGRAM_Program.Version_NFS_V3
-                && body.cbody.proc != (uint)NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_NULL;
+            if (body.cbody.prog != (uint)NFS_PROGRAM_Program.Program
+                || body.cbody.vers != (uint)NFS_PROGRAM_Program.Version_NFS_V3)
+            {
+                return false;
+            }
+
+            // Only non-idempotent procedures need their replies replayed (RFC 1813 Section 4.11); an idempotent one is
+            // simply executed again, so caching READ or READDIR replies would only spend memory.
+            switch ((ulong)body.cbody.proc)
+            {
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_SETATTR:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_WRITE:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_CREATE:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_MKDIR:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_SYMLINK:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_MKNOD:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_REMOVE:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_RMDIR:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_RENAME:
+                case NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_LINK:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         private static byte[] CreateRequestFingerprint(RpcMessageEnvelope request)
@@ -254,6 +296,8 @@ namespace OpenNFS.Protocol.V3.Replay
             internal ReadOnlyMemory<byte> ReplyBytes => _replyBytes;
 
             internal ReadOnlyMemory<byte> RequestFingerprint => _requestFingerprint;
+
+            internal long Size => _replyBytes.Length + _requestFingerprint.Length;
         }
     }
 }

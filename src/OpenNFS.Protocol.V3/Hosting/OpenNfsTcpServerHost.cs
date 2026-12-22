@@ -11,6 +11,7 @@ namespace OpenNFS.Protocol.V3.Hosting
     using OpenNFS.Protocol.V3.Mount;
     using OpenNFS.Protocol.V3.Nlm;
     using OpenNFS.Protocol.V3.Nsm;
+    using OpenNFS.Protocol.V3.Replay;
     using OpenNFS.Protocol.V3.Server.Procedures;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
@@ -151,7 +152,7 @@ namespace OpenNFS.Protocol.V3.Hosting
             MountV3Service mountService = new MountV3Service(server);
             Nfs3ProcedureDispatcher dispatcher = new Nfs3ProcedureDispatcher(
                 Nfs3ProcedureHandlerFactory.CreateDefault(server),
-                duplicateRequestCache: null,
+                duplicateRequestCache: new Nfs3DuplicateRequestCache(limits: server.Settings.State.Limits),
                 rpcSecGssAuthenticator: server.Settings.RpcSecGssAuthenticator,
                 rpcSecGssMechanism: server.Settings.RpcSecGssMechanism);
             NsmRecoveryCoordinator recoveryCoordinator = new NsmRecoveryCoordinator();
