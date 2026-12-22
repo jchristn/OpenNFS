@@ -12,6 +12,7 @@ namespace OpenNFS.Server.Internal.V42
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
     using OpenNFS.Telemetry;
 
     internal sealed class Nfs42CompoundExecutor
@@ -215,10 +216,10 @@ namespace OpenNFS.Server.Internal.V42
                             result = await HandleLookupAsync(operation.oplookup ?? new LOOKUP4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         case nfs_opnum4.OP_ALLOCATE:
-                            result = await HandleAllocateAsync(operation.opallocate ?? new ALLOCATE4args(), state).ConfigureAwait(false);
+                            result = await HandleAllocateAsync(operation.opallocate ?? new ALLOCATE4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         case nfs_opnum4.OP_COPY:
-                            result = await HandleCopyAsync(operation.opcopy ?? new COPY4args(), state).ConfigureAwait(false);
+                            result = await HandleCopyAsync(operation.opcopy ?? new COPY4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         case nfs_opnum4.OP_COPY_NOTIFY:
                             result = new nfs_resop4
@@ -228,7 +229,7 @@ namespace OpenNFS.Server.Internal.V42
                             };
                             break;
                         case nfs_opnum4.OP_DEALLOCATE:
-                            result = await HandleDeallocateAsync(operation.opdeallocate ?? new DEALLOCATE4args(), state).ConfigureAwait(false);
+                            result = await HandleDeallocateAsync(operation.opdeallocate ?? new DEALLOCATE4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         case nfs_opnum4.OP_IO_ADVISE:
                             result = await HandleIoAdviseAsync(operation.opio_advise ?? new IO_ADVISE4args(), state).ConfigureAwait(false);
@@ -248,7 +249,7 @@ namespace OpenNFS.Server.Internal.V42
                             };
                             break;
                         case nfs_opnum4.OP_READ_PLUS:
-                            result = await HandleReadPlusAsync(operation.opread_plus ?? new READ_PLUS4args(), state).ConfigureAwait(false);
+                            result = await HandleReadPlusAsync(operation.opread_plus ?? new READ_PLUS4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         case nfs_opnum4.OP_SEEK:
                             result = await HandleSeekAsync(operation.opseek ?? new SEEK4args(), state).ConfigureAwait(false);
@@ -261,7 +262,7 @@ namespace OpenNFS.Server.Internal.V42
                             };
                             break;
                         case nfs_opnum4.OP_CLONE:
-                            result = await HandleCloneAsync(operation.opclone ?? new CLONE4args(), state).ConfigureAwait(false);
+                            result = await HandleCloneAsync(operation.opclone ?? new CLONE4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
                         default:
                             result = new nfs_resop4
@@ -474,7 +475,7 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private async Task<nfs_resop4> HandleAllocateAsync(ALLOCATE4args arguments, Nfs42CompoundState state)
+        private async Task<nfs_resop4> HandleAllocateAsync(ALLOCATE4args arguments, Nfs42CompoundState state, CancellationToken cancellationToken)
         {
             Nfs42ResolvedHandle? currentHandle = GetRequiredCurrentHandle(state, nfs_opnum4.OP_ALLOCATE, out nfs_resop4? failureResult);
             if (currentHandle is null || failureResult is null)
@@ -486,6 +487,12 @@ namespace OpenNFS.Server.Internal.V42
                 };
             }
 
+            if (server.Capabilities.TrackedSparse is not null && arguments.aa_offset is not null && arguments.aa_length is not null
+                && await Nfs42GraceIoSupport.ConflictsAsync(server, currentHandle, NfsStateIoKind.Write, arguments.aa_offset?.Value ?? 0UL, Math.Max(1UL, arguments.aa_length?.Value ?? 0UL), cancellationToken).ConfigureAwait(false))
+            {
+                return new nfs_resop4 { resop = nfs_opnum4.OP_ALLOCATE, opallocate = new ALLOCATE4res { ar_status = nfsstat4.NFS4ERR_GRACE } };
+            }
+
             ALLOCATE4res result = await sparseProcessor.ProcessAllocateAsync(arguments, currentHandle.Target.SourcePath).ConfigureAwait(false);
             return new nfs_resop4
             {
@@ -494,7 +501,7 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private async Task<nfs_resop4> HandleCopyAsync(COPY4args arguments, Nfs42CompoundState state)
+        private async Task<nfs_resop4> HandleCopyAsync(COPY4args arguments, Nfs42CompoundState state, CancellationToken cancellationToken)
         {
             Nfs42ResolvedHandle? currentHandle = GetRequiredCurrentHandle(state, nfs_opnum4.OP_COPY, out nfs_resop4? currentFailure);
             if (currentHandle is null || currentFailure is null)
@@ -515,6 +522,15 @@ namespace OpenNFS.Server.Internal.V42
                 };
             }
 
+            // RFC 7862 15.2: ca_count 0 copies to the end of the source file; the length 0 asks about every byte from the offset.
+            ulong copyCount = arguments.ca_count?.Value ?? 0UL;
+            if (server.Capabilities.TrackedCopyClone is not null && arguments.ca_source_server is not { Length: > 0 } && arguments.ca_src_offset is not null && arguments.ca_dst_offset is not null && arguments.ca_count is not null
+                && (await Nfs42GraceIoSupport.ConflictsAsync(server, savedHandle, NfsStateIoKind.Read, arguments.ca_src_offset?.Value ?? 0UL, copyCount, cancellationToken).ConfigureAwait(false)
+                || await Nfs42GraceIoSupport.ConflictsAsync(server, currentHandle, NfsStateIoKind.Write, arguments.ca_dst_offset?.Value ?? 0UL, copyCount, cancellationToken).ConfigureAwait(false)))
+            {
+                return new nfs_resop4 { resop = nfs_opnum4.OP_COPY, opcopy = new COPY4res { cr_status = nfsstat4.NFS4ERR_GRACE } };
+            }
+
             COPY4res result = await copyCloneProcessor
                 .ProcessCopyAsync(arguments, savedHandle.Target.SourcePath, currentHandle.Target.SourcePath)
                 .ConfigureAwait(false);
@@ -525,7 +541,7 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private async Task<nfs_resop4> HandleCloneAsync(CLONE4args arguments, Nfs42CompoundState state)
+        private async Task<nfs_resop4> HandleCloneAsync(CLONE4args arguments, Nfs42CompoundState state, CancellationToken cancellationToken)
         {
             Nfs42ResolvedHandle? currentHandle = GetRequiredCurrentHandle(state, nfs_opnum4.OP_CLONE, out nfs_resop4? currentFailure);
             if (currentHandle is null || currentFailure is null)
@@ -546,6 +562,15 @@ namespace OpenNFS.Server.Internal.V42
                 };
             }
 
+            // RFC 7862 15.13: cl_count 0 clones to the end of the source file.
+            ulong cloneCount = arguments.cl_count?.Value ?? 0UL;
+            if (server.Capabilities.TrackedCopyClone is not null && arguments.cl_src_offset is not null && arguments.cl_dst_offset is not null && arguments.cl_count is not null
+                && (await Nfs42GraceIoSupport.ConflictsAsync(server, savedHandle, NfsStateIoKind.Read, arguments.cl_src_offset?.Value ?? 0UL, cloneCount, cancellationToken).ConfigureAwait(false)
+                || await Nfs42GraceIoSupport.ConflictsAsync(server, currentHandle, NfsStateIoKind.Write, arguments.cl_dst_offset?.Value ?? 0UL, cloneCount, cancellationToken).ConfigureAwait(false)))
+            {
+                return new nfs_resop4 { resop = nfs_opnum4.OP_CLONE, opclone = new CLONE4res { cl_status = nfsstat4.NFS4ERR_GRACE } };
+            }
+
             CLONE4res result = await copyCloneProcessor
                 .ProcessCloneAsync(arguments, savedHandle.Target.SourcePath, currentHandle.Target.SourcePath)
                 .ConfigureAwait(false);
@@ -556,7 +581,7 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private async Task<nfs_resop4> HandleDeallocateAsync(DEALLOCATE4args arguments, Nfs42CompoundState state)
+        private async Task<nfs_resop4> HandleDeallocateAsync(DEALLOCATE4args arguments, Nfs42CompoundState state, CancellationToken cancellationToken)
         {
             Nfs42ResolvedHandle? currentHandle = GetRequiredCurrentHandle(state, nfs_opnum4.OP_DEALLOCATE, out nfs_resop4? failureResult);
             if (currentHandle is null || failureResult is null)
@@ -566,6 +591,12 @@ namespace OpenNFS.Server.Internal.V42
                     resop = nfs_opnum4.OP_DEALLOCATE,
                     opdeallocate = new DEALLOCATE4res { dr_status = nfsstat4.NFS4ERR_NOFILEHANDLE },
                 };
+            }
+
+            if (server.Capabilities.TrackedSparse is not null && arguments.da_offset is not null && arguments.da_length is not null
+                && await Nfs42GraceIoSupport.ConflictsAsync(server, currentHandle, NfsStateIoKind.Write, arguments.da_offset?.Value ?? 0UL, Math.Max(1UL, arguments.da_length?.Value ?? 0UL), cancellationToken).ConfigureAwait(false))
+            {
+                return new nfs_resop4 { resop = nfs_opnum4.OP_DEALLOCATE, opdeallocate = new DEALLOCATE4res { dr_status = nfsstat4.NFS4ERR_GRACE } };
             }
 
             DEALLOCATE4res result = await sparseProcessor.ProcessDeallocateAsync(arguments, currentHandle.Target.SourcePath).ConfigureAwait(false);
@@ -597,7 +628,7 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private async Task<nfs_resop4> HandleReadPlusAsync(READ_PLUS4args arguments, Nfs42CompoundState state)
+        private async Task<nfs_resop4> HandleReadPlusAsync(READ_PLUS4args arguments, Nfs42CompoundState state, CancellationToken cancellationToken)
         {
             Nfs42ResolvedHandle? currentHandle = GetRequiredCurrentHandle(state, nfs_opnum4.OP_READ_PLUS, out nfs_resop4? failureResult);
             if (currentHandle is null || failureResult is null)
@@ -607,6 +638,12 @@ namespace OpenNFS.Server.Internal.V42
                     resop = nfs_opnum4.OP_READ_PLUS,
                     opread_plus = new READ_PLUS4res { rp_status = nfsstat4.NFS4ERR_NOFILEHANDLE },
                 };
+            }
+
+            if (server.Capabilities.TrackedSparse is not null && arguments.rpa_offset is not null && arguments.rpa_count is not null
+                && await Nfs42GraceIoSupport.ConflictsAsync(server, currentHandle, NfsStateIoKind.Read, arguments.rpa_offset?.Value ?? 0UL, Math.Max(1UL, (ulong)(arguments.rpa_count?.Value ?? 0U)), cancellationToken).ConfigureAwait(false))
+            {
+                return new nfs_resop4 { resop = nfs_opnum4.OP_READ_PLUS, opread_plus = new READ_PLUS4res { rp_status = nfsstat4.NFS4ERR_GRACE } };
             }
 
             READ_PLUS4res result = await sparseProcessor.ProcessReadPlusAsync(arguments, currentHandle.Target.SourcePath).ConfigureAwait(false);

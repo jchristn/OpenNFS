@@ -4,6 +4,7 @@ namespace OpenNFS.Server.FileSystems
     using System.ComponentModel;
     using System.IO;
     using System.Runtime.InteropServices;
+    using Microsoft.Win32.SafeHandles;
 
     /// <summary>
     /// Creates hard links through the host operating system, which .NET does not expose directly.
@@ -17,6 +18,8 @@ namespace OpenNFS.Server.FileSystems
         private const int ErrorCrossDevice = 18;
         private const int ErrorNotSupported = 95;
         private const int MacOsErrorNotSupported = 45;
+        private const int InodeOffset = 8;
+        private const ulong DeviceMixMultiplier = 0x9E3779B97F4A7C15UL;
         private const int StatBufferSize = 256;
 
         internal static void Create(string existingPath, string linkPath)
@@ -60,65 +63,149 @@ namespace OpenNFS.Server.FileSystems
         }
 
         /// <summary>
-        /// Reads st_nlink with lstat on Linux and macOS. Returns null on other hosts or when the call is unavailable.
+        /// Reads the object's number with lstat on Linux and macOS: st_ino mixed with st_dev, so objects on different devices
+        /// under one export do not share a number. Returns null on other hosts or when the call is unavailable.
         /// </summary>
-        internal static uint? TryGetLinkCount(string path)
+        internal static ulong? TryGetFileId(string path)
         {
+            return TryReadStat(path, out _, out ulong fileId) ? fileId : null;
+        }
+
+        /// <summary>
+        /// Reads the link count and the object's number (see <see cref="TryGetFileId"/>) with one lstat call.
+        /// </summary>
+        internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            return TryStat(path, null, out linkCount, out fileId);
+        }
+
+        /// <summary>
+        /// Reads the link count and fileid of an open file with fstat, which works after the file's last name is gone.
+        /// </summary>
+        internal static bool TryReadStat(SafeFileHandle handle, out uint linkCount, out ulong fileId)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
+            return TryStat(null, handle, out linkCount, out fileId);
+        }
+
+        /// <summary>
+        /// Flushes an open file's data and metadata to stable storage (fsync).
+        /// </summary>
+        internal static void FlushToDisk(SafeFileHandle handle)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
             if (OperatingSystem.IsWindows())
             {
-                return null;
+                throw new PlatformNotSupportedException("Flushing a retained file handle is supported on Linux and macOS.");
+            }
+
+            bool added = false;
+            try
+            {
+                handle.DangerousAddRef(ref added);
+                if (fsync(handle.DangerousGetHandle().ToInt32()) != 0)
+                {
+                    int errno = Marshal.GetLastWin32Error();
+                    throw new IOException("Flushing the file failed with errno " + errno.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".", errno);
+                }
+            }
+            finally
+            {
+                if (added)
+                {
+                    handle.DangerousRelease();
+                }
+            }
+        }
+
+        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId)
+        {
+            linkCount = 0;
+            fileId = 0;
+            if (OperatingSystem.IsWindows())
+            {
+                return false;
             }
 
             byte[] buffer = new byte[StatBufferSize];
+            bool added = false;
             try
             {
-                int result;
+                int descriptor = -1;
+                if (handle is not null)
+                {
+                    handle.DangerousAddRef(ref added);
+                    descriptor = handle.DangerousGetHandle().ToInt32();
+                }
+
                 if (OperatingSystem.IsMacOS())
                 {
-                    result = RuntimeInformation.ProcessArchitecture == Architecture.X64
-                        ? lstat_inode64(path, buffer)
-                        : lstat(path, buffer);
+                    bool inode64 = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+                    int result = path is not null
+                        ? (inode64 ? lstat_inode64(path, buffer) : lstat(path, buffer))
+                        : (inode64 ? fstat_inode64(descriptor, buffer) : fstat(descriptor, buffer));
                     if (result != 0)
                     {
-                        return null;
+                        return false;
                     }
 
-                    // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16.
-                    return BitConverter.ToUInt16(buffer, 6);
+                    // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16, st_ino uint64.
+                    linkCount = BitConverter.ToUInt16(buffer, 6);
+                    fileId = MixFileId(BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                    return true;
                 }
 
                 if (!OperatingSystem.IsLinux())
                 {
-                    return null;
+                    return false;
                 }
 
-                result = lstat(path, buffer);
-                if (result != 0)
+                int linuxResult = path is not null ? lstat(path, buffer) : fstat(descriptor, buffer);
+                if (linuxResult != 0)
                 {
-                    return null;
+                    return false;
                 }
 
-                // x86_64: st_dev, st_ino, then a 64-bit st_nlink; the generic layout (arm64) has st_mode before a 32-bit st_nlink.
+                // Both layouts start with a 64-bit st_dev and a 64-bit st_ino. x86_64 then has a 64-bit st_nlink; the
+                // generic layout (arm64) has st_mode before a 32-bit st_nlink.
                 if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
                 {
-                    return (uint)Math.Min(BitConverter.ToUInt64(buffer, 16), uint.MaxValue);
+                    linkCount = (uint)Math.Min(BitConverter.ToUInt64(buffer, 16), uint.MaxValue);
                 }
-
-                if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                else if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
                 {
-                    return BitConverter.ToUInt32(buffer, 20);
+                    linkCount = BitConverter.ToUInt32(buffer, 20);
+                }
+                else
+                {
+                    return false;
                 }
 
-                return null;
+                fileId = MixFileId(BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                return true;
             }
             catch (EntryPointNotFoundException)
             {
-                return null;
+                return false;
             }
             catch (DllNotFoundException)
             {
-                return null;
+                return false;
             }
+            finally
+            {
+                if (added)
+                {
+                    handle!.DangerousRelease();
+                }
+            }
+        }
+
+        private static ulong MixFileId(ulong device, ulong inode)
+        {
+            // The inode alone for the common single-device export; another device's objects are moved away from it.
+            return unchecked(inode ^ (device * DeviceMixMultiplier));
         }
 
         [DllImport("libc", EntryPoint = "lstat", SetLastError = true, CharSet = CharSet.Ansi)]
@@ -126,6 +213,15 @@ namespace OpenNFS.Server.FileSystems
 
         [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern int lstat_inode64(string path, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
+        private static extern int fstat(int descriptor, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+        private static extern int fstat_inode64(int descriptor, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
+        private static extern int fsync(int descriptor);
 
         [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern int link(string existingPath, string linkPath);

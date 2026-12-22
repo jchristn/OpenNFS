@@ -45,7 +45,6 @@ PUTFH1b  # uses tree/block, which could not be created (see RNM1b)
 PUTFH1c  # uses tree/char, which could not be created (see RNM1c)
 PUTFH1f  # uses tree/fifo, which could not be created (see RNM1f)
 PUTFH1s  # uses tree/socket, which could not be created (see RNM1s)
-SEQ9b    # uses tree/block, which could not be created (see RNM1b)
 
 # Filehandles. IFileHandleProvider.ResolveAsync reports only found or not found, so a handle the provider does
 # not recognize is NFS4ERR_STALE (RFC 8881 15.1.2.7) rather than NFS4ERR_BADHANDLE; the NFSv4.0 server behaves

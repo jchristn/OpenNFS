@@ -1,11 +1,15 @@
 namespace OpenNFS.Server.Internal.Telemetry
 {
     using System;
+    using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server.Abstractions;
+    using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
     using OpenNFS.Telemetry;
 
     /// <summary>
@@ -19,11 +23,25 @@ namespace OpenNFS.Server.Internal.Telemetry
         private const string Capability = OpenNfsTelemetryNames.CapabilityFileSystem;
 
         private readonly INfsFileSystem _Inner;
+        private readonly IFileHandleLifecycle? _HandleLifecycle;
+        private readonly NfsRemovedFileCoordinator? _RemovedFiles;
 
         internal TelemetryNfsFileSystem(INfsFileSystem inner)
+            : this(inner, null)
+        {
+        }
+
+        internal TelemetryNfsFileSystem(INfsFileSystem inner, IFileHandleLifecycle? handleLifecycle)
+            : this(inner, handleLifecycle, null)
+        {
+        }
+
+        internal TelemetryNfsFileSystem(INfsFileSystem inner, IFileHandleLifecycle? handleLifecycle, NfsRemovedFileCoordinator? removedFiles)
         {
             ArgumentNullException.ThrowIfNull(inner);
             _Inner = inner;
+            _HandleLifecycle = handleLifecycle;
+            _RemovedFiles = removedFiles;
         }
 
         internal INfsFileSystem Inner => _Inner;
@@ -90,14 +108,103 @@ namespace OpenNFS.Server.Internal.Telemetry
             return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_hard_link", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CreateHardLinkAsync(value));
         }
 
-        public Task<NfsDeletePathResponse> DeletePathAsync(NfsDeletePathRequest request)
+        public async Task<NfsDeletePathResponse> DeletePathAsync(NfsDeletePathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "delete_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.DeletePathAsync(value));
+            ArgumentNullException.ThrowIfNull(request);
+            string removed = NfsSourcePath.Combine(request.ParentDirectorySourcePath, request.EntryName);
+            string? retainedPath = null;
+            if (_RemovedFiles is not null && request.PathKind == NfsPathKind.File)
+            {
+                // RFC 7530 section 16.16, RFC 8881 section 18.25: a file a client holds open continues to exist until its
+                // last open is closed, so its handle must keep working (section 4.2.3).
+                retainedPath = await _RemovedFiles.RetainIfHeldAsync(removed, request.CancellationToken).ConfigureAwait(false);
+            }
+
+            NfsDeletePathResponse response;
+            try
+            {
+                response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "delete_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.DeletePathAsync(value)).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (retainedPath is not null)
+                {
+                    await _RemovedFiles!.UndoRetainAsync(removed, retainedPath, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                throw;
+            }
+
+            if (_HandleLifecycle is not null)
+            {
+                await _HandleLifecycle.PathRemovedAsync(new NfsFileHandlePathRemovedRequest(removed, request.CancellationToken)).ConfigureAwait(false);
+            }
+
+            return response;
         }
 
-        public Task<NfsRenamePathResponse> RenamePathAsync(NfsRenamePathRequest request)
+        public async Task<NfsRenamePathResponse> RenamePathAsync(NfsRenamePathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "rename_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RenamePathAsync(value));
+            ArgumentNullException.ThrowIfNull(request);
+            string source = NfsSourcePath.Combine(request.SourceParentDirectorySourcePath, request.SourceEntryName);
+            string destination = NfsSourcePath.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
+            string? retainedPath = null;
+            if (_RemovedFiles is not null
+                && request.ReplaceExistingDestination
+                && request.SourcePathKind != NfsPathKind.Directory
+                && !NfsStateSourcePaths.AreSamePath(source, destination))
+            {
+                retainedPath = await RetainReplacedFileAsync(source, destination, request.CancellationToken).ConfigureAwait(false);
+            }
+
+            NfsRenamePathResponse response;
+            try
+            {
+                response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "rename_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RenamePathAsync(value)).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (retainedPath is not null)
+                {
+                    await _RemovedFiles!.UndoRetainAsync(destination, retainedPath, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                throw;
+            }
+
+            if (_HandleLifecycle is not null)
+            {
+                await _HandleLifecycle.PathRenamedAsync(
+                    new NfsFileHandlePathRenamedRequest(source, destination, response.ReplacedExistingDestination, request.CancellationToken)).ConfigureAwait(false);
+            }
+
+            if (_RemovedFiles is not null)
+            {
+                await _RemovedFiles.MoveStateAsync(source, destination, request.CancellationToken).ConfigureAwait(false);
+            }
+
+            return response;
+        }
+
+        private async Task<string?> RetainReplacedFileAsync(string source, string destination, CancellationToken cancellationToken)
+        {
+            NfsGetPathInfoResponse destinationInfo = await _Inner.GetPathInfoAsync(new NfsGetPathInfoRequest(destination, cancellationToken)).ConfigureAwait(false);
+            if (destinationInfo.PathInfo.Kind != NfsPathKind.File)
+            {
+                return null;
+            }
+
+            if (destinationInfo.PathInfo.FileId.HasValue)
+            {
+                // Renaming one name of a file onto another name of the same file removes nothing.
+                NfsGetPathInfoResponse sourceInfo = await _Inner.GetPathInfoAsync(new NfsGetPathInfoRequest(source, cancellationToken)).ConfigureAwait(false);
+                if (sourceInfo.PathInfo.FileId == destinationInfo.PathInfo.FileId)
+                {
+                    return null;
+                }
+            }
+
+            return await _RemovedFiles!.RetainIfHeldAsync(destination, cancellationToken).ConfigureAwait(false);
         }
     }
 }

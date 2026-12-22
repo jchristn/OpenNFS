@@ -14,7 +14,7 @@ namespace OpenNFS.Protocol.V40.State
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
 
-    internal sealed class Nfs40StateManager : IOpenNfsServerStateSource
+    internal sealed class Nfs40StateManager : IOpenNfsServerStateSource, INfsFileStateParticipant
     {
         internal const string ClientIdentityPrefix = "nfs4.0:";
         internal const string ProtocolTag = "nfs4.0";
@@ -379,6 +379,70 @@ namespace OpenNFS.Protocol.V40.State
 
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Reports whether any open state is held for the file at a source path in any export, after removing expired
+        /// clients.
+        /// </summary>
+        /// <param name="sourcePath">The host source path.</param>
+        /// <returns>True when at least one open stateid refers to the file.</returns>
+        public bool HoldsStateForSourcePath(string sourcePath)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(sourcePath);
+            DateTimeOffset now = GetUtcNow();
+            lock (_syncRoot)
+            {
+                CleanupExpiredClientsUnlocked(now);
+                foreach (OpenStateRecord openState in _statesByToken.Values)
+                {
+                    if (NfsStateSourcePaths.PathKeyNames(openState.FileKey, sourcePath))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Moves open, delegation, and lock state of a source path, and of every path below it, to another source path,
+        /// so stateids keep naming the object after the server renames it or keeps it after a removal.
+        /// </summary>
+        /// <param name="fromSourcePath">The source path the state is held under.</param>
+        /// <param name="toSourcePath">The source path to hold it under.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A completed task.</returns>
+        public Task MoveSourcePathStateAsync(string fromSourcePath, string toSourcePath, CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(fromSourcePath);
+            ArgumentException.ThrowIfNullOrEmpty(toSourcePath);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_syncRoot)
+            {
+                foreach (OpenStateRecord openState in _statesByToken.Values)
+                {
+                    openState.FileKey = NfsStateSourcePaths.RebasePathKey(openState.FileKey, fromSourcePath, toSourcePath) ?? openState.FileKey;
+                }
+
+                foreach (DelegationStateRecord delegation in _delegationStatesByToken.Values)
+                {
+                    delegation.FileKey = NfsStateSourcePaths.RebasePathKey(delegation.FileKey, fromSourcePath, toSourcePath) ?? delegation.FileKey;
+                }
+
+                foreach (LockStateRecord lockState in _lockStatesByToken.Values)
+                {
+                    lockState.FileKey = NfsStateSourcePaths.RebasePathKey(lockState.FileKey, fromSourcePath, toSourcePath) ?? lockState.FileKey;
+                    string? movedTarget = NfsStateSourcePaths.Rebase(lockState.Target.SourcePath, fromSourcePath, toSourcePath, normalizeResult: false);
+                    if (movedTarget is not null)
+                    {
+                        lockState.Target = new NfsFileHandleTarget(lockState.Target.ExportPath, movedTarget, lockState.Target.StableIdentity);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
         }
 
         internal IReadOnlyList<Nfs40ExpiredLockCleanup> DrainExpiredLockCleanups()

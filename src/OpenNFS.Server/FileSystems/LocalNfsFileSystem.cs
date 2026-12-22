@@ -14,7 +14,7 @@ namespace OpenNFS.Server.FileSystems
     /// Built-in disk-backed <see cref="INfsFileSystem"/> implementation for host-local exports.
     /// Also implements <see cref="INfsAttributeMutation"/>, so NFS clients can truncate or extend files and change timestamps and modes.
     /// </summary>
-    public sealed class LocalNfsFileSystem : INfsFileSystem, INfsAttributeMutation
+    public sealed class LocalNfsFileSystem : INfsFileSystem, INfsAttributeMutation, INfsRemovedFileRetention
     {
         private const uint OwnerWriteBit = 0x80;
         private const uint WritePermissionBits = 0x92;
@@ -23,6 +23,8 @@ namespace OpenNFS.Server.FileSystems
         /// Gets a reusable default instance of the stateless local filesystem implementation.
         /// </summary>
         public static LocalNfsFileSystem Default { get; } = new LocalNfsFileSystem();
+
+        private readonly LocalNfsFileSystemRetainedFiles _RetainedFiles = new LocalNfsFileSystemRetainedFiles();
 
         /// <summary>
         /// Resolves information about a host-local source path.
@@ -33,6 +35,11 @@ namespace OpenNFS.Server.FileSystems
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
+            if (_RetainedFiles.TryGet(request.SourcePath, out LocalNfsRetainedFile retained))
+            {
+                return Task.FromResult(new NfsGetPathInfoResponse(LocalNfsFileSystemRetainedFiles.GetPathInfo(retained)));
+            }
+
             return Task.FromResult(new NfsGetPathInfoResponse(GetPathInfo(request.SourcePath)));
         }
 
@@ -95,6 +102,11 @@ namespace OpenNFS.Server.FileSystems
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
+
+            if (_RetainedFiles.TryGet(request.SourcePath, out LocalNfsRetainedFile retained))
+            {
+                return await LocalNfsFileSystemRetainedFiles.ReadAsync(retained, request.Offset, request.Count, request.CancellationToken).ConfigureAwait(false);
+            }
 
             if (!File.Exists(request.SourcePath))
             {
@@ -174,6 +186,11 @@ namespace OpenNFS.Server.FileSystems
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
 
+            if (_RetainedFiles.TryGet(request.SourcePath, out LocalNfsRetainedFile retained))
+            {
+                return await LocalNfsFileSystemRetainedFiles.WriteAsync(retained, request.Offset, request.Data, request.Stability, request.CancellationToken).ConfigureAwait(false);
+            }
+
             if (!File.Exists(request.SourcePath))
             {
                 return new NfsWriteFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing), 0, request.Stability);
@@ -222,6 +239,11 @@ namespace OpenNFS.Server.FileSystems
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
+
+            if (_RetainedFiles.TryGet(request.SourcePath, out LocalNfsRetainedFile retained))
+            {
+                return LocalNfsFileSystemRetainedFiles.Commit(retained);
+            }
 
             if (!File.Exists(request.SourcePath))
             {
@@ -470,6 +492,11 @@ namespace OpenNFS.Server.FileSystems
             request.CancellationToken.ThrowIfCancellationRequested();
 
             string sourcePath = request.SourcePath;
+            if (_RetainedFiles.TryGet(sourcePath, out LocalNfsRetainedFile retained))
+            {
+                return Task.FromResult(LocalNfsFileSystemRetainedFiles.SetAttributes(retained, request));
+            }
+
             NfsPathInfo pathInfo = GetPathInfo(sourcePath);
             if (!pathInfo.Exists)
             {
@@ -533,6 +560,36 @@ namespace OpenNFS.Server.FileSystems
 
             return Task.FromResult(new NfsSetAttributesResponse(GetPathInfo(sourcePath)));
         }
+
+        /// <summary>
+        /// Keeps a regular file that clients hold open readable and writable after the server removes it or replaces it
+        /// by a rename: the file stays open, so its data lives on after its last name is gone, as on Linux and macOS. The
+        /// retained source path is a name directly under the file system root that has no directory entry; every
+        /// operation of this file system on it acts on the open file. On Windows no file is retained.
+        /// </summary>
+        /// <param name="request">The file to keep.</param>
+        /// <returns>The retained source path, or a response without one when the file cannot be kept.</returns>
+        public Task<NfsRetainRemovedFileResponse> RetainRemovedFileAsync(NfsRetainRemovedFileRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            request.CancellationToken.ThrowIfCancellationRequested();
+            string? retainedPath = _RetainedFiles.Retain(request.SourcePath);
+            return Task.FromResult(retainedPath is null ? new NfsRetainRemovedFileResponse() : new NfsRetainRemovedFileResponse(retainedPath));
+        }
+
+        /// <summary>
+        /// Closes a retained file. Its storage is freed when no other name refers to it.
+        /// </summary>
+        /// <param name="request">The retained file to release.</param>
+        /// <returns>A completed task.</returns>
+        public Task ReleaseRemovedFileAsync(NfsReleaseRemovedFileRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            _RetainedFiles.Release(request.RetainedSourcePath);
+            return Task.CompletedTask;
+        }
+
+        internal int RetainedFileCount => _RetainedFiles.Count;
 
         /// <summary>
         /// Determines whether an NFS entry name can be stored verbatim by the host file system.
@@ -708,7 +765,10 @@ namespace OpenNFS.Server.FileSystems
                         CreateAccessTime(fileSystemInfo),
                         CreateModificationTime(fileSystemInfo),
                         CreateChangeTime(fileSystemInfo),
-                        GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true));
+                        GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true))
+                    {
+                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                    };
                 }
 
                 if (isDirectory)
@@ -721,10 +781,14 @@ namespace OpenNFS.Server.FileSystems
                         CreateAccessTime(directoryInfo),
                         CreateModificationTime(directoryInfo),
                         CreateChangeTime(directoryInfo),
-                        GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false));
+                        GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false))
+                    {
+                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                    };
                 }
 
                 FileInfo fileInfo = new FileInfo(sourcePath);
+                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(sourcePath, out uint linkCount, out ulong fileId);
                 return new NfsPathInfo(
                     sourcePath,
                     NfsPathKind.File,
@@ -734,7 +798,8 @@ namespace OpenNFS.Server.FileSystems
                     CreateChangeTime(fileInfo),
                     GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
                 {
-                    LinkCount = LocalNfsFileSystemHardLinks.TryGetLinkCount(sourcePath),
+                    LinkCount = statted ? linkCount : null,
+                    FileId = statted ? fileId : null,
                 };
             }
 

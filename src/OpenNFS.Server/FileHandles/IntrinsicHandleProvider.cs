@@ -1,7 +1,7 @@
 namespace OpenNFS.Server.FileHandles
 {
     using System;
-    using System.Collections.Concurrent;
+    using System.Collections.Generic;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
@@ -17,12 +17,15 @@ namespace OpenNFS.Server.FileHandles
     /// (<c>NFS4_FHSIZE</c>, RFC 7530 section 4.2.1), and the same handle is used for every protocol version. When the encoded
     /// target fits in <see cref="InlineHandleLimitBytes"/> bytes it is the handle, so the handle needs no server state and
     /// survives a restart. A longer target (a deep path) gets a digest handle of <see cref="DigestHandleLengthBytes"/>
-    /// bytes, a prefix and the SHA-256 of the encoded target, recorded in this provider's memory. A digest handle resolves
-    /// for the life of the process; after a restart it is unknown until the client looks the file up again, and the server
-    /// answers it as stale. Hosts that need every handle to survive restarts use <see cref="PersistentMappingHandleProvider"/>.
+    /// bytes, a prefix and the SHA-256 of the encoded target, recorded in this provider's memory, which holds at most
+    /// <see cref="MaximumDigestTargets"/> of them (the least recently used are dropped). A digest handle is unknown after a
+    /// restart or once dropped, and a path handle names the path, not the object, so it no longer names a renamed object.
+    /// These handles are therefore volatile (RFC 7530 section 4.2.3): <see cref="HandlesArePersistent"/> is false and NFSv4
+    /// reports <c>FH4_VOLATILE_ANY</c>. NFSv3 has no volatile handles, so NFSv3 clients of paths too long for a path handle
+    /// are not supported by this provider. Hosts that need persistent handles use <see cref="DurableFileHandleProvider"/>.
     /// This type is thread safe.
     /// </remarks>
-    public sealed class IntrinsicHandleProvider : IFileHandleProvider
+    public sealed class IntrinsicHandleProvider : IFileHandleProvider, IFileHandleLifecycle
     {
         /// <summary>
         /// The longest encoded target that is placed in the handle itself: the NFSv3 filehandle limit.
@@ -34,10 +37,17 @@ namespace OpenNFS.Server.FileHandles
         /// </summary>
         public const int DigestHandleLengthBytes = 38;
 
+        /// <summary>
+        /// The most digest handles one provider remembers.
+        /// </summary>
+        public const int MaximumDigestTargets = 65536;
+
         private const string Prefix = "ONFSH1";
         private const string DigestPrefix = "ONFSH2";
 
-        private readonly ConcurrentDictionary<string, NfsFileHandleTarget> _DigestTargets = new ConcurrentDictionary<string, NfsFileHandleTarget>(StringComparer.Ordinal);
+        private readonly object _DigestGate = new object();
+        private Dictionary<string, NfsFileHandleTarget> _CurrentDigests = new Dictionary<string, NfsFileHandleTarget>(StringComparer.Ordinal);
+        private Dictionary<string, NfsFileHandleTarget> _PreviousDigests = new Dictionary<string, NfsFileHandleTarget>(StringComparer.Ordinal);
 
         /// <summary>
         /// Gets the default intrinsic filehandle provider instance.
@@ -73,6 +83,23 @@ namespace OpenNFS.Server.FileHandles
         /// Gets the maximum intrinsic filehandle payload length in bytes.
         /// </summary>
         public int MaximumHandleLengthBytes { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether handles are persistent: false, because digest handles do not survive a restart
+        /// and path handles do not follow a rename.
+        /// </summary>
+        public bool HandlesArePersistent => false;
+
+        internal int RememberedDigestCount
+        {
+            get
+            {
+                lock (_DigestGate)
+                {
+                    return _CurrentDigests.Count + _PreviousDigests.Count;
+                }
+            }
+        }
 
         /// <summary>
         /// Creates or reuses a stable filehandle for a target.
@@ -117,7 +144,7 @@ namespace OpenNFS.Server.FileHandles
             byte[] handleBytes = new byte[DigestHandleLengthBytes];
             Encoding.ASCII.GetBytes(DigestPrefix, 0, DigestPrefix.Length, handleBytes, 0);
             Buffer.BlockCopy(digest, 0, handleBytes, DigestPrefix.Length, digest.Length);
-            _DigestTargets[Convert.ToHexString(digest)] = target;
+            RememberDigest(Convert.ToHexString(digest), target);
             return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(handleBytes)));
         }
 
@@ -137,8 +164,9 @@ namespace OpenNFS.Server.FileHandles
                 && handleBytes.Slice(0, DigestPrefix.Length).SequenceEqual(Encoding.ASCII.GetBytes(DigestPrefix)))
             {
                 string digestKey = Convert.ToHexString(handleBytes.Slice(DigestPrefix.Length));
+                NfsFileHandleTarget? digestTarget = FindDigest(digestKey);
                 return Task.FromResult(new NfsResolveFileHandleResponse(
-                    _DigestTargets.TryGetValue(digestKey, out NfsFileHandleTarget? digestTarget)
+                    digestTarget is not null
                         ? new NfsFileHandleResolution(found: true, target: digestTarget)
                         : new NfsFileHandleResolution(found: false)));
             }
@@ -163,6 +191,63 @@ namespace OpenNFS.Server.FileHandles
                 stableIdentity: stableIdentity);
 
             return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: true, target: target)));
+        }
+
+        /// <summary>
+        /// Does nothing: path handles name paths, so there is nothing to move.
+        /// </summary>
+        /// <param name="request">The rename that took place.</param>
+        /// <returns>A completed task.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+        public Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Does nothing: path handles name paths, so there is nothing to drop.
+        /// </summary>
+        /// <param name="request">The removal that took place.</param>
+        /// <returns>A completed task.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+        public Task PathRemovedAsync(NfsFileHandlePathRemovedRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return Task.CompletedTask;
+        }
+
+        private void RememberDigest(string key, NfsFileHandleTarget target)
+        {
+            lock (_DigestGate)
+            {
+                _CurrentDigests[key] = target;
+                if (_CurrentDigests.Count >= MaximumDigestTargets / 2)
+                {
+                    // Two generations bound memory: the older one is dropped whole when the newer fills.
+                    _PreviousDigests = _CurrentDigests;
+                    _CurrentDigests = new Dictionary<string, NfsFileHandleTarget>(StringComparer.Ordinal);
+                }
+            }
+        }
+
+        private NfsFileHandleTarget? FindDigest(string key)
+        {
+            lock (_DigestGate)
+            {
+                if (_CurrentDigests.TryGetValue(key, out NfsFileHandleTarget? current))
+                {
+                    return current;
+                }
+
+                if (_PreviousDigests.TryGetValue(key, out NfsFileHandleTarget? previous))
+                {
+                    RememberDigest(key, previous);
+                    return previous;
+                }
+
+                return null;
+            }
         }
     }
 }

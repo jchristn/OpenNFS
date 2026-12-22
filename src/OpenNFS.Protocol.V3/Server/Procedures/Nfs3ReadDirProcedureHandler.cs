@@ -118,7 +118,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     directoryEntry.PathInfo.Identity);
                 entry3 entry = new entry3
                 {
-                    fileid = Nfs3MetadataResolver.CreateFileId(childTarget),
+                    fileid = Nfs3MetadataResolver.CreateFileId(childTarget, directoryEntry.PathInfo),
                     name = new filename3
                     {
                         Value = directoryEntry.Name,
@@ -209,7 +209,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     pageEntry.PathInfo.Identity);
                 entry3 entry = new entry3
                 {
-                    fileid = Nfs3MetadataResolver.CreateFileId(childTarget),
+                    fileid = Nfs3MetadataResolver.CreateFileId(childTarget, pageEntry.PathInfo),
                     name = new filename3
                     {
                         Value = pageEntry.Name,

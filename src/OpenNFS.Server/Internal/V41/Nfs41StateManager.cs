@@ -9,6 +9,7 @@ namespace OpenNFS.Server.Internal.V41
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Protocol.V41.Sessions;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
 
     /// <summary>
@@ -18,7 +19,7 @@ namespace OpenNFS.Server.Internal.V41
     /// reclaim records and the grace period are shared with other instances through the state store
     /// (<see cref="Nfs41StateStoreBridge"/>, docs/clustering.md).
     /// </summary>
-    internal sealed class Nfs41StateManager
+    internal sealed class Nfs41StateManager : INfsFileStateParticipant
     {
         internal const uint ExchangeIdArgumentFlagMask =
             (uint)Nfs41Constants.EXCHGID4_FLAG_SUPP_MOVED_REFER
@@ -36,6 +37,8 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Nfs41StateOptions _Options;
         private readonly Func<DateTimeOffset> _UtcNow;
         private readonly uint _BootEpoch;
+        private const char FileKeySeparator = '\n';
+
         private readonly Dictionary<ulong, Nfs41ClientRecord> _ClientsById = new Dictionary<ulong, Nfs41ClientRecord>();
         private long _OpenStateRemovalGeneration;
         private readonly Dictionary<string, Nfs41SessionRecord> _Sessions = new Dictionary<string, Nfs41SessionRecord>(StringComparer.Ordinal);
@@ -215,6 +218,94 @@ namespace OpenNFS.Server.Internal.V41
             {
                 return _OpensByFile.TryGetValue(fileKey, out List<Nfs41OpenStateRecord>? opens) && opens.Count > 0;
             }
+        }
+
+        /// <summary>
+        /// Reports whether open state is held for the file at a source path in any export.
+        /// </summary>
+        /// <param name="sourcePath">The host source path.</param>
+        /// <returns>True when at least one open stateid refers to the file.</returns>
+        public bool HoldsStateForSourcePath(string sourcePath)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(sourcePath);
+            lock (_Gate)
+            {
+                foreach (KeyValuePair<string, List<Nfs41OpenStateRecord>> entry in _OpensByFile)
+                {
+                    if (entry.Value.Count > 0 && NfsStateSourcePaths.KeyNames(entry.Key, FileKeySeparator, sourcePath))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Moves open and lock state of a source path, and of every path below it, to another source path, so stateids
+        /// keep naming the object after the server renames it or keeps it after a removal.
+        /// </summary>
+        /// <param name="fromSourcePath">The source path the state is held under.</param>
+        /// <param name="toSourcePath">The source path to hold it under.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A completed task.</returns>
+        public Task MoveSourcePathStateAsync(string fromSourcePath, string toSourcePath, CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(fromSourcePath);
+            ArgumentException.ThrowIfNullOrEmpty(toSourcePath);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_Gate)
+            {
+                foreach (KeyValuePair<string, List<Nfs41OpenStateRecord>> entry in new List<KeyValuePair<string, List<Nfs41OpenStateRecord>>>(_OpensByFile))
+                {
+                    string? movedKey = NfsStateSourcePaths.RebaseKey(entry.Key, FileKeySeparator, fromSourcePath, toSourcePath, normalizeResult: false);
+                    if (movedKey is null)
+                    {
+                        continue;
+                    }
+
+                    _OpensByFile.Remove(entry.Key);
+                    List<Nfs41OpenStateRecord> moved = GetOrCreate(_OpensByFile, movedKey);
+                    for (int index = 0; index < entry.Value.Count; index++)
+                    {
+                        Nfs41OpenStateRecord open = entry.Value[index];
+                        open.FileKey = movedKey;
+                        Nfs41ResolvedHandle handle = open.Handle;
+                        string? movedPath = NfsStateSourcePaths.Rebase(handle.Target.SourcePath, fromSourcePath, toSourcePath, normalizeResult: false);
+                        if (movedPath is not null)
+                        {
+                            open.Handle = new Nfs41ResolvedHandle(
+                                handle.Export,
+                                handle.FileHandle,
+                                new NfsFileHandleTarget(handle.Target.ExportPath, movedPath, handle.Target.StableIdentity),
+                                handle.PathInfo,
+                                handle.OpaqueIdentity);
+                        }
+
+                        moved.Add(open);
+                    }
+                }
+
+                foreach (KeyValuePair<string, List<Nfs41LockStateRecord>> entry in new List<KeyValuePair<string, List<Nfs41LockStateRecord>>>(_LocksByFile))
+                {
+                    string? movedKey = NfsStateSourcePaths.RebaseKey(entry.Key, FileKeySeparator, fromSourcePath, toSourcePath, normalizeResult: false);
+                    if (movedKey is null)
+                    {
+                        continue;
+                    }
+
+                    _LocksByFile.Remove(entry.Key);
+                    List<Nfs41LockStateRecord> moved = GetOrCreate(_LocksByFile, movedKey);
+                    for (int index = 0; index < entry.Value.Count; index++)
+                    {
+                        entry.Value[index].FileKey = movedKey;
+                        moved.Add(entry.Value[index]);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
         }
 
         internal IReadOnlyList<Nfs41HostLockRelease> ExpireLeases()

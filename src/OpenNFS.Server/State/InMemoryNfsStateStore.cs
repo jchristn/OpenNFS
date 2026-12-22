@@ -19,6 +19,7 @@ namespace OpenNFS.Server.State
     {
         private const uint ShareDenyRead = 1U;
         private const uint ShareDenyWrite = 2U;
+        private const int MaximumRememberedMoves = 4096;
 
         private readonly object _SyncRoot = new object();
         private readonly Dictionary<string, NfsStateClient> _Clients = new Dictionary<string, NfsStateClient>(StringComparer.Ordinal);
@@ -30,6 +31,8 @@ namespace OpenNFS.Server.State
         private readonly List<NfsStateReclaimOpen> _ReclaimOpens = new List<NfsStateReclaimOpen>();
         private readonly HashSet<string> _ReclaimLocks = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<NfsStateReclaimLock> _ReclaimLockRanges = new List<NfsStateReclaimLock>();
+        private readonly List<NfsStateSourcePathMove> _Moves = new List<NfsStateSourcePathMove>();
+        private long _MoveSequence;
         private NfsGracePeriod? _Grace;
         private long _Generation;
 
@@ -291,6 +294,120 @@ namespace OpenNFS.Server.State
             }
 
             return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> HasStateForSourcePathAsync(string sourcePath, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(sourcePath, nameof(sourcePath));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateOpen open in _Opens.Values)
+                {
+                    if (NfsStateSourcePaths.PathKeyNames(open.FileKey, sourcePath))
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+
+                foreach (KeyValuePair<string, List<NfsStateLock>> entry in _LocksByFile)
+                {
+                    if (entry.Value.Count > 0 && NfsStateSourcePaths.PathKeyNames(entry.Key, sourcePath))
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+
+                return Task.FromResult(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task MoveSourcePathStateAsync(string fromSourcePath, string toSourcePath, string instanceId, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(fromSourcePath, nameof(fromSourcePath));
+            NfsStateGuard.RequireText(toSourcePath, nameof(toSourcePath));
+            NfsStateGuard.RequireText(instanceId, nameof(instanceId));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _MoveSequence++;
+                _Moves.Add(new NfsStateSourcePathMove(_MoveSequence, fromSourcePath, toSourcePath, instanceId));
+                if (_Moves.Count > MaximumRememberedMoves)
+                {
+                    _Moves.RemoveRange(0, _Moves.Count - MaximumRememberedMoves);
+                }
+
+                foreach (NfsStateOpen open in new List<NfsStateOpen>(_Opens.Values))
+                {
+                    string? moved = NfsStateSourcePaths.RebasePathKey(open.FileKey, fromSourcePath, toSourcePath);
+                    if (moved is not null)
+                    {
+                        _Opens[open.OpenKey] = new NfsStateOpen(open.OpenKey, moved, open.ClientKey, open.OwnerKey, open.InstanceId, open.ShareAccess, open.ShareDeny);
+                    }
+                }
+
+                foreach (KeyValuePair<string, List<NfsStateLock>> entry in new List<KeyValuePair<string, List<NfsStateLock>>>(_LocksByFile))
+                {
+                    string? moved = NfsStateSourcePaths.RebasePathKey(entry.Key, fromSourcePath, toSourcePath);
+                    if (moved is null)
+                    {
+                        continue;
+                    }
+
+                    _LocksByFile.Remove(entry.Key);
+                    List<NfsStateLock> target = GetOrCreateLocksUnlocked(moved);
+                    for (int index = 0; index < entry.Value.Count; index++)
+                    {
+                        NfsStateLock lockRecord = entry.Value[index];
+                        target.Add(new NfsStateLock(moved, lockRecord.ClientKey, lockRecord.InstanceId, lockRecord.Owner, lockRecord.Range, lockRecord.Exclusive));
+                    }
+                }
+
+                foreach (KeyValuePair<string, NfsStateLockOwner> entry in new List<KeyValuePair<string, NfsStateLockOwner>>(_LockOwners))
+                {
+                    string? moved = NfsStateSourcePaths.RebasePathKey(entry.Value.FileKey, fromSourcePath, toSourcePath);
+                    if (moved is null)
+                    {
+                        continue;
+                    }
+
+                    NfsStateLockOwner owner = entry.Value;
+                    _LockOwners.Remove(entry.Key);
+                    _LockOwners[CreateLockOwnerKey(owner.ClientKey, owner.OwnerKey, moved)] = new NfsStateLockOwner(owner.ClientKey, owner.OwnerKey, moved, owner.InstanceId);
+                }
+
+                foreach (NfsStateDelegation delegation in new List<NfsStateDelegation>(_Delegations.Values))
+                {
+                    string? moved = NfsStateSourcePaths.RebasePathKey(delegation.FileKey, fromSourcePath, toSourcePath);
+                    if (moved is not null)
+                    {
+                        _Delegations[delegation.DelegationKey] = new NfsStateDelegation(delegation.DelegationKey, moved, delegation.ClientKey, delegation.InstanceId, delegation.Kind);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateSourcePathMove>> GetSourcePathMovesAsync(long afterSequence, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                List<NfsStateSourcePathMove> moves = new List<NfsStateSourcePathMove>();
+                for (int index = 0; index < _Moves.Count; index++)
+                {
+                    if (_Moves[index].Sequence > afterSequence)
+                    {
+                        moves.Add(_Moves[index]);
+                    }
+                }
+
+                return Task.FromResult<IReadOnlyList<NfsStateSourcePathMove>>(moves);
+            }
         }
 
         /// <inheritdoc />

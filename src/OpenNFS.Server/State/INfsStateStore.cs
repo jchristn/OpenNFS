@@ -279,5 +279,62 @@ namespace OpenNFS.Server.State
             NfsGracePeriod? grace = await GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
             return grace is not null && grace.IsActive(now);
         }
+
+        /// <summary>
+        /// Returns true when an open or a byte-range lock of any instance is recorded under the path-based file key of
+        /// <paramref name="sourcePath"/> (<see cref="NfsStateFileKeys.Create(string, string)"/>) in any export. Before it
+        /// removes or replaces a file, a server asks this to learn whether a client of another instance still holds the
+        /// file open; such a file continues to exist until its last open is closed (RFC 7530 section 16.16, RFC 8881
+        /// section 18.25).
+        /// </summary>
+        /// <remarks>
+        /// The default implementation returns false, so a server sees only the opens of its own instance.
+        /// </remarks>
+        /// <param name="sourcePath">The host source path of the file.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>True when any open or lock refers to the file.</returns>
+        Task<bool> HasStateForSourcePathAsync(string sourcePath, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Moves every open, lock, lock owner, and delegation recorded under the path-based file key of
+        /// <paramref name="fromSourcePath"/>, or of a path below it, to the same key under <paramref name="toSourcePath"/>,
+        /// in every export, and records the move for <see cref="GetSourcePathMovesAsync"/>. A server calls this after it
+        /// renames an object, and before it removes or replaces a file it keeps for its open clients, so the state keeps
+        /// naming the object and not whatever later takes the old name. Identity keys
+        /// (<see cref="NfsStateFileKeys.Create(NfsFileHandleIdentity)"/>) never change.
+        /// </summary>
+        /// <remarks>
+        /// The default implementation does nothing. State recorded under the old path then keeps conflicting with a new
+        /// object of that name until it is released, and other instances do not learn about the move.
+        /// </remarks>
+        /// <param name="fromSourcePath">The source path the state is recorded under.</param>
+        /// <param name="toSourcePath">The source path to record it under.</param>
+        /// <param name="instanceId">The instance making the move.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when the state is moved.</returns>
+        Task MoveSourcePathStateAsync(string fromSourcePath, string toSourcePath, string instanceId, CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Returns the moves recorded by <see cref="MoveSourcePathStateAsync"/> with a sequence number greater than
+        /// <paramref name="afterSequence"/>, oldest first. Each instance of a cluster reads them to move the open and lock
+        /// state it keeps in memory, so its clients' stateids keep naming an object another instance renamed or kept
+        /// after a removal. A store may forget old moves; an instance that falls further behind misses them.
+        /// </summary>
+        /// <remarks>
+        /// The default implementation returns no moves.
+        /// </remarks>
+        /// <param name="afterSequence">The largest sequence number the caller has already applied, or 0.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The moves after <paramref name="afterSequence"/>.</returns>
+        Task<IReadOnlyList<NfsStateSourcePathMove>> GetSourcePathMovesAsync(long afterSequence, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateSourcePathMove>>(Array.Empty<NfsStateSourcePathMove>());
+        }
     }
 }

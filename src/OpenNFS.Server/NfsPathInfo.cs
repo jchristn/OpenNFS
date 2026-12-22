@@ -157,6 +157,14 @@ namespace OpenNFS.Server
         public uint? LinkCount { get; init; }
 
         /// <summary>
+        /// Gets the host's number for the object (the NFS fileid attribute: NFSv3 <c>fileid3</c>, NFSv4 <c>fileid</c>),
+        /// or <c>null</c> to let the server derive one from the filehandle target. It must be unique among the export's live
+        /// objects and must not change while the object exists, also across renames: clients treat a handle whose fileid
+        /// changes as stale. Hard links to one object report the same value.
+        /// </summary>
+        public ulong? FileId { get; init; }
+
+        /// <summary>
         /// Gets a value indicating whether the source path currently exists.
         /// </summary>
         public bool Exists

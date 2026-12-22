@@ -116,11 +116,13 @@ namespace OpenNFS.Server
 
         internal bool UsesOpaqueIdentity { get; set; }
 
+        internal Internal.State.NfsRemovedFileCoordinator? RemovedFiles { get; set; }
+
         internal INfsLocking? TrackedLocking => _TrackedLocking ??= Locking is null
             ? null
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
-                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity);
+                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity, RemovedFiles);
 
         /// <summary>
         /// Gets the locking the NFSv4.0 server uses: the host's (<see cref="TrackedLocking"/>) when it implements
