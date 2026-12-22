@@ -276,11 +276,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return false;
             }
 
+            if (string.IsNullOrWhiteSpace(componentValue))
+            {
+                // The host request types cannot name an all-whitespace entry; refuse it as a name this server does not
+                // accept rather than let the request constructor throw.
+                errorStatus = nfsstat4.NFS4ERR_BADNAME;
+                return false;
+            }
+
             if (string.Equals(componentValue, ".", StringComparison.Ordinal)
                 || string.Equals(componentValue, "..", StringComparison.Ordinal)
                 || componentValue.IndexOf(Path.DirectorySeparatorChar) >= 0
-                || componentValue.IndexOf(Path.AltDirectorySeparatorChar) >= 0)
+                || componentValue.IndexOf(Path.AltDirectorySeparatorChar) >= 0
+                || componentValue.IndexOf('\0') >= 0)
             {
+                // A NUL cannot be part of a host file name; reaching the host with one made path APIs throw.
                 errorStatus = nfsstat4.NFS4ERR_BADNAME;
                 return false;
             }
