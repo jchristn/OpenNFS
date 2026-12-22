@@ -1354,14 +1354,11 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSecurityInfoResult(refreshStatus);
             }
 
-            switch (refreshedHandle.PathInfo.Kind)
+            if (refreshedHandle.PathInfo.Kind != NfsPathKind.Directory)
             {
-                case NfsPathKind.SymbolicLink:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_SYMLINK);
-                case NfsPathKind.Other:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTSUPP);
-                case not NfsPathKind.Directory:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTDIR);
+                // RFC 7530 13.2 lists NFS4ERR_NOTDIR for SECINFO on a non-directory, and neither NFS4ERR_SYMLINK nor
+                // NFS4ERR_NOTSUPP.
+                return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTDIR);
             }
 
             if (!Nfs40MutationSupport.TryReadComponent(
@@ -4103,11 +4100,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenAttributeResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
-            {
-                return CreateOpenAttributeResult(nfsstat4.NFS4ERR_BADTYPE);
-            }
-
+            // RFC 7530 16.17.5: without named attribute support every object gets NFS4ERR_NOTSUPP (NFS4ERR_BADTYPE is not
+            // an OPENATTR error).
             return CreateOpenAttributeResult(nfsstat4.NFS4ERR_NOTSUPP);
         }
 
