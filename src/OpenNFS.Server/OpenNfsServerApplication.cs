@@ -7,7 +7,6 @@ namespace OpenNFS.Server
     using System.Reflection;
     using System.Runtime.ExceptionServices;
     using System.Security.Cryptography;
-    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Compound;
@@ -581,11 +580,8 @@ namespace OpenNFS.Server
 
         private Nfs41SessionOperationProcessor CreateSessionProcessor()
         {
-            byte[] serverIdentityBytes = Encoding.UTF8.GetBytes(_server.Settings.ServerName);
-            if (serverIdentityBytes.Length == 0)
-            {
-                serverIdentityBytes = Encoding.UTF8.GetBytes("OpenNFS");
-            }
+            // RFC 8881 Section 2.10.4 and Section 2.10.5: the host decides which nodes share a scope and an owner.
+            OpenNfsServerIdentity serverIdentity = _server.Settings.ServerIdentity;
 
             Nfs41ChannelAttributes channelMaximums = new Nfs41ChannelAttributes(
                 headerPadSize: 0,
@@ -596,9 +592,9 @@ namespace OpenNFS.Server
                 maximumRequests: 64);
             Nfs41ServerConfiguration configuration = new Nfs41ServerConfiguration(
                 new Nfs41ServerOwner(
-                    minorId: 1,
-                    majorId: serverIdentityBytes),
-                serverScope: serverIdentityBytes,
+                    minorId: serverIdentity.OwnerMinorId,
+                    majorId: serverIdentity.GetOwnerMajorId()),
+                serverScope: serverIdentity.GetScope(),
                 foreChannelMaximums: channelMaximums,
                 backChannelMaximums: channelMaximums);
             Nfs41ClientRegistry clientRegistry = new Nfs41ClientRegistry();

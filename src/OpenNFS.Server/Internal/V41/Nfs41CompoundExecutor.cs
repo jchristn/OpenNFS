@@ -23,7 +23,6 @@ namespace OpenNFS.Server.Internal.V41
 
         private const string MinorVersionName = "1";
 
-        private static readonly byte[] WriteVerifier = CreateWriteVerifier();
         private readonly Nfs41OpenStateTable openStateTable = new Nfs41OpenStateTable();
         private readonly Nfs41SessionOperationProcessor sessionProcessor;
         private readonly OpenNfsServer server;
@@ -729,7 +728,7 @@ namespace OpenNFS.Server.Internal.V41
                     {
                         count = new count4 { Value = writeResponse.BytesWritten },
                         committed = MapStability(writeResponse.CommittedStability),
-                        writeverf = new verifier4 { Value = (byte[])WriteVerifier.Clone() },
+                        writeverf = new verifier4 { Value = server.Settings.GetWriteVerifierBytes() },
                     },
                 },
             };
@@ -1120,13 +1119,6 @@ namespace OpenNFS.Server.Internal.V41
             byte[] verifier = new byte[8];
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty));
             Buffer.BlockCopy(hash, 0, verifier, 0, verifier.Length);
-            return verifier;
-        }
-
-        private static byte[] CreateWriteVerifier()
-        {
-            byte[] verifier = new byte[8];
-            RandomNumberGenerator.Fill(verifier);
             return verifier;
         }
 

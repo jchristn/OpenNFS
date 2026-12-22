@@ -6,12 +6,15 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.Telemetry;
+    using OpenNFS.Server.WriteVerifiers;
 
     /// <summary>
     /// Immutable settings for configuring an OpenNFS server host surface.
     /// </summary>
     public sealed class OpenNfsServerSettings
     {
+        private OpenNfsServerIdentity? _ServerIdentity;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServerSettings"/> class.
         /// </summary>
@@ -276,5 +279,54 @@ namespace OpenNFS.Server
         /// inbound RPCSEC_GSS credential.
         /// </summary>
         public RpcSecGssAuthenticator RpcSecGssAuthenticator { get; }
+
+        /// <summary>
+        /// Gets the NFSv4.1 server owner and server scope returned by EXCHANGE_ID (RFC 8881 Section 2.10.4 and Section 2.10.5).
+        /// Default value: <see cref="OpenNfsServerIdentity.FromServerName"/> applied to <see cref="ServerName"/>.
+        /// Never null.
+        /// </summary>
+        public OpenNfsServerIdentity ServerIdentity
+        {
+            get
+            {
+                return _ServerIdentity ??= OpenNfsServerIdentity.FromServerName(ServerName);
+            }
+        }
+
+        /// <summary>
+        /// Gets the provider of the write verifier returned by WRITE and COMMIT for NFSv3, NFSv4.0, and NFSv4.1 and later.
+        /// Default value: a new <see cref="RandomNfsWriteVerifierProvider"/> per settings instance.
+        /// Never null.
+        /// </summary>
+        public INfsWriteVerifierProvider WriteVerifierProvider { get; private set; } = new RandomNfsWriteVerifierProvider();
+
+        internal OpenNfsServerSettings ApplyIdentityOptions(OpenNfsServerIdentity? serverIdentity, INfsWriteVerifierProvider? writeVerifierProvider)
+        {
+            if (serverIdentity is not null)
+            {
+                _ServerIdentity = serverIdentity;
+            }
+
+            if (writeVerifierProvider is not null)
+            {
+                WriteVerifierProvider = writeVerifierProvider;
+            }
+
+            return this;
+        }
+
+        internal byte[] GetWriteVerifierBytes()
+        {
+            byte[]? verifier = WriteVerifierProvider.GetWriteVerifier();
+            if (verifier is null || verifier.Length != RandomNfsWriteVerifierProvider.VerifierLength)
+            {
+                throw new InvalidOperationException(
+                    "The write verifier provider '" + WriteVerifierProvider.GetType().FullName + "' returned "
+                    + (verifier is null ? "null" : verifier.Length + " bytes")
+                    + "; a write verifier must contain exactly " + RandomNfsWriteVerifierProvider.VerifierLength + " bytes.");
+            }
+
+            return (byte[])verifier.Clone();
+        }
     }
 }

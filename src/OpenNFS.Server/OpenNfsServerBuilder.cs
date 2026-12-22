@@ -12,6 +12,7 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.WriteVerifiers;
 
     /// <summary>
     /// Builder for the initial OpenNFS server configuration surface.
@@ -31,6 +32,8 @@ namespace OpenNFS.Server
         private INfsLocking? _Locking;
         private INfsSparse? _Sparse;
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
+        private OpenNfsServerIdentity? _ServerIdentity;
+        private INfsWriteVerifierProvider? _WriteVerifierProvider;
         private bool _EnableUdpForNfsV3;
         private string _ListenerAddress = "0.0.0.0";
         private int _ListenerPort = 2049;
@@ -288,6 +291,55 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Sets the NFSv4.1 server owner (major and minor ID) and server scope returned by EXCHANGE_ID
+        /// (RFC 8881 Section 2.10.4 and Section 2.10.5).
+        /// </summary>
+        /// <remarks>
+        /// When this is not called, the identity is <see cref="OpenNfsServerIdentity.FromServerName"/> applied to the
+        /// server name. Cluster nodes that share filehandles and state may share a scope; nodes must not share an owner
+        /// major and minor pair unless they really are one server for trunking purposes. See <see cref="OpenNfsServerIdentity"/>.
+        /// </remarks>
+        /// <param name="serverIdentity">The identity to advertise.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="serverIdentity"/> is null.</exception>
+        public OpenNfsServerBuilder WithServerIdentity(OpenNfsServerIdentity serverIdentity)
+        {
+            ArgumentNullException.ThrowIfNull(serverIdentity);
+            _ServerIdentity = serverIdentity;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the provider of the write verifier returned by WRITE and COMMIT for NFSv3, NFSv4.0, and NFSv4.1 and later
+        /// (RFC 1813 Section 3.3.7; RFC 8881 Section 18.32.3).
+        /// </summary>
+        /// <remarks>
+        /// When this is not called, each built settings instance gets a new <see cref="RandomNfsWriteVerifierProvider"/>.
+        /// The verifier must change whenever data the server acknowledged as UNSTABLE may have been lost.
+        /// </remarks>
+        /// <param name="writeVerifierProvider">The provider.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="writeVerifierProvider"/> is null.</exception>
+        public OpenNfsServerBuilder UseWriteVerifierProvider(INfsWriteVerifierProvider writeVerifierProvider)
+        {
+            ArgumentNullException.ThrowIfNull(writeVerifierProvider);
+            _WriteVerifierProvider = writeVerifierProvider;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets a fixed write verifier returned by WRITE and COMMIT for NFSv3, NFSv4.0, and NFSv4.1 and later.
+        /// </summary>
+        /// <param name="writeVerifier">The verifier. Must contain exactly 8 bytes. The value is copied.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="writeVerifier"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="writeVerifier"/> does not contain exactly 8 bytes.</exception>
+        public OpenNfsServerBuilder WithWriteVerifier(byte[] writeVerifier)
+        {
+            return UseWriteVerifierProvider(new FixedNfsWriteVerifierProvider(writeVerifier));
+        }
+
+        /// <summary>
         /// Adds a static export definition to the configured server surface.
         /// </summary>
         /// <param name="exportDefinition">Export definition to add.</param>
@@ -372,7 +424,8 @@ namespace OpenNFS.Server
                 sparse: ResolveSparse(),
                 idMapper: ResolveIdMapper(),
                 rpcSecGssMechanism: _RpcSecGssMechanism,
-                attributeMutation: ResolveAttributeMutation());
+                attributeMutation: ResolveAttributeMutation())
+                .ApplyIdentityOptions(_ServerIdentity, _WriteVerifierProvider);
         }
 
         /// <summary>
