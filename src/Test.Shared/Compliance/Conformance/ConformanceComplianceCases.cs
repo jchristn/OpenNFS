@@ -105,6 +105,13 @@ namespace Test.Shared.Compliance
         {
             await using ConformanceOpenNfsServer server = await ConformanceOpenNfsServer.StartAsync(protocol, "pynfs", cancellationToken).ConfigureAwait(false);
             NfsV41DockerTarget target = NfsV41DockerTarget.ForDockerHost(server.NfsPort, server.RemotePath);
+            string? selectionOverride = Environment.GetEnvironmentVariable("OPENNFS_PYNFS_SELECTION");
+            if (!string.IsNullOrWhiteSpace(selectionOverride))
+            {
+                // Targeted reruns while fixing: the comparison then reports listed tests that were not run as passes.
+                selection = selectionOverride.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            }
+
             _ = await PynfsRun.RunAsync(label + " against OpenNFS", target, suiteDirectory, minorVersion, selection, listName, cancellationToken).ConfigureAwait(false);
         }
 

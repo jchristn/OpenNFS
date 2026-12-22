@@ -126,10 +126,10 @@ namespace OpenNFS.Server
 
         /// <summary>
         /// Gets the locking the NFSv4.0 server uses: the host's (<see cref="TrackedLocking"/>) when it implements
-        /// <see cref="INfsLocking"/>, otherwise locks arbitrated by the state store alone. Null only without state settings.
+        /// <see cref="INfsLocking"/>, otherwise locks the server arbitrates itself (through the state store when state settings are configured).
         /// </summary>
         internal INfsLocking? ProtocolLocking => TrackedLocking ?? (_ServerArbitratedLocking ??= StateSettings is null
-            ? null
+            ? new ServerArbitratedNfsLocking()
             : new StateStoreNfsLocking(new ServerArbitratedNfsLocking(), StateSettings, UsesOpaqueIdentity));
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
