@@ -510,6 +510,12 @@ namespace OpenNFS.Server.Internal.V41
 
         internal static ulong CreateFileId(Nfs41ResolvedHandle handle)
         {
+            // The host's own number when it reports one (NfsPathInfo.FileId), so the fileid stays the same across renames.
+            if (handle.PathInfo?.FileId is ulong hostFileId)
+            {
+                return hostFileId;
+            }
+
             string stableKey = handle.Target.StableIdentity is null
                 ? handle.Target.SourcePath
                 : handle.Target.StableIdentity.Scheme + ":" + handle.Target.StableIdentity.Value;

@@ -15,7 +15,7 @@ namespace Test.Shared
     /// Persistent filehandles (RFC 7530 section 4.2.2, RFC 8881 section 4.2.2): <see cref="DurableFileHandleProvider"/>
     /// keeps every handle naming one object across restarts, renames, and removals, survives a torn log and an unclean
     /// index, bounds memory, and compacts without reusing ids. Also the bounded digest map of the volatile default
-    /// provider and rename tracking in <see cref="PersistentMappingHandleProvider"/>.
+    /// provider and removal tracking in <see cref="PersistentMappingHandleProvider"/>.
     /// </summary>
     internal static class DurableFileHandleCases
     {
@@ -41,7 +41,7 @@ namespace Test.Shared
                 Create("DurableStoreBoundsMemoryAndCompacts", "The durable store's memory is bounded by its cache, dead records are compacted away, and handle ids are not reused after compaction or restart", BoundsAndCompactsAsync),
                 Create("DurableStateDirectoryIsExclusive", "A second DurableFileHandleProvider on a state directory in use fails with InvalidOperationException and starts once the first is disposed", ExclusiveAsync),
                 Create("IntrinsicDigestMapIsBounded", "IntrinsicHandleProvider remembers at most MaximumDigestTargets digest handles and reports its handles as volatile", IntrinsicBoundedAsync),
-                Create("PersistentMappingFollowsRenameAndRemove", "PersistentMappingHandleProvider moves handles of a renamed path and the paths under it, and drops handles of a removed path", MappingFollowsRenameAsync),
+                Create("PersistentMappingDropsRemovedPaths", "PersistentMappingHandleProvider reports volatile handles, drops the handles of a removed path and the paths under it, and writes its file atomically", MappingDropsRemovedPathsAsync),
             };
         }
 
@@ -391,7 +391,7 @@ namespace Test.Shared
             Expect(!dropped.Found, "The oldest digest handle must have been dropped once the map was full.");
         }
 
-        private static async Task MappingFollowsRenameAsync(CancellationToken cancellationToken)
+        private static async Task MappingDropsRemovedPathsAsync(CancellationToken cancellationToken)
         {
             string scratch = CreateScratchDirectory();
             try
@@ -399,20 +399,20 @@ namespace Test.Shared
                 string mapping = Path.Combine(scratch, "handles.json");
                 string directory = Path.Combine(scratch, "dir");
                 string file = Path.Combine(directory, "file.txt");
+                string other = Path.Combine(scratch, "other.txt");
                 PersistentMappingHandleProvider provider = new PersistentMappingHandleProvider(mapping);
-                Expect(provider.HandlesArePersistent, "PersistentMappingHandleProvider must report persistent handles.");
+                Expect(!provider.HandlesArePersistent, "PersistentMappingHandleProvider must report volatile handles: a path-keyed handle does not follow a rename.");
                 byte[] fileHandle = (await provider.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, file), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
-                await provider.PathRenamedAsync(new NfsFileHandlePathRenamedRequest(directory, Path.Combine(scratch, "moved"), false, cancellationToken)).ConfigureAwait(false);
+                byte[] otherHandle = (await provider.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, other), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
+                await provider.PathRemovedAsync(new NfsFileHandlePathRemovedRequest(directory, cancellationToken)).ConfigureAwait(false);
 
                 PersistentMappingHandleProvider restarted = new PersistentMappingHandleProvider(mapping);
-                NfsFileHandleResolution moved = (await restarted.ResolveAsync(new NfsResolveFileHandleRequest(new NfsFileHandle(fileHandle), cancellationToken)).ConfigureAwait(false)).Resolution;
-                Expect(moved.Found && moved.Target!.SourcePath == Path.Combine(scratch, "moved", "file.txt"), "The handle under a renamed directory must follow it, also after a restart.");
-                byte[] atOldPath = (await restarted.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, file), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
-                Expect(!atOldPath.AsSpan().SequenceEqual(fileHandle), "A new object at the old path must get a new handle.");
-
-                await restarted.PathRemovedAsync(new NfsFileHandlePathRemovedRequest(Path.Combine(scratch, "moved", "file.txt"), cancellationToken)).ConfigureAwait(false);
                 NfsFileHandleResolution removed = (await restarted.ResolveAsync(new NfsResolveFileHandleRequest(new NfsFileHandle(fileHandle), cancellationToken)).ConfigureAwait(false)).Resolution;
-                Expect(!removed.Found, "A removed path's handle must be stale.");
+                Expect(!removed.Found, "The handle of a path under a removed directory must be stale, also after a restart.");
+                NfsFileHandleResolution kept = (await restarted.ResolveAsync(new NfsResolveFileHandleRequest(new NfsFileHandle(otherHandle), cancellationToken)).ConfigureAwait(false)).Resolution;
+                Expect(kept.Found && kept.Target!.SourcePath == other, "The handle of a path outside the removed directory must still resolve after a restart.");
+                byte[] recreated = (await restarted.CreateAsync(new NfsCreateFileHandleRequest(new NfsFileHandleTarget(ExportPath, file), cancellationToken)).ConfigureAwait(false)).FileHandle.ToArray();
+                Expect(!recreated.AsSpan().SequenceEqual(fileHandle), "A new object at a removed path must get a new handle.");
                 Expect(!File.Exists(mapping + ".tmp"), "The mapping must be written atomically without leaving its temporary file.");
             }
             finally

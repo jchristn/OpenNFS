@@ -18,7 +18,7 @@ Each provider says which kind it issues through `IFileHandleLifecycle.HandlesAre
 |---|---|---|---|---|
 | `IntrinsicHandleProvider` (the default) | Volatile | Short paths only | No | Memory, bounded |
 | `DurableFileHandleProvider(stateDirectory)` | Persistent | Yes | Yes | Log and index in `stateDirectory`, bounded memory |
-| `PersistentMappingHandleProvider(storagePath)` | Persistent | Yes | Yes | One JSON file, all of it in memory |
+| `PersistentMappingHandleProvider(storagePath)` | Volatile | Yes | Only with host identities | One JSON file, all of it in memory |
 
 ### IntrinsicHandleProvider (default)
 
@@ -66,7 +66,15 @@ Dispose the provider after the server stops, so the index is marked clean and th
 
 ### PersistentMappingHandleProvider
 
-The earlier persistent provider. It keeps a random handle per target in one JSON file, loads all of it into memory, and rewrites the whole file on every new handle, so it suits small exports. The file is written to a temporary file, flushed to disk, and moved over the old one. It follows renames and removals made through the server, like `DurableFileHandleProvider`.
+The earlier provider. It keeps a random handle per target in one JSON file, loads all of it into memory, and rewrites the whole file on every new handle, so it suits small exports. The file is written to a temporary file, flushed to disk, and moved over the old one.
+
+Its handles survive restarts, but without a host-supplied stable identity (`NfsPathInfo.Identity`) a mapping is keyed by the path. After a rename the handle keeps naming the old path, not the object, so the provider reports its handles as volatile. Removals made through the server drop the mapping, so a new object at a removed path gets a new handle.
+
+## Fileids
+
+A client keys its cache on the handle and checks the `fileid` attribute against it. The Linux client treats a handle whose fileid changes as stale. A handle that follows a rename therefore needs a fileid that does not depend on the path.
+
+A host reports the object's own number in `NfsPathInfo.FileId`, and the server then uses it as the fileid on NFSv3, NFSv4.0, and NFSv4.1. `LocalNfsFileSystem` reports the inode number (mixed with the device number) on Linux and macOS, so a file keeps its fileid across renames, and hard links to one file share it, as POSIX expects. A host that reports no `FileId`, including `LocalNfsFileSystem` on Windows, gets a fileid derived from the handle target, which changes when the object is renamed.
 
 ## Why the default is volatile
 
@@ -84,6 +92,8 @@ For an unknown volatile handle the server answers `NFS4ERR_STALE`, not `NFS4ERR_
 - Changes made on the host directly, outside the server, are not seen by any provider. After such a rename, a handle names whatever is now at its recorded path. After such a removal, the handle is stale only once the path no longer exists.
 - With a file system that implements `INfsObjectIdentity`, source identifiers are opaque and already name the object, so the server does not tell the provider about renames and removals.
 - The provider records a rename or removal after the host has made it. If recording fails, for example because the state directory is not writable, the client gets an I/O error for an operation the host completed.
+- On Windows `LocalNfsFileSystem` reports no `FileId`, so the fileid follows the path. A client that keeps using a `DurableFileHandleProvider` handle after its object is renamed sees the fileid change and treats the handle as stale.
+- A file that a rename replaces is removed, so its handle is stale at once, also while a client still has it open. A later `CLOSE` through that handle gets `NFS4ERR_STALE` (pynfs RNM21 expects `NFS4_OK`, because knfsd keeps the replaced inode until the last close). `PersistentMappingHandleProvider` keeps such a handle on the path, so `CLOSE` works there.
 - A hard link is a second name. Each name gets its own handle, and removing one name makes that name's handle stale even though the object still exists under the other.
 - `DurableFileHandleProvider` flushes its log, but does not flush the state directory itself after the rename that ends a compaction or an index growth. On file systems that need a directory `fsync` to make a rename durable, a power failure at that moment can bring back the previous log or index. The previous log still holds every live record, and a previous index is detected and rebuilt.
 - One provider owns a state directory at a time. Instances in a cluster cannot share one directory. Their handles must still be resolvable by every instance (see [clustering.md](./clustering.md)), so give a cluster a host-defined provider whose handles any instance can decode.

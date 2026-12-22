@@ -203,20 +203,21 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     specdata2 = CreateUInt32(0),
                 },
                 fsid = CreateUInt64(ComputeDeterministicIdentifier(target.ExportPath)),
-                fileid = CreateFileId(target),
+                fileid = CreateFileId(target, pathInfo),
                 atime = CreatePathTime(GetAccessTime(pathInfo)),
                 mtime = CreatePathTime(GetModificationTime(pathInfo)),
                 ctime = CreatePathTime(GetChangeTime(pathInfo)),
             };
         }
 
-        internal static fileid3 CreateFileId(NfsFileHandleTarget target)
+        internal static fileid3 CreateFileId(NfsFileHandleTarget target, NfsPathInfo? pathInfo)
         {
             ArgumentNullException.ThrowIfNull(target);
 
+            // The host's own number when it reports one (NfsPathInfo.FileId), so the fileid stays the same across renames.
             return new fileid3
             {
-                Value = CreateUInt64(ComputeDeterministicIdentifier(GetFileIdentitySeed(target))),
+                Value = CreateUInt64(pathInfo?.FileId ?? ComputeDeterministicIdentifier(GetFileIdentitySeed(target))),
             };
         }
 

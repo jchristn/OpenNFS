@@ -14,6 +14,13 @@ namespace OpenNFS.Server.FileHandles
     /// <summary>
     /// Filehandle provider that persists identity-to-handle mappings across process restarts.
     /// </summary>
+    /// <remarks>
+    /// Without a host-supplied stable identity (<see cref="NfsPathInfo.Identity"/>) a mapping is keyed by the path, so after
+    /// a rename the handle keeps naming the old path, not the object. The handles are therefore volatile
+    /// (<see cref="HandlesArePersistent"/> is false; RFC 7530 section 4.2.3). Removals made through the server drop the
+    /// mapping, so a new object at a removed path gets a new handle. Hosts that need handles which follow renames use
+    /// <see cref="DurableFileHandleProvider"/>.
+    /// </remarks>
     public sealed class PersistentMappingHandleProvider : IFileHandleProvider, IFileHandleLifecycle
     {
         private const string TemporarySuffix = ".tmp";
@@ -63,10 +70,10 @@ namespace OpenNFS.Server.FileHandles
         public int RandomHandleLengthBytes { get; }
 
         /// <summary>
-        /// Gets a value indicating whether handles are persistent: true. Renames and removals made through the server are
-        /// applied to the mapping (<see cref="PathRenamedAsync"/>, <see cref="PathRemovedAsync"/>).
+        /// Gets a value indicating whether handles are persistent: false, because a path-keyed handle does not follow a
+        /// rename. NFSv4 reports <c>FH4_VOLATILE_ANY</c>.
         /// </summary>
-        public bool HandlesArePersistent => true;
+        public bool HandlesArePersistent => false;
 
         /// <summary>
         /// Creates or reuses a stable filehandle for a target.
@@ -170,44 +177,16 @@ namespace OpenNFS.Server.FileHandles
         }
 
         /// <summary>
-        /// Moves the mapping of the renamed path, and of every path under it, to the new path, so their handles keep
-        /// naming the same objects; a handle of an object the rename replaced becomes stale.
+        /// Does nothing: a path-keyed handle keeps naming the old path after a rename (see the remarks), as it always has.
+        /// Keeping it there lets a client still close a file a rename replaced.
         /// </summary>
         /// <param name="request">The rename that took place.</param>
-        /// <returns>A task that completes when the mapping file is written.</returns>
+        /// <returns>A completed task.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
-        public async Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
+        public Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
-            await _Gate.WaitAsync(request.CancellationToken).ConfigureAwait(false);
-            try
-            {
-                PersistentHandleProviderState state = await LoadStateAsync(request.CancellationToken).ConfigureAwait(false);
-                bool changed = RemovePaths(state, request.DestinationPath);
-                foreach (KeyValuePair<string, PersistentHandleTargetRecord> entry in new List<KeyValuePair<string, PersistentHandleTargetRecord>>(state.HandleToTarget))
-                {
-                    string? moved = Rebase(entry.Value.SourcePath, request.SourcePath, request.DestinationPath);
-                    if (moved is null)
-                    {
-                        continue;
-                    }
-
-                    NfsFileHandleTarget before = ToTarget(entry.Value);
-                    state.IdentityToHandle.Remove(BuildIdentityKey(before));
-                    entry.Value.SourcePath = moved;
-                    state.IdentityToHandle[BuildIdentityKey(ToTarget(entry.Value))] = entry.Key;
-                    changed = true;
-                }
-
-                if (changed)
-                {
-                    await SaveStateAsync(state, request.CancellationToken).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                _Gate.Release();
-            }
+            return Task.CompletedTask;
         }
 
         /// <summary>

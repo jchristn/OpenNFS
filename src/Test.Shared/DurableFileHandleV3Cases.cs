@@ -14,7 +14,7 @@ namespace Test.Shared
     /// <summary>
     /// NFSv3 filehandles across a server restart: NFSv3 has no volatile handles, so a handle stays valid until its object
     /// is removed (RFC 1813 section 2.3.3). With <c>DurableFileHandleProvider</c> a deep-path handle resolves after a
-    /// restart, follows RENAME, and is NFS3ERR_STALE after REMOVE.
+    /// restart, follows RENAME with the same fileid, and is NFS3ERR_STALE after REMOVE.
     /// </summary>
     internal static class DurableFileHandleV3Cases
     {
@@ -41,6 +41,7 @@ namespace Test.Shared
             using DurableFileHandleFixture fixture = new DurableFileHandleFixture();
             byte[] directoryHandle;
             byte[] fileHandle;
+            ulong fileIdBefore;
             await using (Session session = await Session.StartAsync(fixture, cancellationToken).ConfigureAwait(false))
             {
                 OpenNfsMountV3Result mount = await session.Client.Exports.MountV3Async("/", cancellationToken).ConfigureAwait(false);
@@ -48,6 +49,7 @@ namespace Test.Shared
                 byte[] first = await LookupAsync(session.Client, mount.RootFileHandle.ToArray(), DurableFileHandleFixture.FirstDirectory, cancellationToken).ConfigureAwait(false);
                 directoryHandle = await LookupAsync(session.Client, first, DurableFileHandleFixture.SecondDirectory, cancellationToken).ConfigureAwait(false);
                 fileHandle = await LookupAsync(session.Client, directoryHandle, DurableFileHandleFixture.FileName, cancellationToken).ConfigureAwait(false);
+                fileIdBefore = (await session.Client.Files.GetAttributesV3Async(fileHandle, cancellationToken).ConfigureAwait(false)).Attributes!.FileId;
             }
 
             await using (Session session = await Session.StartAsync(fixture, cancellationToken).ConfigureAwait(false))
@@ -60,6 +62,12 @@ namespace Test.Shared
             await using (Session session = await Session.StartAsync(fixture, cancellationToken).ConfigureAwait(false))
             {
                 await ExpectStatusAsync(session.Client, fileHandle, OpenNfsV3Status.Ok, "GETATTR of the renamed file's handle after another restart", cancellationToken).ConfigureAwait(false);
+                if (!OperatingSystem.IsWindows())
+                {
+                    ulong fileIdAfter = (await session.Client.Files.GetAttributesV3Async(fileHandle, cancellationToken).ConfigureAwait(false)).Attributes!.FileId;
+                    Expect(fileIdAfter == fileIdBefore, "The fileid must not change across a rename (clients treat a handle whose fileid changes as stale); it went from " + fileIdBefore + " to " + fileIdAfter + ".");
+                }
+
                 byte[] renamed = await LookupAsync(session.Client, directoryHandle, DurableFileHandleFixture.RenamedFileName, cancellationToken).ConfigureAwait(false);
                 Expect(renamed.AsSpan().SequenceEqual(fileHandle), "LOOKUP of the renamed file must return its original handle.");
                 OpenNfsV3DirectoryMutationResult remove = await session.Client.Directories.RemoveFileV3Async(directoryHandle, DurableFileHandleFixture.RenamedFileName, cancellationToken).ConfigureAwait(false);

@@ -12,7 +12,7 @@ namespace Test.Shared
 
     /// <summary>
     /// NFSv4.1 persistent filehandles (RFC 8881 sections 4.2.2 and 4.2.3): with <c>DurableFileHandleProvider</c> a deep-path
-    /// handle resolves after a server restart, follows RENAME, is NFS4ERR_STALE after REMOVE, and fh_expire_type is
+    /// handle resolves after a server restart, follows RENAME with the same fileid, is NFS4ERR_STALE after REMOVE, and fh_expire_type is
     /// FH4_PERSISTENT; with the volatile default provider fh_expire_type is FH4_VOLATILE_ANY (RFC 8881 section 5.8.1.3).
     /// </summary>
     internal static class DurableFileHandleV41Cases
@@ -45,6 +45,7 @@ namespace Test.Shared
             using DurableFileHandleFixture fixture = new DurableFileHandleFixture();
             byte[] directoryHandle;
             byte[] fileHandle;
+            ulong fileIdBefore;
             await using (Nfs41WireTestServer server = Nfs41WireTestServer.Start(fixture.CreateServer(LoopbackAddress)))
             await using (Nfs41WireTestClient client = await ConnectAsync(server, "durable-41-a", cancellationToken).ConfigureAwait(false))
             {
@@ -59,6 +60,7 @@ namespace Test.Shared
                 Nfs41WireAssert.Final(lookup, nfsstat4.NFS4_OK, "LOOKUP of the deep file");
                 directoryHandle = lookup.resarray![4].opgetfh!.resok4!.@object!.Value!;
                 fileHandle = lookup.resarray![6].opgetfh!.resok4!.@object!.Value!;
+                fileIdBefore = await ReadFileIdAsync(client, fileHandle, cancellationToken).ConfigureAwait(false);
             }
 
             await using (Nfs41WireTestServer server = Nfs41WireTestServer.Start(fixture.CreateServer(LoopbackAddress)))
@@ -83,6 +85,11 @@ namespace Test.Shared
                 COMPOUND4res sameHandle = await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutFh(directoryHandle), Nfs41WireOps.Lookup(DurableFileHandleFixture.RenamedFileName), Nfs41WireOps.GetFh()).ConfigureAwait(false);
                 Nfs41WireAssert.Final(sameHandle, nfsstat4.NFS4_OK, "LOOKUP of the renamed file");
                 Expect(sameHandle.resarray![3].opgetfh!.resok4!.@object!.Value!.AsSpan().SequenceEqual(fileHandle), "LOOKUP of the renamed file must return its original handle.");
+                if (!OperatingSystem.IsWindows())
+                {
+                    ulong fileIdAfter = await ReadFileIdAsync(client, fileHandle, cancellationToken).ConfigureAwait(false);
+                    Expect(fileIdAfter == fileIdBefore, "The fileid must not change across a rename (clients treat a handle whose fileid changes as stale); it went from " + fileIdBefore + " to " + fileIdAfter + ".");
+                }
                 Nfs41WireAssert.Final(await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutFh(directoryHandle), Nfs41WireOps.Remove(DurableFileHandleFixture.RenamedFileName)).ConfigureAwait(false), nfsstat4.NFS4_OK, "REMOVE of the renamed file");
                 Nfs41WireAssert.Final(await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutFh(fileHandle), Nfs41WireOps.GetFh()).ConfigureAwait(false), nfsstat4.NFS4ERR_STALE, "PUTFH of a removed file's handle");
             }
@@ -124,6 +131,14 @@ namespace Test.Shared
             byte[] values = result.resarray![2].opgetattr!.resok4!.obj_attributes!.attr_vals!.Value!;
             Expect(values.Length == AttributeValueBytes, "fh_expire_type must be one uint32, got " + values.Length + " bytes.");
             return BinaryPrimitives.ReadUInt32BigEndian(values);
+        }
+
+        private static async Task<ulong> ReadFileIdAsync(Nfs41WireTestClient client, byte[] handle, CancellationToken cancellationToken)
+        {
+            uint attribute = (uint)Nfs41Constants.FATTR4_FILEID;
+            COMPOUND4res result = await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutFh(handle), Nfs41WireOps.GetAttr(1U << (int)(attribute % AttributeWordBits))).ConfigureAwait(false);
+            Nfs41WireAssert.Final(result, nfsstat4.NFS4_OK, "GETATTR fileid");
+            return BinaryPrimitives.ReadUInt64BigEndian(result.resarray![2].opgetattr!.resok4!.obj_attributes!.attr_vals!.Value!);
         }
 
         private static async Task<Nfs41WireTestClient> ConnectAsync(Nfs41WireTestServer server, string owner, CancellationToken cancellationToken)
