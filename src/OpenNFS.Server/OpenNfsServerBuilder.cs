@@ -5,6 +5,7 @@ namespace OpenNFS.Server
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
@@ -35,6 +36,7 @@ namespace OpenNFS.Server
         private INfsSparse? _Sparse;
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
         private NfsStateSettings? _StateSettings;
+        private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
         private RpcTlsServerOptions? _Tls;
         private OpenNfsListeners _TlsRequiredListeners;
@@ -147,6 +149,20 @@ namespace OpenNFS.Server
             }
 
             _MaximumIoSize = maximumIoSize;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the per-connection transport limits (maximum RPC record length, whole-record timeout, idle timeout, reply
+        /// write timeout) every listener enforces. The builder keeps a copy. See <see cref="RpcServerLimits"/> for defaults.
+        /// </summary>
+        /// <param name="limits">The limits. Must not be null.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="limits"/> is null.</exception>
+        public OpenNfsServerBuilder WithTransportLimits(RpcServerLimits limits)
+        {
+            ArgumentNullException.ThrowIfNull(limits);
+            _TransportLimits = limits.Clone();
             return this;
         }
 
@@ -496,6 +512,7 @@ namespace OpenNFS.Server
             {
                 State = _StateSettings ?? new NfsStateSettings(),
                 MaximumIoSize = _MaximumIoSize,
+                TransportLimits = _TransportLimits ?? new RpcServerLimits(),
             }
                 .ApplyIdentityOptions(_ServerIdentity, _WriteVerifierProvider)
                 .ApplyTlsOptions(_Tls, _TlsRequiredListeners);

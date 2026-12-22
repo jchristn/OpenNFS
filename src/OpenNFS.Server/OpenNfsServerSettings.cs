@@ -2,6 +2,7 @@ namespace OpenNFS.Server
 {
     using System;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
@@ -33,6 +34,8 @@ namespace OpenNFS.Server
 
         private NfsStateSettings _State = new NfsStateSettings();
         private int _MaximumIoSize = DefaultMaximumIoSize;
+        private RpcServerLimits _TransportLimits = new RpcServerLimits();
+        private RpcConnectionGate? _ConnectionGate;
         private OpenNfsServerIdentity? _ServerIdentity;
 
         /// <summary>
@@ -247,7 +250,10 @@ namespace OpenNFS.Server
         /// more; a WRITE carrying more writes only this many bytes and reports that count (RFC 1813 Section 3.3.7 and
         /// RFC 7530 Section 16.36.4); the count or maxcount of READDIR and READDIRPLUS is reduced to this value (RFC 1813
         /// Section 3.3.16 and Section 3.3.17, RFC 7530 Section 16.24.4). NFSv4.1 and later use
-        /// <c>OpenNfsServerApplicationOptions.Nfs41MaximumIoSize</c> and the session channel limits instead.
+        /// <c>OpenNfsServerApplicationOptions.Nfs41MaximumIoSize</c> and the session channel limits instead. A WRITE of this size
+        /// must also fit the transport record limit: keep <see cref="RpcServerLimits.MaximumRecordLength"/> of
+        /// <see cref="TransportLimits"/> at least this value plus <see cref="RpcServerLimits.RecordOverheadAllowance"/> when
+        /// raising it above the default.
         /// Default value: <see cref="DefaultMaximumIoSize"/>. Minimum value: <see cref="MinimumMaximumIoSize"/>.
         /// Maximum value: <see cref="MaximumMaximumIoSize"/>.
         /// </summary>
@@ -336,9 +342,72 @@ namespace OpenNFS.Server
         public bool EnableUdpForNfsV3 { get; }
 
         /// <summary>
-        /// Gets the configured maximum connection count.
+        /// Gets the largest number of TCP connections the server holds open at once, counted across all of its listeners
+        /// (MOUNT, NFSv3, NLM, NSM, NFSv4.0, NFSv4.1, NFSv4.2, and the single NFS port). A connection accepted while the
+        /// server is at this limit is closed at once, before anything is read from it, and reported with the
+        /// <c>connection_limit</c> close reason.
+        /// Default: 256. Minimum: 1. Maximum: 65535.
         /// </summary>
         public int MaximumConnections { get; }
+
+        /// <summary>
+        /// Gets the per-connection transport limits every listener enforces: the maximum RPC record length, the whole-record
+        /// timeout, the idle timeout, and the reply write timeout. See <see cref="RpcServerLimits"/> for the defaults.
+        /// The settings keep their own copy; later changes to the instance passed in have no effect.
+        /// Default: a new <see cref="RpcServerLimits"/>. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public RpcServerLimits TransportLimits
+        {
+            get => _TransportLimits;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _TransportLimits = value.Clone();
+            }
+        }
+
+        internal RpcConnectionGate ConnectionGate
+        {
+            get
+            {
+                if (_ConnectionGate is null)
+                {
+                    System.Threading.Interlocked.CompareExchange(ref _ConnectionGate, new RpcConnectionGate(MaximumConnections), null);
+                }
+
+                return _ConnectionGate!;
+            }
+        }
+
+        internal TimeSpan SessionListenerMinimumIdleTimeout { get; private set; } = TimeSpan.FromMinutes(5);
+
+        internal int SessionListenerMinimumRecordLength { get; private set; } = RpcServerLimits.DefaultMaximumRecordLength;
+
+        internal void SetSessionListenerMinimums(TimeSpan leaseTime, int maximumIoSize)
+        {
+            // NFSv4.1 and NFSv4.2 clients keep idle connections between lease renewals (RFC 8881 2.10.11), and a session's
+            // largest READ or WRITE must fit in one record.
+            TimeSpan fourLeases = TimeSpan.FromTicks(leaseTime.Ticks * 4L);
+            SessionListenerMinimumIdleTimeout = fourLeases > TimeSpan.FromMinutes(5) ? fourLeases : TimeSpan.FromMinutes(5);
+            SessionListenerMinimumRecordLength = (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, (long)maximumIoSize + RpcServerLimits.RecordOverheadAllowance);
+        }
+
+        internal RpcServerConnectionOptions CreateConnectionOptions(
+            string listenerName,
+            OpenNfsListeners listener,
+            TimeSpan minimumIdleTimeout,
+            int minimumRecordLength)
+        {
+            return RpcServerConnectionOptions.Create(
+                listenerName,
+                Tls,
+                IsTlsRequired(listener),
+                _TransportLimits,
+                ConnectionGate,
+                minimumIdleTimeout,
+                minimumRecordLength);
+        }
 
         /// <summary>
         /// Gets the export provider associated with the settings.

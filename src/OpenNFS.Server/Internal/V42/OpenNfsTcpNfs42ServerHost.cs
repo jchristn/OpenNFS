@@ -32,11 +32,11 @@ namespace OpenNFS.Server.Internal.V42
         {
             this.listener = listener;
             this.service = service;
-            connectionOptions = new RpcServerConnectionOptions(
+            connectionOptions = settings.CreateConnectionOptions(
                 OpenNfsTelemetryNames.ListenerNfs42,
-                settings.Tls,
-                settings.IsTlsRequired(OpenNfsListeners.Nfs42),
-                RpcServerConnectionOptions.CreateDefaultTransportOptions());
+                OpenNfsListeners.Nfs42,
+                settings.SessionListenerMinimumIdleTimeout,
+                settings.SessionListenerMinimumRecordLength);
             acceptLoopTask = AcceptLoopAsync(cancellationTokenSource.Token);
         }
 
@@ -197,7 +197,13 @@ namespace OpenNFS.Server.Internal.V42
                         break;
                     }
 
-                    throw;
+                    // A failed accept (out of descriptors, a reset before the accept completed) must not end the listener.
+                    if (!await RpcAcceptLoopSupport.DelayAfterAcceptFailureAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 Task connectionTask = RpcTcpServerConnection.RunAsync(

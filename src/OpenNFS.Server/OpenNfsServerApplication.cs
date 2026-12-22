@@ -172,6 +172,9 @@ namespace OpenNFS.Server
                     if (_options.EnableNfs41 || _options.EnableNfs42)
                     {
                         sessionProcessor = CreateSessionProcessor();
+                        _server.Settings.SetSessionListenerMinimums(
+                            TimeSpan.FromSeconds(_options.Nfs41LeaseTimeSeconds),
+                            _options.Nfs41MaximumIoSize);
                     }
 
                     if (_options.UseSingleNfsPort)

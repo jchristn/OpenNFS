@@ -59,7 +59,8 @@ namespace Test.Shared
                     RpcTlsSuites.Create(),
                     TransportInteropSuites.Create(),
                     LocalFileSystemSuites.Create(),
-                    HardeningIoLimitSuites.Create()
+                    HardeningIoLimitSuites.Create(),
+                    HardeningRpcSuites.Create()
                 };
             }
         }
