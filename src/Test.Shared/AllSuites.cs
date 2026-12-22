@@ -58,7 +58,8 @@ namespace Test.Shared
                     SinglePortSuites.Create(),
                     RpcTlsSuites.Create(),
                     TransportInteropSuites.Create(),
-                    LocalFileSystemSuites.Create()
+                    LocalFileSystemSuites.Create(),
+                    HardeningDecodeSuites.Create()
                 };
             }
         }

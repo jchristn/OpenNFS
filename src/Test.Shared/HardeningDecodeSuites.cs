@@ -1,0 +1,58 @@
+namespace Test.Shared
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Test.Shared.Infrastructure;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Decode hardening: deterministic, seeded fuzzing of every procedure argument above the RPC call header (NFSv3, MOUNT,
+    /// NLM, NSM, portmapper, rpcbind, and the NFSv4.0, v4.1, and v4.2 COMPOUND), plus targeted cases for the replies the
+    /// specifications mandate for malformed input. Iterations: <c>OPENNFS_FUZZ_ITERATIONS</c> (default 300); seed:
+    /// <c>OPENNFS_FUZZ_SEED</c>.
+    /// </summary>
+    internal static class HardeningDecodeSuites
+    {
+        private const string SuiteId = "HardeningDecodeSuites";
+
+        internal static TestSuiteDescriptor Create()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: SuiteId,
+                displayName: "Hardening: malformed and hostile procedure arguments",
+                cases: new List<TestCaseDescriptor>
+                {
+                    Case("FuzzNfsV3Arguments", "Fuzzed NFSv3 arguments for every procedure get GARBAGE_ARGS exactly when they are not valid XDR, and well-formed replies otherwise (RFC 1813, RFC 5531 Section 9)", HardeningDecodeProgramCases.FuzzNfsV3Async),
+                    Case("FuzzMountV3Arguments", "Fuzzed MOUNT v3 arguments get GARBAGE_ARGS exactly when they are not valid XDR (RFC 1813 Appendix I)", HardeningDecodeProgramCases.FuzzMountV3Async),
+                    Case("FuzzNlmV4Arguments", "Fuzzed NLM v4 arguments get GARBAGE_ARGS exactly when they are not valid XDR", HardeningDecodeProgramCases.FuzzNlmV4Async),
+                    Case("FuzzNsmArguments", "Fuzzed NSM arguments get GARBAGE_ARGS exactly when they are not valid XDR", HardeningDecodeProgramCases.FuzzNsmAsync),
+                    Case("FuzzPortmapV2Arguments", "Fuzzed portmapper v2 arguments get GARBAGE_ARGS exactly when they are not valid XDR (RFC 1833 Section 3)", HardeningDecodeProgramCases.FuzzPortmapV2Async),
+                    Case("FuzzRpcbindV3V4Arguments", "Fuzzed rpcbind v3 and v4 arguments get GARBAGE_ARGS exactly when they are not valid XDR (RFC 1833 Section 2)", HardeningDecodeProgramCases.FuzzRpcbindAsync),
+                    Case("FuzzNfsV40Compound", "Fuzzed NFSv4.0 COMPOUNDs: NFS4ERR_BADXDR at the first undecodable operation after the earlier results, OP_ILLEGAL for unknown operations (RFC 7530 Section 15.2.4)", HardeningDecodeCompoundCases.FuzzV40Async),
+                    Case("FuzzNfsV41Compound", "Fuzzed NFSv4.1 COMPOUNDs on a live session: NFS4ERR_BADXDR at the first undecodable operation after the earlier results (RFC 8881 Sections 15.1.1.1 and 16.2.3)", HardeningDecodeCompoundCases.FuzzV41Async),
+                    Case("FuzzNfsV42Compound", "Fuzzed NFSv4.2 COMPOUNDs on a live session: NFS4ERR_BADXDR at the first undecodable operation after the earlier results (RFC 7862 Section 15)", HardeningDecodeCompoundCases.FuzzV42Async),
+                    Case("V3OversizedFileHandleIsGarbageArgs", "An NFSv3 handle longer than NFS3_FHSIZE (64) is GARBAGE_ARGS; a bogus handle within it is NFS3ERR_BADHANDLE or NFS3ERR_STALE (RFC 1813 Section 2.6)", HardeningDecodeProgramCases.V3OversizedFileHandleIsGarbageArgsAsync),
+                    Case("V3MalformedArgumentsAreGarbageArgs", "NFSv3 arguments with an undeclared enum value, a bad boolean, a hostile length, truncation, or trailing bytes are GARBAGE_ARGS (RFC 4506 Sections 4.3 and 4.15, RFC 5531 Section 9)", HardeningDecodeProgramCases.V3MalformedArgumentsAreGarbageArgsAsync),
+                    Case("V4BadXdrKeepsEarlierResults", "An NFSv4.x operation that cannot be decoded gets NFS4ERR_BADXDR after the results of the operations before it (RFC 7530 Section 15.2.4, RFC 8881 Section 15.1.1.1)", HardeningDecodeCompoundCases.BadXdrKeepsEarlierResultsAsync),
+                    Case("V4UnknownOperationIsOpIllegal", "An NFSv4.x operation number outside the minor version gets OP_ILLEGAL with NFS4ERR_OP_ILLEGAL (RFC 7530 Section 15.2.4, RFC 8881 Section 15.1.3.4)", HardeningDecodeCompoundCases.UnknownOperationIsOpIllegalAsync),
+                    Case("V4HugeOperationCount", "numops 0xFFFFFFFF allocates nothing up front: v4.0 runs what is present then NFS4ERR_BADXDR, v4.1 and v4.2 SEQUENCE answer NFS4ERR_TOO_MANY_OPS; v4.0 past 1024 operations is NFS4ERR_RESOURCE (RFC 8881 Section 18.46.3)", HardeningDecodeCompoundCases.HugeOperationCountAsync),
+                    Case("V4OversizedFileHandleIsBadHandle", "PUTFH of a handle longer than NFS4_FHSIZE (128) is NFS4ERR_BADHANDLE; its length word without data is NFS4ERR_BADXDR (RFC 7530 Section 13.1.2.1, RFC 8881 Section 15.1.2.1)", HardeningDecodeCompoundCases.OversizedFileHandleIsBadHandleAsync),
+                    Case("V4NonUtf8ComponentIsRejected", "LOOKUP, REMOVE, CREATE, and RENAME of a component name that is not UTF-8 are NFS4ERR_INVAL or NFS4ERR_BADCHAR (RFC 7530 Section 12.7, RFC 8881 Section 14.5)", HardeningDecodeCompoundCases.NonUtf8ComponentIsRejectedAsync),
+                    Case("V4UndeclaredEnumValueIsBadXdr", "NFSv4.x arguments with an undeclared enum value are NFS4ERR_BADXDR (RFC 7530 Section 13.1.1.1, RFC 8881 Section 15.1.1.1)", HardeningDecodeCompoundCases.UndeclaredEnumValueIsBadXdrAsync),
+                    Case("V4TrailingBytesAndBadHeaderAreGarbageArgs", "Bytes after the last declared operation, and a COMPOUND header that cannot be decoded, are GARBAGE_ARGS (RFC 5531 Section 9)", HardeningDecodeCompoundCases.TrailingBytesAndBadHeaderAreGarbageArgsAsync),
+                });
+        }
+
+        private static TestCaseDescriptor Case(string caseId, string displayName, Func<CancellationToken, Task> execute)
+        {
+            return new TestCaseDescriptor(
+                suiteId: SuiteId,
+                caseId: caseId,
+                displayName: displayName,
+                tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
+                executeAsync: execute);
+        }
+    }
+}
