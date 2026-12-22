@@ -1,6 +1,7 @@
 namespace Test.Shared.Compliance
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
@@ -13,7 +14,7 @@ namespace Test.Shared.Compliance
     /// An in-process OpenNFS server for the MOUNT, NFSv3, NLM and NSM compliance cases: LocalNfsFileSystem over a
     /// temporary directory with a writable export <c>/export</c>, a second writable export <c>/other</c> (for
     /// NFS3ERR_XDEV) and a read-only export <c>/ro</c> (for NFS3ERR_ROFS), byte-range locking for NLM, and loopback
-    /// ephemeral ports for every program.
+    /// ephemeral ports for every program. The export <c>/denied</c> is refused by the mount authorization.
     /// </summary>
     internal sealed class V3ComplianceServer : IAsyncDisposable
     {
@@ -25,6 +26,9 @@ namespace Test.Shared.Compliance
 
         /// <summary>Path of the read-only export.</summary>
         internal const string ReadOnlyExportPath = "/ro";
+
+        /// <summary>An export the mount authorization denies, so MNT of it is MNT3ERR_ACCES.</summary>
+        internal const string DeniedExportPath = "/denied";
 
         private readonly OpenNfsServerApplication _Application;
 
@@ -70,6 +74,7 @@ namespace Test.Shared.Compliance
             Directory.CreateDirectory(Path.Combine(rootDirectory, "export"));
             Directory.CreateDirectory(Path.Combine(rootDirectory, "other"));
             Directory.CreateDirectory(Path.Combine(rootDirectory, "ro"));
+            Directory.CreateDirectory(Path.Combine(rootDirectory, "denied"));
             File.WriteAllText(Path.Combine(rootDirectory, "ro", "ro.txt"), "read-only");
 
             OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
@@ -78,7 +83,13 @@ namespace Test.Shared.Compliance
                 .UseFileHandleProvider(new PersistentMappingHandleProvider(Path.Combine(rootDirectory, "handles.json")))
                 .AddExport(ExportPath, Path.Combine(rootDirectory, "export"))
                 .AddExport(OtherExportPath, Path.Combine(rootDirectory, "other"))
-                .AddExport(ReadOnlyExportPath, Path.Combine(rootDirectory, "ro"), readOnly: true);
+                .AddExport(ReadOnlyExportPath, Path.Combine(rootDirectory, "ro"), readOnly: true)
+                .AddExport(DeniedExportPath, Path.Combine(rootDirectory, "denied"))
+                .UseMountAuthorization(new StaticMountAuthorization(
+                    new Dictionary<string, NfsMountAccessDisposition>(StringComparer.Ordinal)
+                    {
+                        [DeniedExportPath] = NfsMountAccessDisposition.Deny,
+                    }));
             if (withLocking)
             {
                 builder.UseLocking(new V3ComplianceLocking());
