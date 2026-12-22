@@ -13,11 +13,50 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         private RpcSecGssCallDisposition(
             bool continueProcessing,
             RpcMessageEnvelope? reply,
-            RpcSecGssAuthenticatedCall? authenticatedCall)
+            RpcSecGssAuthenticatedCall? authenticatedCall,
+            RpcMessageEnvelope? request = null)
         {
             ContinueProcessing = continueProcessing;
             Reply = reply;
             AuthenticatedCall = authenticatedCall;
+            Request = request;
+        }
+
+        /// <summary>
+        /// Gets the call the procedure runs with when <see cref="ContinueProcessing"/> is true and the arguments were
+        /// protected (RFC 2203 Sections 5.3.2.2 and 5.3.2.3): the same header with the verified or unwrapped
+        /// arguments. Null when the original call is used as is.
+        /// </summary>
+        public RpcMessageEnvelope? Request { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the call is silently discarded (RFC 2203 Section 5.3.3.1); then
+        /// <see cref="Reply"/> is <see cref="RpcMessageFactory.NoReply"/>, which the transport never sends.
+        /// </summary>
+        public bool IsDiscarded => Reply is not null && RpcMessageFactory.IsNoReply(Reply);
+
+        /// <summary>
+        /// Creates a disposition that continues to procedure dispatch with the authenticated call and the call whose
+        /// arguments were unprotected.
+        /// </summary>
+        /// <param name="authenticatedCall">The authenticated call.</param>
+        /// <param name="request">The call to dispatch.</param>
+        /// <returns>The disposition.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public static RpcSecGssCallDisposition Continue(RpcSecGssAuthenticatedCall authenticatedCall, RpcMessageEnvelope request)
+        {
+            ArgumentNullException.ThrowIfNull(authenticatedCall);
+            ArgumentNullException.ThrowIfNull(request);
+            return new RpcSecGssCallDisposition(continueProcessing: true, reply: null, authenticatedCall: authenticatedCall, request: request);
+        }
+
+        /// <summary>
+        /// Creates a disposition that discards the call without a reply (RFC 2203 Section 5.3.3.1).
+        /// </summary>
+        /// <returns>The disposition.</returns>
+        public static RpcSecGssCallDisposition Discard()
+        {
+            return new RpcSecGssCallDisposition(continueProcessing: false, reply: RpcMessageFactory.NoReply, authenticatedCall: null);
         }
 
         /// <summary>

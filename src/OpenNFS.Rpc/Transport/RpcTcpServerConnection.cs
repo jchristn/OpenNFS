@@ -185,6 +185,12 @@ namespace OpenNFS.Rpc.Transport
                             }
                         }
 
+                        if (RpcMessageFactory.IsNoReply(reply))
+                        {
+                            // The dispatcher discarded the call without a reply (RFC 2203 Section 5.3.3.1).
+                            continue;
+                        }
+
                         try
                         {
                             long sendStartTimestamp = Stopwatch.GetTimestamp();

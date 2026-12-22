@@ -228,6 +228,26 @@ namespace OpenNFS.Rpc.RpcMessages
         }
 
         /// <summary>
+        /// Gets the marker a dispatcher returns when a call must not be answered (for example an RPCSEC_GSS replay that
+        /// RFC 2203 Section 5.3.3.1 discards silently). The server transport sends nothing for it.
+        /// </summary>
+        public static RpcMessageEnvelope NoReply { get; } = new RpcMessageEnvelope(new rpc_msg
+        {
+            xid = 0,
+            body = new rpc_msg_body { mtype = msg_type.REPLY },
+        });
+
+        /// <summary>
+        /// Gets a value indicating whether the envelope is <see cref="NoReply"/>.
+        /// </summary>
+        /// <param name="reply">The reply.</param>
+        /// <returns><c>true</c> for the no-reply marker.</returns>
+        public static bool IsNoReply(RpcMessageEnvelope? reply)
+        {
+            return ReferenceEquals(reply, NoReply);
+        }
+
+        /// <summary>
         /// Checks the credential of a call before its procedure runs (RFC 5531 Section 9 and Appendix A) and builds the
         /// rejection when the server cannot accept it: an AUTH_SYS body that does not decode as <c>authsys_parms</c> gets
         /// AUTH_ERROR / AUTH_BADCRED, and a flavor other than AUTH_NONE, AUTH_SYS, RPCSEC_GSS and AUTH_TLS gets AUTH_ERROR /

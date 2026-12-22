@@ -36,6 +36,16 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         }
 
         /// <summary>
+        /// Gets the store that holds the established contexts (RFC 2203 Section 5.3.3.1).
+        /// </summary>
+        public IRpcSecGssContextStore ContextStore => contextStore;
+
+        /// <summary>
+        /// Gets a value indicating whether a GSS-API mechanism is registered.
+        /// </summary>
+        public bool IsMechanismRegistered => isMechanismRegistered;
+
+        /// <summary>
         /// Evaluates <paramref name="credential"/> against the server's policy and context store.
         /// </summary>
         /// <param name="credential">The inbound credential envelope.</param>

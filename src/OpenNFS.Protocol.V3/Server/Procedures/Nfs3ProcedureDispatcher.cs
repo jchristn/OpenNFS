@@ -115,8 +115,21 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 }
 
                 authenticatedCall = gssDisposition.AuthenticatedCall;
+                request = gssDisposition.Request ?? request;
             }
 
+            RpcMessageEnvelope procedureReply = await DispatchProcedureAsync(request, callBody, authenticatedCall, cancellationToken).ConfigureAwait(false);
+
+            // RFC 2203 Section 5.3.3.2: an RPCSEC_GSS data reply carries the MIC of the sequence number and protected results.
+            return await RpcSecGssCallProcessor.CompleteReplyAsync(procedureReply, authenticatedCall, _rpcSecGssMechanism, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<RpcMessageEnvelope> DispatchProcedureAsync(
+            RpcMessageEnvelope request,
+            call_body callBody,
+            RpcSecGssAuthenticatedCall? authenticatedCall,
+            CancellationToken cancellationToken)
+        {
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, authenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
