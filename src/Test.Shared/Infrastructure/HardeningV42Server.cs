@@ -5,6 +5,7 @@ namespace Test.Shared.Infrastructure
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
+    using OpenNFS.Server.FileHandles;
 
     /// <summary>
     /// An OpenNfsServerApplication serving NFSv4.1 and NFSv4.2 over a scratch directory exported at "/", either on separate
@@ -15,9 +16,12 @@ namespace Test.Shared.Infrastructure
     {
         private readonly OpenNfsServerApplication _Application;
 
-        private HardeningV42Server(OpenNfsServerApplication application, string rootDirectory, HardeningV42LocalCopyClone? copyClone)
+        private readonly string _ScratchDirectory;
+
+        private HardeningV42Server(OpenNfsServerApplication application, string scratchDirectory, string rootDirectory, HardeningV42LocalCopyClone? copyClone)
         {
             _Application = application;
+            _ScratchDirectory = scratchDirectory;
             RootDirectory = rootDirectory;
             CopyClone = copyClone;
         }
@@ -34,18 +38,25 @@ namespace Test.Shared.Infrastructure
 
         internal static Task<HardeningV42Server> StartAsync(HardeningV42Target target, bool enable41, bool withCapabilities, CancellationToken cancellationToken)
         {
-            return StartAsync(target, enable41, withCapabilities, 0, cancellationToken);
+            return StartAsync(target, enable41, withCapabilities, 0, false, cancellationToken);
         }
 
-        internal static async Task<HardeningV42Server> StartAsync(HardeningV42Target target, bool enable41, bool withCapabilities, int nfs42Port, CancellationToken cancellationToken)
+        internal static async Task<HardeningV42Server> StartAsync(HardeningV42Target target, bool enable41, bool withCapabilities, int nfs42Port, bool persistentHandles, CancellationToken cancellationToken)
         {
-            string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.HardeningV42", Guid.NewGuid().ToString("N"));
+            string scratchDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.HardeningV42", Guid.NewGuid().ToString("N"));
+            string rootDirectory = Path.Combine(scratchDirectory, "export");
             Directory.CreateDirectory(rootDirectory);
             HardeningV42LocalCopyClone? copyClone = withCapabilities ? new HardeningV42LocalCopyClone() : null;
             OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
                 .WithServerName("opennfs-hardening-v42")
                 .UseLocalFileSystem()
                 .AddExport("/", rootDirectory);
+            if (persistentHandles)
+            {
+                // Handles that survive RENAME, as in the NFSv4.1 pynfs case (NfsV41DockerInteropCases).
+                builder.UseFileHandleProvider(new PersistentMappingHandleProvider(Path.Combine(scratchDirectory, "handles.json")));
+            }
+
             if (copyClone is not null)
             {
                 builder.UseCopyClone(copyClone).UseSparseFiles(new HardeningV42LocalSparse());
@@ -71,11 +82,11 @@ namespace Test.Shared.Infrastructure
             catch
             {
                 await application.DisposeAsync().ConfigureAwait(false);
-                DeleteDirectory(rootDirectory);
+                DeleteDirectory(scratchDirectory);
                 throw;
             }
 
-            return new HardeningV42Server(application, rootDirectory, copyClone);
+            return new HardeningV42Server(application, scratchDirectory, rootDirectory, copyClone);
         }
 
         internal string HostPath(string name)
@@ -86,7 +97,7 @@ namespace Test.Shared.Infrastructure
         public async ValueTask DisposeAsync()
         {
             await _Application.DisposeAsync().ConfigureAwait(false);
-            DeleteDirectory(RootDirectory);
+            DeleteDirectory(_ScratchDirectory);
         }
 
         private static void DeleteDirectory(string directory)

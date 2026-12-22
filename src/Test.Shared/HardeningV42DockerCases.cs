@@ -48,7 +48,7 @@ namespace Test.Shared
         {
             string path = Path.Combine(RepositoryPaths.GetRepositoryRoot(), ExpectedFailuresRelativePath.Replace('/', Path.DirectorySeparatorChar));
             Dictionary<string, string> expected = NfsV41PynfsComparison.ReadExpectedFailures(path);
-            await using HardeningV42Server server = await HardeningV42Server.StartAsync(HardeningV42Target.DedicatedPorts, true, true, AllocatePort(), cancellationToken).ConfigureAwait(false);
+            await using HardeningV42Server server = await HardeningV42Server.StartAsync(HardeningV42Target.DedicatedPorts, true, true, AllocatePort(), true, cancellationToken).ConfigureAwait(false);
             NfsV41PynfsRunResult run = await NfsV41DockerRunner.RunPynfsAsync(
                 NfsV41DockerTarget.ForDockerHost(server.Nfs42Port, "/"),
                 new[] { "all" },
@@ -74,7 +74,7 @@ namespace Test.Shared
 
         private static async Task LinuxWorkloadAsync(HardeningV42Target target, CancellationToken cancellationToken)
         {
-            await using HardeningV42Server server = await HardeningV42Server.StartAsync(target, true, true, AllocatePort(), cancellationToken).ConfigureAwait(false);
+            await using HardeningV42Server server = await HardeningV42Server.StartAsync(target, true, true, AllocatePort(), false, cancellationToken).ConfigureAwait(false);
             NfsV41DockerTarget docker = NfsV41DockerTarget.ForDockerHost(server.Nfs42Port, "/");
             DockerCommandResult result = await NfsV41DockerRunner.RunLinuxWorkloadAsync(
                 docker,

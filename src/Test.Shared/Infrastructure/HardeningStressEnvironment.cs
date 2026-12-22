@@ -17,7 +17,6 @@ namespace Test.Shared.Infrastructure
     internal static class HardeningStressEnvironment
     {
         internal const string SecondsVariable = "OPENNFS_STRESS_SECONDS";
-        internal const string V42Variable = "OPENNFS_STRESS_V42";
         internal const string ClientImage = "onfs-hard-stress-client:local";
         internal const string NamePrefix = "onfs-hard-stress-";
         internal const int DefaultSeconds = 15;
@@ -36,25 +35,10 @@ namespace Test.Shared.Infrastructure
 
         /// <summary>
         /// Gets an empty string when the vers=4.2 kernel client cases can run, otherwise why they are skipped. The NFSv4.2
-        /// listener (<c>Nfs42CompoundExecutor</c>) implements only the session operations, PUTFH, PUTROOTFH, SAVEFH, LOOKUP
-        /// and the RFC 7862 operations; everything else an NFSv4.2 client needs from RFC 8881 (RECLAIM_COMPLETE,
-        /// SECINFO_NO_NAME, GETATTR, OPEN, READ, WRITE, CLOSE, ...) gets NFS4ERR_NOTSUPP, so a Linux vers=4.2 mount fails
-        /// with EREMOTEIO. Set <c>OPENNFS_STRESS_V42=1</c> to run the cases anyway.
+        /// listener serves every NFSv4.1 REQUIRED operation (see docs/hardening-v42.md), so these cases run whenever the
+        /// other Docker stress cases do.
         /// </summary>
-        internal static string V42SkipReason
-        {
-            get
-            {
-                if (SkipReason.Length != 0)
-                {
-                    return SkipReason;
-                }
-
-                return string.Equals(Environment.GetEnvironmentVariable(V42Variable), "1", StringComparison.Ordinal)
-                    ? string.Empty
-                    : "The NFSv4.2 listener answers RECLAIM_COMPLETE, SECINFO_NO_NAME, GETATTR, OPEN, READ, WRITE and the other RFC 8881 operations with NFS4ERR_NOTSUPP, so a Linux vers=4.2 mount fails (EREMOTEIO); set " + V42Variable + "=1 to run.";
-            }
-        }
+        internal static string V42SkipReason => SkipReason;
 
         /// <summary>
         /// Gets the duration of each timed workload: <c>OPENNFS_STRESS_SECONDS</c> when set to a positive integer, otherwise
