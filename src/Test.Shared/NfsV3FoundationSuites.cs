@@ -154,6 +154,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =
@@ -322,6 +323,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =
@@ -409,6 +411,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -503,6 +506,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -622,6 +626,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =
@@ -821,6 +826,7 @@ namespace Test.Shared
                                         {
                                             { @"C:\f", Encoding.ASCII.GetBytes("abcXYZ!?") },
                                         }))
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle restartedFileHandle =
@@ -882,6 +888,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =
@@ -1007,6 +1014,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -1177,6 +1185,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -1364,6 +1373,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fromDirectoryHandle =
@@ -1536,6 +1546,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fromDirectoryHandle =
@@ -1789,6 +1800,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -1921,6 +1933,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -2047,6 +2060,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -2180,6 +2194,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle sourceDirectoryHandle =
@@ -2396,6 +2411,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -2552,6 +2568,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle directoryHandle =
@@ -2712,6 +2729,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             Nfs3ProcedureDispatcher dispatcher =

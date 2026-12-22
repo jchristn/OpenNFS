@@ -593,6 +593,11 @@ namespace OpenNFS.Server.FileSystems
 
         internal int RetainedFileCount => _RetainedFiles.Count;
 
+        internal bool IsRetainedPath(string sourcePath)
+        {
+            return _RetainedFiles.TryGet(sourcePath, out _);
+        }
+
         /// <summary>
         /// Determines whether an NFS entry name can be stored verbatim by the host file system.
         /// On Windows, names that end with a space or a dot are silently trimmed by the OS, names containing
