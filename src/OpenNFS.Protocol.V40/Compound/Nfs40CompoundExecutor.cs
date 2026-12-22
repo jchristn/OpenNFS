@@ -932,10 +932,28 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateIllegalOperationResult();
             }
 
+            nfsstat4 precheck = PrecheckOperation(operation, state);
+            if (precheck != nfsstat4.NFS4_OK)
+            {
+                return new Nfs40CompoundOperationResult(precheck, Nfs40ResultFactory.CreateStatus(operationNumber.Value, precheck));
+            }
+
+            if (await ModifiesReadOnlyExportAsync(operation, state, cancellationToken).ConfigureAwait(false))
+            {
+                // RFC 7530 13.1.4.13: a modifying operation on an export the host exported read-only is
+                // NFS4ERR_ROFS.
+                return new Nfs40CompoundOperationResult(
+                    nfsstat4.NFS4ERR_ROFS,
+                    Nfs40ResultFactory.CreateStatus(operationNumber.Value, nfsstat4.NFS4ERR_ROFS));
+            }
+
             switch (operationNumber.Value)
             {
                 case nfs_opnum4.OP_ACCESS:
-                    return await HandleAccessAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    return await RestrictAccessOnReadOnlyExportAsync(
+                        await HandleAccessAsync(operation, state, cancellationToken).ConfigureAwait(false),
+                        state,
+                        cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_CLOSE:
                     return HandleClose(operation);
@@ -1086,7 +1104,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateAccessResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
-            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind);
+            // RFC 7530 16.1.4: supported holds only rights the client asked for.
+            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind) & arguments.access;
             return CreateAccessResult(
                 nfsstat4.NFS4_OK,
                 new ACCESS4resok
@@ -4301,6 +4320,104 @@ namespace OpenNFS.Protocol.V40.Compound
                 new NfsFileHandle(fileHandleBytes),
                 resolutionResponse.Resolution.Target,
                 pathInfoResponse.PathInfo);
+        }
+
+        private static nfsstat4 PrecheckOperation(nfs_argop4 operation, Nfs40CompoundState state)
+        {
+            bool hasHandle = state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? _);
+            switch (operation.argop)
+            {
+                case nfs_opnum4.OP_LOCK:
+                    return hasHandle ? ValidateLockRange(operation.oplock?.offset, operation.oplock?.length) : nfsstat4.NFS4_OK;
+                case nfs_opnum4.OP_LOCKT:
+                    return hasHandle ? ValidateLockRange(operation.oplockt?.offset, operation.oplockt?.length) : nfsstat4.NFS4_OK;
+                case nfs_opnum4.OP_LOCKU:
+                    return hasHandle ? ValidateLockRange(operation.oplocku?.offset, operation.oplocku?.length) : nfsstat4.NFS4_OK;
+                default:
+                    return nfsstat4.NFS4_OK;
+            }
+        }
+
+        /// <summary>
+        /// RFC 7530 16.10.4: a lock length of zero, or a length other than NFS4_UINT64_MAX whose range passes 2^64 - 1, is
+        /// NFS4ERR_INVAL.
+        /// </summary>
+        private static nfsstat4 ValidateLockRange(offset4? offset, length4? length)
+        {
+            if (offset is null || length is null)
+            {
+                return nfsstat4.NFS4_OK;
+            }
+
+            if (length.Value == 0UL || (length.Value != ulong.MaxValue && length.Value > ulong.MaxValue - offset.Value))
+            {
+                return nfsstat4.NFS4ERR_INVAL;
+            }
+
+            return nfsstat4.NFS4_OK;
+        }
+
+        /// <summary>
+        /// RFC 7530 16.1.4: ACCESS reports the rights the server would allow, so MODIFY, EXTEND and DELETE are not granted
+        /// on an export the host exported read-only.
+        /// </summary>
+        private async Task<Nfs40CompoundOperationResult> RestrictAccessOnReadOnlyExportAsync(
+            Nfs40CompoundOperationResult result,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            ACCESS4resok? granted = result.ResponseOperation.opaccess?.resok4;
+            if (result.Status != nfsstat4.NFS4_OK
+                || granted is null
+                || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle)
+                || currentHandle is null
+                || !await IsReadOnlyExportAsync(currentHandle, cancellationToken).ConfigureAwait(false))
+            {
+                return result;
+            }
+
+            granted.access &= ~(uint)(Nfs40Constants.ACCESS4_MODIFY | Nfs40Constants.ACCESS4_EXTEND | Nfs40Constants.ACCESS4_DELETE);
+            return result;
+        }
+
+        private async Task<bool> IsReadOnlyExportAsync(Nfs40CompoundResolvedHandle handle, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<OpenNfsExportDefinition> exports = await _server.GetExportsAsync(cancellationToken).ConfigureAwait(false);
+            for (int index = 0; index < exports.Count; index++)
+            {
+                if (string.Equals(exports[index].ExportPath, handle.Target.ExportPath, StringComparison.Ordinal))
+                {
+                    return exports[index].ReadOnly;
+                }
+            }
+
+            return false;
+        }
+
+        private async Task<bool> ModifiesReadOnlyExportAsync(
+            nfs_argop4 operation,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            bool modifies = operation.argop switch
+            {
+                nfs_opnum4.OP_CREATE => true,
+                nfs_opnum4.OP_LINK => true,
+                nfs_opnum4.OP_REMOVE => true,
+                nfs_opnum4.OP_RENAME => true,
+                nfs_opnum4.OP_SETATTR => true,
+                nfs_opnum4.OP_WRITE => true,
+                nfs_opnum4.OP_OPEN => operation.opopen is not null
+                    && ((operation.opopen.share_access & 2U) != 0U
+                        || operation.opopen.openhow?.opentype == opentype4.OPEN4_CREATE),
+                _ => false,
+            };
+            if (!modifies || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle) || currentHandle is null)
+            {
+                return false;
+            }
+
+            return await IsReadOnlyExportAsync(currentHandle, cancellationToken).ConfigureAwait(false);
         }
 
         private static OpenNfsExportDefinition SelectRootExport(IReadOnlyList<OpenNfsExportDefinition> exports)
