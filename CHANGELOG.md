@@ -20,7 +20,7 @@ See [docs/transport-limits.md](./docs/transport-limits.md).
 - A malformed AUTH_SYS body (machine name over 255 bytes, more than 16 gids, cut short) was accepted on MOUNT, NFSv3, NLM, NSM, NFSv4.0 and NFSv4.2; it is now `AUTH_BADCRED` (RFC 5531 Appendix A).
 - A slow peer could hold a connection forever by sending one byte of a record just inside the idle timeout; records now have a whole-record deadline.
 - `XdrReader.ReadVariableArray` allocated an array of the declared count before reading elements; a count larger than the remaining data could hold (RFC 4506 Section 4: every item takes at least 4 bytes) is now refused first.
-- The NFSv4.2 listener and the single NFS port closed connections idle for 60 seconds, shorter than the 90 second lease, like the NFSv4.1 listener did before 0.3.0; they now keep them for at least four leases.
+- Every listener except NFSv4.1 closed connections idle for 60 seconds, shorter than the NFSv4 lease, so NFSv4.0 and NFSv4.2 clients renewing at two-thirds of a 90 second lease could lose their connection; the idle limit is now `RpcServerLimits.IdleTimeout` (6 minutes), and the NFSv4.2 listener and the single NFS port use at least four leases like NFSv4.1.
 - A failed accept (`EMFILE`, a reset during accept) ended the listener's accept loop for good; the loop now keeps accepting.
 
 ### Added: NFSv4.1 server (RFC 8881)
