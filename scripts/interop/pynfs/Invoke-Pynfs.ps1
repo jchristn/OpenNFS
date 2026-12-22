@@ -13,6 +13,8 @@ param(
     [string[]]$TestCodes = @(),
     [switch]$UseSampleServer,
     [switch]$UseLinuxNfs41Server,
+    [switch]$UsePynfsImage,
+    [string]$ExpectedFailuresPath = "",
     [switch]$PlanOnly
 )
 
@@ -65,6 +67,53 @@ if ($UseLinuxNfs41Server) {
 }
 
 $RepositoryRoot = Resolve-InteropRepositoryRoot -RepositoryRoot $RepositoryRoot -ScriptRoot $PSScriptRoot
+
+if ($UsePynfsImage) {
+    # Runs the pinned pynfs image built from scripts/interop/pynfs/Dockerfile against an already running
+    # server (ServerHost as seen from the container, ServerPort, ExportPath), then compares the results with
+    # the expected-failures list. No PYNFS_ROOT checkout is needed.
+    if ($MinorVersion -ne 1) {
+        throw "-UsePynfsImage currently runs the pynfs NFSv4.1 suite only."
+    }
+
+    if ([string]::IsNullOrWhiteSpace($ServerHost) -or $ServerPort -le 0) {
+        throw "ServerHost and ServerPort are required with -UsePynfsImage."
+    }
+
+    $ResultsDirectory = Ensure-InteropDirectory (Resolve-InteropPath -BasePath $RepositoryRoot -Path $ResultsDirectory)
+    $imageCodes = if ($null -eq $TestCodes -or $TestCodes.Count -eq 0) { @("all") } else { @($TestCodes | ForEach-Object { $_ -split "," } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) }
+    $image = "onfs-v41-pynfs:local"
+    $plannedCommand = "cd nfs4.1 && python3 testserver.py " + (ConvertTo-InteropShellArgument -Value "nfs://${ServerHost}:$ServerPort$ExportPath") + " --maketree --security=sys --jsonout=/results/pynfs-results.json " + (($imageCodes | ForEach-Object { ConvertTo-InteropShellArgument -Value $_ }) -join " ")
+    Write-Host "suite=pynfs"
+    Write-Host "image=$image"
+    Write-Host "command=$plannedCommand"
+    if ($PlanOnly) {
+        return
+    }
+
+    $build = Invoke-InteropProcess -FilePath "docker" -Arguments @("build", "--tag", $image, $PSScriptRoot) -WorkingDirectory $RepositoryRoot -TimeoutSeconds 1200
+    if ($build.ExitCode -ne 0) {
+        throw "Failed to build the pynfs image.$([Environment]::NewLine)$($build.StandardError)"
+    }
+
+    $containerName = "onfs-v41-pynfs-" + [Guid]::NewGuid().ToString("N")
+    $run = Invoke-InteropProcess -FilePath "docker" -Arguments @(
+        "run", "--rm", "--name", $containerName,
+        "--add-host", "host.docker.internal:host-gateway",
+        "--volume", "${ResultsDirectory}:/results",
+        $image, $plannedCommand) -WorkingDirectory $RepositoryRoot -TimeoutSeconds 3600
+    Set-Content -Encoding UTF8 -Path (Join-Path $ResultsDirectory "stdout.log") -Value $run.StandardOutput
+    Set-Content -Encoding UTF8 -Path (Join-Path $ResultsDirectory "stderr.log") -Value $run.StandardError
+
+    $imageResultsPath = Join-Path $ResultsDirectory "pynfs-results.json"
+    if (-not (Test-Path $imageResultsPath -PathType Leaf)) {
+        throw "pynfs wrote no results JSON (exit code $($run.ExitCode)).$([Environment]::NewLine)$($run.StandardOutput)$([Environment]::NewLine)$($run.StandardError)"
+    }
+
+    $effectiveExpectedFailures = if ([string]::IsNullOrWhiteSpace($ExpectedFailuresPath)) { Join-Path $PSScriptRoot "nfs41-expected-failures.txt" } else { $ExpectedFailuresPath }
+    & (Join-Path $PSScriptRoot "Compare-PynfsResults.ps1") -ResultsJsonPath $imageResultsPath -ExpectedFailuresPath $effectiveExpectedFailures
+    exit $LASTEXITCODE
+}
 $ResultsDirectory = Ensure-InteropDirectory (Resolve-InteropPath -BasePath $RepositoryRoot -Path $ResultsDirectory)
 $manifestPath = Join-Path $ResultsDirectory "pynfs-manifest.json"
 $resultsJsonPath = Join-Path $ResultsDirectory "pynfs-results.json"

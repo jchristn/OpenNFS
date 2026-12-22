@@ -1,0 +1,8 @@
+# pynfs nfs4.1/testserver.py tests that are expected to fail against OpenNFS.
+#
+# One test code per line (as printed in the first column of pynfs output, for example SEQ9b).
+# Text after '#' is the reason and is required for every entry: name the RFC 8881 section or
+# the pynfs behavior that explains the failure. Blank lines and comment-only lines are ignored.
+# A failure not listed here fails the run; a listed test that passes is reported so the entry
+# can be removed. Compared by Compare-PynfsResults.ps1 and by the Touchstone case
+# NfsV41DockerInteropCases.PynfsNfs41SuiteAgainstOpenNfs.
