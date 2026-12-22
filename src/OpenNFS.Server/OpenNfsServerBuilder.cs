@@ -30,6 +30,7 @@ namespace OpenNFS.Server
         private INfsExportProvider? _ExportProvider;
         private INfsMountAuthorization? _MountAuthorization;
         private IFileHandleProvider? _FileHandleProvider;
+        private byte[]? _FileHandleSecret;
         private INfsFileSystem? _FileSystem;
         private INfsIdMapper? _IdMapper;
         private INfsLocking? _Locking;
@@ -176,6 +177,45 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(fileHandleProvider);
             _FileHandleProvider = fileHandleProvider;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the secret the default <see cref="IntrinsicHandleProvider"/> authenticates filehandles with
+        /// (<see cref="OpenNfsServerSettings.FileHandleSecret"/>). Give every node of a cluster the same secret. Cannot be
+        /// combined with <see cref="UseFileHandleProvider"/>; a configured provider keeps its own secret.
+        /// </summary>
+        /// <param name="secret">
+        /// The secret; the builder keeps a copy.
+        /// Minimum length: <see cref="IntrinsicHandleProvider.MinimumSecretLengthBytes"/> bytes.
+        /// Maximum length: <see cref="IntrinsicHandleProvider.MaximumSecretLengthBytes"/> bytes.
+        /// </param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="secret"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="secret"/> has an unsupported length.</exception>
+        public OpenNfsServerBuilder UseFileHandleSecret(byte[] secret)
+        {
+            ArgumentNullException.ThrowIfNull(secret);
+            IntrinsicHandleProvider.ValidateSecret(secret, nameof(secret));
+            _FileHandleSecret = (byte[])secret.Clone();
+            return this;
+        }
+
+        /// <summary>
+        /// Loads the filehandle secret from <paramref name="path"/>, creating a random one there first when the file does
+        /// not exist (<see cref="IntrinsicHandleProvider.LoadOrCreateSecretFile"/>), and uses it as
+        /// <see cref="UseFileHandleSecret"/> does. Keep the file with the server's other persistent state (for example
+        /// beside the <c>INfsStateStore</c> data or the <c>DurableFileHandleProvider</c> state directory) so that
+        /// handles stay valid across restarts.
+        /// </summary>
+        /// <param name="path">Path of the secret file.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="path"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="System.IO.InvalidDataException">Thrown when the file does not hold a secret of a supported length.</exception>
+        /// <exception cref="System.IO.IOException">Thrown when the file cannot be read or written.</exception>
+        public OpenNfsServerBuilder UseFileHandleSecretFile(string path)
+        {
+            _FileHandleSecret = IntrinsicHandleProvider.LoadOrCreateSecretFile(path);
             return this;
         }
 
@@ -457,7 +497,10 @@ namespace OpenNFS.Server
         /// Builds an immutable settings object from the current builder state.
         /// </summary>
         /// <returns>The configured server settings.</returns>
-        /// <exception cref="InvalidOperationException">Thrown when the mandatory file system contract has not been configured.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the mandatory file system contract has not been configured, or when a filehandle secret is combined
+        /// with a configured filehandle provider.
+        /// </exception>
         public OpenNfsServerSettings BuildSettings()
         {
             if (_FileSystem is null)
@@ -474,7 +517,7 @@ namespace OpenNFS.Server
                 maximumConnections: _MaximumConnections,
                 exportProvider: ResolveExportProvider(),
                 mountAuthorization: _MountAuthorization ?? AllowAllNfsMountAuthorization.Instance,
-                fileHandleProvider: _FileHandleProvider ?? IntrinsicHandleProvider.Default,
+                fileHandleProvider: _FileHandleProvider,
                 locking: ResolveLocking(),
                 acls: ResolveAcls(),
                 delegations: ResolveDelegations(),
@@ -488,7 +531,8 @@ namespace OpenNFS.Server
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
             }
                 .ApplyIdentityOptions(_ServerIdentity, _WriteVerifierProvider)
-                .ApplyTlsOptions(_Tls, _TlsRequiredListeners);
+                .ApplyTlsOptions(_Tls, _TlsRequiredListeners)
+                .ApplyFileHandleSecret(_FileHandleSecret);
         }
 
         /// <summary>

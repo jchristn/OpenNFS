@@ -25,7 +25,7 @@ namespace Test.Shared
         {
             return new List<TestCaseDescriptor>
             {
-                Create("ShortTargetIsInlineAndSurvivesNewProvider", "A target that fits in 64 bytes is the handle and resolves in a new provider instance", ShortTargetIsInlineAsync),
+                Create("ShortTargetIsInlineAndSurvivesNewProvider", "A target that fits in 64 bytes is the handle and resolves in a new provider instance with the same secret", ShortTargetIsInlineAsync),
                 Create("LongTargetGetsDigestHandleWithinNfs3Limit", "A deep path gets a 38-byte digest handle that resolves to the same target", LongTargetGetsDigestHandleAsync),
                 Create("DigestHandleUnknownToNewProviderIsNotFound", "A digest handle from another provider instance is not found, so the server answers it as stale", DigestHandleUnknownToNewProviderAsync),
                 Create("MaximumBelowDigestLengthRefusesLongTarget", "A maximum below the digest length refuses a target that does not fit inline", MaximumBelowDigestLengthAsync),
@@ -46,13 +46,14 @@ namespace Test.Shared
         private static async Task ShortTargetIsInlineAsync(CancellationToken cancellationToken)
         {
             NfsFileHandleTarget target = new NfsFileHandleTarget("/e", "/srv/e/a.txt");
-            NfsFileHandle handle = await CreateAsync(new IntrinsicHandleProvider(), target, cancellationToken).ConfigureAwait(false);
+            byte[] secret = IntrinsicHandleProvider.CreateSecret();
+            NfsFileHandle handle = await CreateAsync(new IntrinsicHandleProvider(secret), target, cancellationToken).ConfigureAwait(false);
             if (!Encoding.UTF8.GetString(handle.Bytes.Span).StartsWith("ONFSH1", StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Expected a short target to be encoded inline.");
             }
 
-            NfsFileHandleResolution resolution = await ResolveAsync(new IntrinsicHandleProvider(), handle, cancellationToken).ConfigureAwait(false);
+            NfsFileHandleResolution resolution = await ResolveAsync(new IntrinsicHandleProvider(secret), handle, cancellationToken).ConfigureAwait(false);
             ExpectTarget(resolution, target);
         }
 

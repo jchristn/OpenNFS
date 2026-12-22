@@ -21,6 +21,7 @@ namespace OpenNFS.Server
         private RpcServerLimits _TransportLimits = new RpcServerLimits();
         private RpcConnectionGate? _ConnectionGate;
         private OpenNfsServerIdentity? _ServerIdentity;
+        private readonly FileHandles.FileHandleSecretHolder? _DefaultFileHandleSecret;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServerSettings"/> class.
@@ -60,7 +61,8 @@ namespace OpenNFS.Server
         /// </param>
         /// <param name="fileHandleProvider">
         /// Filehandle provider used to create and resolve stable server-side filehandles.
-        /// Default value: <see cref="FileHandles.IntrinsicHandleProvider.Default"/>.
+        /// Default value: a new <see cref="FileHandles.IntrinsicHandleProvider"/> for these settings, keyed with
+        /// <see cref="FileHandleSecret"/>.
         /// </param>
         /// <param name="locking">Optional locking capability contract.</param>
         /// <param name="acls">Optional ACL capability contract.</param>
@@ -121,7 +123,16 @@ namespace OpenNFS.Server
             }
 
             FileSystem = fileSystem;
-            FileHandleProvider = fileHandleProvider ?? FileHandles.IntrinsicHandleProvider.Default;
+            if (fileHandleProvider is null)
+            {
+                _DefaultFileHandleSecret = new FileHandles.FileHandleSecretHolder(FileHandles.IntrinsicHandleProvider.CreateSecret());
+                FileHandleProvider = new FileHandles.IntrinsicHandleProvider(_DefaultFileHandleSecret);
+            }
+            else
+            {
+                FileHandleProvider = fileHandleProvider;
+            }
+
             IFileHandleLifecycle? handleLifecycle = FileHandleProvider as IFileHandleLifecycle;
             FileHandlesArePersistent = handleLifecycle?.HandlesArePersistent ?? true;
             // Source identifiers of an INfsObjectIdentity host are opaque and name the object, not a path, so they stay the
@@ -132,7 +143,7 @@ namespace OpenNFS.Server
                 : new NfsRemovedFileCoordinator(fileSystem as INfsRemovedFileRetention, handleLifecycle, () => _State);
             InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem, opaqueIdentity ? null : handleLifecycle, RemovedFiles);
             ObjectIdentity = fileSystem as INfsObjectIdentity;
-            InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
+            TrackedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             ServerName = serverName;
@@ -258,7 +269,9 @@ namespace OpenNFS.Server
         /// </summary>
         public INfsDirectoryPaging? DirectoryPaging { get; }
 
-        internal INfsObjectIdentity? InstrumentedObjectIdentity { get; }
+        internal INfsObjectIdentity? InstrumentedObjectIdentity => TrackedObjectIdentity;
+
+        internal TelemetryNfsObjectIdentity? TrackedObjectIdentity { get; }
 
         internal INfsDirectoryPaging? InstrumentedDirectoryPaging { get; }
 
@@ -376,6 +389,35 @@ namespace OpenNFS.Server
         public IFileHandleProvider FileHandleProvider { get; }
 
         /// <summary>
+        /// Gets the secret the default <see cref="FileHandles.IntrinsicHandleProvider"/> authenticates its filehandles with
+        /// (HMAC-SHA256, see <c>docs/filehandles.md</c>), or an empty value when a filehandle provider was configured, which
+        /// then keeps its own secret. Set it to a secret kept with the server's other state so that handles stay valid
+        /// across restarts, and to the same secret on every node of a cluster behind a load balancer.
+        /// <see cref="OpenNfsServerBuilder.UseFileHandleSecretFile"/> loads or creates such a secret.
+        /// Default value: a random secret of <see cref="FileHandles.IntrinsicHandleProvider.GeneratedSecretLengthBytes"/>
+        /// bytes per settings instance, so handles are stale after a restart.
+        /// Minimum length: <see cref="FileHandles.IntrinsicHandleProvider.MinimumSecretLengthBytes"/> bytes.
+        /// Maximum length: <see cref="FileHandles.IntrinsicHandleProvider.MaximumSecretLengthBytes"/> bytes.
+        /// The settings keep their own copy.
+        /// </summary>
+        /// <exception cref="ArgumentException">Thrown when set to a value of an unsupported length.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when set on settings with a configured filehandle provider.</exception>
+        public ReadOnlyMemory<byte> FileHandleSecret
+        {
+            get
+            {
+                return _DefaultFileHandleSecret is null
+                    ? ReadOnlyMemory<byte>.Empty
+                    : new ReadOnlyMemory<byte>((byte[])_DefaultFileHandleSecret.Secret.Clone());
+            }
+
+            init
+            {
+                ApplyFileHandleSecret(value.ToArray());
+            }
+        }
+
+        /// <summary>
         /// Gets the optional capability catalog associated with the settings.
         /// </summary>
         public NfsServerCapabilities Capabilities { get; }
@@ -439,6 +481,25 @@ namespace OpenNFS.Server
 
             Tls = tls;
             TlsRequiredListeners = requiredListeners;
+            return this;
+        }
+
+        internal OpenNfsServerSettings ApplyFileHandleSecret(byte[]? secret)
+        {
+            if (secret is null)
+            {
+                return this;
+            }
+
+            FileHandles.IntrinsicHandleProvider.ValidateSecret(secret, nameof(FileHandleSecret));
+            if (_DefaultFileHandleSecret is null)
+            {
+                throw new InvalidOperationException(
+                    "A filehandle secret applies to the default IntrinsicHandleProvider only; this server uses the configured provider '"
+                    + FileHandleProvider.GetType().FullName + "', which keeps its own secret.");
+            }
+
+            _DefaultFileHandleSecret.Replace((byte[])secret.Clone());
             return this;
         }
 

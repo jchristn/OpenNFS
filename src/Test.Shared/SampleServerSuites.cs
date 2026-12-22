@@ -162,6 +162,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/exports/default", @"C:\Exports\Default")
                                 .Build();
 
                             if (server.Settings.FileHandleProvider is not IntrinsicHandleProvider)

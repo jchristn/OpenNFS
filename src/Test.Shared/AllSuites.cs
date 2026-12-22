@@ -63,7 +63,8 @@ namespace Test.Shared
                     HardeningDecodeSuites.Create(),
                     HardeningStressSuites.Create(),
                     HardeningProcessHygieneSuites.Create(),
-                    HardeningClientRobustnessSuites.Create()
+                    HardeningClientRobustnessSuites.Create(),
+                    HardeningConfineSuites.Create()
                 };
             }
         }
