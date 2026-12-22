@@ -81,6 +81,36 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Initializes a new instance of the <see cref="NfsPathInfo"/> class with permission mode bits and a stable object identity.
+        /// </summary>
+        /// <param name="path">Host source identifier (a path, or an opaque identifier for hosts that implement <c>INfsObjectIdentity</c>).</param>
+        /// <param name="kind">Resolved path kind.</param>
+        /// <param name="length">Best-known byte length for the resolved path.</param>
+        /// <param name="accessTimeUtc">Best-known last-access timestamp for the resolved path, in UTC.</param>
+        /// <param name="modificationTimeUtc">Best-known last-modification timestamp for the resolved path, in UTC.</param>
+        /// <param name="changeTimeUtc">Best-known metadata-change timestamp for the resolved path, in UTC.</param>
+        /// <param name="mode">Permission and mode bits reported to clients, or <c>null</c> to report the server defaults.</param>
+        /// <param name="identity">
+        /// Stable host-defined identity of the object that survives renames, or <c>null</c>. The server copies it into the
+        /// filehandle targets it mints for the object (<see cref="NfsFileHandleTarget.StableIdentity"/>) and, for hosts that
+        /// implement <c>INfsObjectIdentity</c>, keys NFSv4 open, lock, and delegation state by it.
+        /// </param>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="path"/> is empty or whitespace.</exception>
+        public NfsPathInfo(
+            string path,
+            NfsPathKind kind,
+            ulong length,
+            DateTimeOffset? accessTimeUtc,
+            DateTimeOffset? modificationTimeUtc,
+            DateTimeOffset? changeTimeUtc,
+            uint? mode,
+            NfsFileHandleIdentity? identity)
+            : this(path, kind, length, accessTimeUtc, modificationTimeUtc, changeTimeUtc, mode)
+        {
+            Identity = identity;
+        }
+
+        /// <summary>
         /// Gets the host-local source path that was resolved.
         /// </summary>
         public string Path { get; }
@@ -114,6 +144,11 @@ namespace OpenNFS.Server
         /// Gets the permission and mode bits (low 12 bits of a POSIX mode) reported to clients, or <c>null</c> when the server defaults apply.
         /// </summary>
         public uint? Mode { get; }
+
+        /// <summary>
+        /// Gets the stable host-defined identity of the object, or <c>null</c> when the host did not supply one.
+        /// </summary>
+        public NfsFileHandleIdentity? Identity { get; }
 
         /// <summary>
         /// Gets a value indicating whether the source path currently exists.

@@ -6,6 +6,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -70,11 +71,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTDIR, currentDirectoryWcc);
             }
 
-            NfsReadDirectoryResponse childDirectoryResponse =
-                await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
-                    new NfsReadDirectoryRequest(childPathInfo.Path, cancellationToken)).ConfigureAwait(false);
-
-            if (childDirectoryResponse.Entries.Count > 0)
+            if (!await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false))
             {
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentDirectoryWcc);
             }

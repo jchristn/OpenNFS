@@ -130,7 +130,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
             NfsFileHandleTarget createdTarget = new NfsFileHandleTarget(
                 directoryTarget.ExportPath,
-                createResponse.PathInfo.Path);
+                createResponse.PathInfo.Path,
+                createResponse.PathInfo.Identity);
 
             return new SYMLINK3res
             {

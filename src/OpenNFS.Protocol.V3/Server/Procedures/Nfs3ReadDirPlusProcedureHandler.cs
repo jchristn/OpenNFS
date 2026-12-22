@@ -116,7 +116,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 NfsDirectoryEntryInfo directoryEntry = directoryEntries[index];
                 NfsFileHandleTarget childTarget = new NfsFileHandleTarget(
                     directoryResolution.Target.ExportPath,
-                    directoryEntry.PathInfo.Path);
+                    directoryEntry.PathInfo.Path,
+                    directoryEntry.PathInfo.Identity);
                 entry3 directoryInformationEntry = new entry3
                 {
                     fileid = Nfs3MetadataResolver.CreateFileId(childTarget),

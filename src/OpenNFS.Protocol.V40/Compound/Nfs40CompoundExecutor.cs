@@ -25,6 +25,9 @@ namespace OpenNFS.Protocol.V40.Compound
         private readonly OpenNfsServer _server;
         private readonly Nfs40StateManager _stateManager;
         private readonly Nfs40WriteStateTracker _writeState;
+        private readonly Dictionary<string, Nfs40RetainedObject> _retainedObjects = new Dictionary<string, Nfs40RetainedObject>(StringComparer.Ordinal);
+        private readonly SemaphoreSlim _retainedObjectsGate = new SemaphoreSlim(1, 1);
+        private long _observedOpenStateRemovalGeneration;
 
         internal Nfs40CompoundExecutor(OpenNfsServer server)
             : this(server, leaseWindow: null, gracePeriodDuration: null, utcNow: null)
@@ -132,12 +135,96 @@ namespace OpenNFS.Protocol.V40.Compound
                 }
             }
 
+            await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
+
             return new COMPOUND4res
             {
                 status = overallStatus,
                 tag = CreateResponseTag(arguments.tag),
                 resarray = results.ToArray(),
             };
+        }
+
+        private async Task RetainOpenedObjectAsync(
+            string fileKey,
+            Nfs40CompoundResolvedHandle openedHandle,
+            CancellationToken cancellationToken)
+        {
+            if (_server.Settings.InstrumentedObjectIdentity is null)
+            {
+                return;
+            }
+
+            await _retainedObjectsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (_retainedObjects.ContainsKey(fileKey))
+                {
+                    return;
+                }
+
+                Nfs40RetainedObject retained = new Nfs40RetainedObject(
+                    openedHandle.Target.ExportPath,
+                    openedHandle.Target.SourcePath,
+                    NfsObjectIdentitySupport.ResolveIdentity(openedHandle.Target, openedHandle.PathInfo));
+                await _server.Settings.InstrumentedObjectIdentity.RetainObjectAsync(
+                    new NfsObjectReferenceRequest(
+                        retained.ExportPath,
+                        retained.SourcePath,
+                        retained.Identity,
+                        cancellationToken)).ConfigureAwait(false);
+                _retainedObjects.Add(fileKey, retained);
+            }
+            finally
+            {
+                _retainedObjectsGate.Release();
+            }
+        }
+
+        private async Task ReleaseUnreferencedObjectsAsync(CancellationToken cancellationToken)
+        {
+            if (_server.Settings.InstrumentedObjectIdentity is null)
+            {
+                return;
+            }
+
+            long generation = _stateManager.OpenStateRemovalGeneration;
+            if (generation == Interlocked.Read(ref _observedOpenStateRemovalGeneration))
+            {
+                return;
+            }
+
+            // Releasing a reference follows CLOSE or lease expiry; it is not an action of the current caller.
+            using NfsCallerContextScopeHandle suppressedCaller = NfsCallerContextScope.Suppress();
+            await _retainedObjectsGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                Interlocked.Exchange(ref _observedOpenStateRemovalGeneration, generation);
+                List<string> releasedKeys = new List<string>();
+                foreach (KeyValuePair<string, Nfs40RetainedObject> retained in _retainedObjects)
+                {
+                    if (!_stateManager.HasOpenStateForFile(retained.Key))
+                    {
+                        releasedKeys.Add(retained.Key);
+                    }
+                }
+
+                for (int index = 0; index < releasedKeys.Count; index++)
+                {
+                    Nfs40RetainedObject released = _retainedObjects[releasedKeys[index]];
+                    _retainedObjects.Remove(releasedKeys[index]);
+                    await _server.Settings.InstrumentedObjectIdentity.ReleaseObjectAsync(
+                        new NfsObjectReferenceRequest(
+                            released.ExportPath,
+                            released.SourcePath,
+                            released.Identity,
+                            cancellationToken)).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _retainedObjectsGate.Release();
+            }
         }
 
         private static uint CreateAccessMask(NfsPathKind pathKind)
@@ -1037,7 +1124,8 @@ namespace OpenNFS.Protocol.V40.Compound
                         createdHandle = await CreateResolvedHandleAsync(
                             new NfsFileHandleTarget(
                                 refreshedDirectory.Target.ExportPath,
-                                createDirectoryResponse.PathInfo.Path),
+                                createDirectoryResponse.PathInfo.Path,
+                                createDirectoryResponse.PathInfo.Identity),
                             cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception exception) when (
@@ -1094,7 +1182,8 @@ namespace OpenNFS.Protocol.V40.Compound
                         createdHandle = await CreateResolvedHandleAsync(
                             new NfsFileHandleTarget(
                                 refreshedDirectory.Target.ExportPath,
-                                createLinkResponse.PathInfo.Path),
+                                createLinkResponse.PathInfo.Path,
+                                createLinkResponse.PathInfo.Identity),
                             cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception exception) when (
@@ -1587,7 +1676,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            string fileKey = BuildOpenFileKey(refreshedHandle.Target.ExportPath, refreshedHandle.Target.SourcePath);
+            string fileKey = BuildOpenFileKey(refreshedHandle);
             Nfs40LockPreparationResult preparation;
             if (arguments.locker.new_lock_owner)
             {
@@ -1779,7 +1868,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            string fileKey = BuildOpenFileKey(refreshedHandle.Target.ExportPath, refreshedHandle.Target.SourcePath);
+            string fileKey = BuildOpenFileKey(refreshedHandle);
             Nfs40LockPreparationResult preparation =
                 _stateManager.PrepareUnlock(arguments.lock_stateid, arguments.seqid, fileKey);
             if (preparation.Status != nfsstat4.NFS4_OK || preparation.PendingOperation is null)
@@ -1868,7 +1957,8 @@ namespace OpenNFS.Protocol.V40.Compound
 
             NfsFileHandleTarget childTarget = new NfsFileHandleTarget(
                 refreshedHandle.Target.ExportPath,
-                childPathInfo.Path);
+                childPathInfo.Path,
+                childPathInfo.Identity);
             NfsFileHandle childFileHandle =
                 await _server.CreateFileHandleAsync(childTarget, cancellationToken).ConfigureAwait(false);
             state.SetCurrentHandle(new Nfs40CompoundResolvedHandle(childFileHandle, childTarget, childPathInfo));
@@ -2090,8 +2180,34 @@ namespace OpenNFS.Protocol.V40.Compound
                         return CreateOpenResult(nfsstat4.NFS4ERR_NOTDIR);
                     }
 
-                    string targetSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(refreshedHandle.Target.SourcePath, entryName);
-                    fileKey = BuildOpenFileKey(refreshedHandle.Target.ExportPath, targetSourcePath);
+                    string targetSourcePath;
+                    if (_server.Settings.UsesOpaqueIdentity)
+                    {
+                        // Opaque identifiers are never combined: the child's identity comes from the host's LOOKUP answer.
+                        // A name that does not exist yet has no open state, so validation uses a key nothing else holds.
+                        NfsPathInfo existingChildPathInfo =
+                            await LookupChildPathInfoAsync(refreshedHandle.Target, entryName, cancellationToken).ConfigureAwait(false);
+                        if (existingChildPathInfo.Exists)
+                        {
+                            NfsFileHandleTarget existingChildTarget = new NfsFileHandleTarget(
+                                refreshedHandle.Target.ExportPath,
+                                existingChildPathInfo.Path,
+                                existingChildPathInfo.Identity);
+                            fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(true, existingChildTarget, existingChildPathInfo);
+                            targetSourcePath = existingChildPathInfo.Path;
+                        }
+                        else
+                        {
+                            fileKey = "pending|" + Guid.NewGuid().ToString("N");
+                            targetSourcePath = refreshedHandle.Target.SourcePath;
+                        }
+                    }
+                    else
+                    {
+                        targetSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(refreshedHandle.Target.SourcePath, entryName);
+                        fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(refreshedHandle.Target.ExportPath, targetSourcePath);
+                    }
+
                     nfsstat4 validationStatus = _stateManager.ValidateOpen(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
@@ -2154,7 +2270,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             }
 
                             openedHandle = await CreateResolvedHandleAsync(
-                                new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path),
+                                new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path, childPathInfo.Identity),
                                 cancellationToken).ConfigureAwait(false);
                             break;
                         }
@@ -2219,7 +2335,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                 }
 
                                 openedHandle = await CreateResolvedHandleAsync(
-                                    new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path),
+                                    new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path, childPathInfo.Identity),
                                     cancellationToken).ConfigureAwait(false);
 
                                 if (createAttributes is not null)
@@ -2271,7 +2387,8 @@ namespace OpenNFS.Protocol.V40.Compound
                                 openedHandle = await CreateResolvedHandleAsync(
                                     new NfsFileHandleTarget(
                                         refreshedHandle.Target.ExportPath,
-                                        createResponse.PathInfo.Path),
+                                        createResponse.PathInfo.Path,
+                                        createResponse.PathInfo.Identity),
                                     cancellationToken).ConfigureAwait(false);
 
                                 if (createAttributes is not null)
@@ -2311,6 +2428,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     if (openedHandle is null)
                     {
                         return CreateOpenResult(nfsstat4.NFS4ERR_SERVERFAULT);
+                    }
+
+                    if (_server.Settings.UsesOpaqueIdentity)
+                    {
+                        fileKey = BuildOpenFileKey(openedHandle);
                     }
 
                     transition = _stateManager.Open(
@@ -2381,7 +2503,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                     }
 
-                    fileKey = BuildOpenFileKey(refreshedHandle.Target.ExportPath, refreshedHandle.Target.SourcePath);
+                    fileKey = BuildOpenFileKey(refreshedHandle);
                     openedHandle = refreshedHandle;
                     transition = _stateManager.ReclaimOpen(
                         arguments.owner?.clientid,
@@ -2404,6 +2526,11 @@ namespace OpenNFS.Protocol.V40.Compound
 
                 default:
                     return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
+            }
+
+            if (openedHandle is not null)
+            {
+                await RetainOpenedObjectAsync(fileKey, openedHandle, cancellationToken).ConfigureAwait(false);
             }
 
             open_delegation4 delegation = CreateNoDelegation();
@@ -2533,9 +2660,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateDelegationReturnResult(refreshStatus);
             }
 
-            string fileKey = BuildOpenFileKey(
-                refreshedHandle.Target.ExportPath,
-                refreshedHandle.Target.SourcePath);
+            string fileKey = BuildOpenFileKey(refreshedHandle);
             Nfs40DelegationTransitionResult transition =
                 _stateManager.ReturnDelegation(arguments.deleg_stateid, fileKey);
             if (transition.Status != nfsstat4.NFS4_OK)
@@ -2707,9 +2832,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
-            string fileKey = BuildOpenFileKey(
-                refreshedHandle.Target.ExportPath,
-                refreshedHandle.Target.SourcePath);
+            string fileKey = BuildOpenFileKey(refreshedHandle);
             nfsstat4 stateStatus = _stateManager.ValidateWriteState(arguments.stateid, fileKey);
             if (stateStatus != nfsstat4.NFS4_OK)
             {
@@ -3190,11 +3313,40 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
-            string destinationSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(refreshedTargetDirectory.Target.SourcePath, newName);
-            if (sourceChildPathInfo.Kind == NfsPathKind.Directory
-                && Nfs40MutationSupport.IsDescendantPath(destinationSourcePath, sourceChildPathInfo.Path))
+            bool opaqueIdentity = _server.Settings.UsesOpaqueIdentity;
+            string? destinationSourcePath = null;
+            if (opaqueIdentity)
             {
-                return CreateRenameResult(nfsstat4.NFS4ERR_INVAL);
+                if (sourceChildPathInfo.Kind == NfsPathKind.Directory)
+                {
+                    OpenNfsExportDefinition? renameExport = await NfsNamespaceSupport.FindExportAsync(
+                        _server,
+                        refreshedTargetDirectory.Target.ExportPath,
+                        cancellationToken).ConfigureAwait(false);
+                    if (renameExport is null)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_STALE);
+                    }
+
+                    if (await NfsNamespaceSupport.IsSameOrBeneathAsync(
+                        _server,
+                        renameExport,
+                        refreshedTargetDirectory.Target.SourcePath,
+                        sourceChildPathInfo.Path,
+                        cancellationToken).ConfigureAwait(false))
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_INVAL);
+                    }
+                }
+            }
+            else
+            {
+                destinationSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(refreshedTargetDirectory.Target.SourcePath, newName);
+                if (sourceChildPathInfo.Kind == NfsPathKind.Directory
+                    && Nfs40MutationSupport.IsDescendantPath(destinationSourcePath, sourceChildPathInfo.Path))
+                {
+                    return CreateRenameResult(nfsstat4.NFS4ERR_INVAL);
+                }
             }
 
             NfsPathInfo destinationChildPathInfo =
@@ -3204,7 +3356,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
-            if (Nfs40MutationSupport.IsSamePath(sourceChildPathInfo.Path, destinationSourcePath))
+            bool renamesToItself = opaqueIdentity
+                ? (NfsObjectIdentitySupport.IsSameObject(refreshedSourceDirectory.Target.SourcePath, refreshedTargetDirectory.Target.SourcePath)
+                    && string.Equals(oldName, newName, StringComparison.Ordinal))
+                    || (destinationChildPathInfo.Exists
+                        && NfsObjectIdentitySupport.IsSameObject(sourceChildPathInfo.Path, destinationChildPathInfo.Path))
+                : Nfs40MutationSupport.IsSamePath(sourceChildPathInfo.Path, destinationSourcePath!);
+            if (renamesToItself)
             {
                 return CreateRenameResult(
                     nfsstat4.NFS4_OK,
@@ -3228,15 +3386,10 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                 }
 
-                if (destinationIsDirectory)
+                if (destinationIsDirectory
+                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
                 {
-                    NfsReadDirectoryResponse destinationDirectoryResponse =
-                        await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
-                            new NfsReadDirectoryRequest(destinationChildPathInfo.Path, cancellationToken)).ConfigureAwait(false);
-                    if (destinationDirectoryResponse.Entries.Count > 0)
-                    {
-                        return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
-                    }
+                    return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                 }
             }
 
@@ -3507,10 +3660,9 @@ namespace OpenNFS.Protocol.V40.Compound
             };
         }
 
-        private static string BuildOpenFileKey(string exportPath, string sourcePath)
+        private string BuildOpenFileKey(Nfs40CompoundResolvedHandle handle)
         {
-            return exportPath + "|" + Path.GetFullPath(sourcePath)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return Nfs40CompoundFileKeySupport.BuildOpenFileKey(_server.Settings.UsesOpaqueIdentity, handle.Target, handle.PathInfo);
         }
 
         private static open_delegation4 CreateNoDelegation()
@@ -3810,7 +3962,7 @@ namespace OpenNFS.Protocol.V40.Compound
             ulong cookie,
             CancellationToken cancellationToken)
         {
-            NfsFileHandleTarget childTarget = new NfsFileHandleTarget(exportPath, directoryEntry.PathInfo.Path);
+            NfsFileHandleTarget childTarget = new NfsFileHandleTarget(exportPath, directoryEntry.PathInfo.Path, directoryEntry.PathInfo.Identity);
             NfsFileHandle childFileHandle =
                 await _server.CreateFileHandleAsync(childTarget, cancellationToken).ConfigureAwait(false);
             Nfs40CompoundResolvedHandle childHandle =
@@ -3853,12 +4005,13 @@ namespace OpenNFS.Protocol.V40.Compound
             NfsFileHandleTarget target,
             CancellationToken cancellationToken)
         {
-            NfsFileHandle fileHandle = await _server.CreateFileHandleAsync(target, cancellationToken).ConfigureAwait(false);
             NfsGetPathInfoResponse pathInfoResponse =
                 await _server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
                     new NfsGetPathInfoRequest(target.SourcePath, cancellationToken)).ConfigureAwait(false);
+            NfsFileHandleTarget identifiedTarget = NfsObjectIdentitySupport.WithIdentity(target, pathInfoResponse.PathInfo);
+            NfsFileHandle fileHandle = await _server.CreateFileHandleAsync(identifiedTarget, cancellationToken).ConfigureAwait(false);
 
-            return new Nfs40CompoundResolvedHandle(fileHandle, target, pathInfoResponse.PathInfo);
+            return new Nfs40CompoundResolvedHandle(fileHandle, identifiedTarget, pathInfoResponse.PathInfo);
         }
 
         private async Task<NfsPathInfo> GetPathInfoAsync(string sourcePath, CancellationToken cancellationToken)
@@ -4014,6 +4167,11 @@ namespace OpenNFS.Protocol.V40.Compound
                 return (null, nfsstat4.NFS4ERR_STALE);
             }
 
+            if (_server.Settings.InstrumentedObjectIdentity is not null)
+            {
+                return await TryResolveOpaqueParentHandleAsync(currentHandle, owningExport, cancellationToken).ConfigureAwait(false);
+            }
+
             if (!Nfs40MutationSupport.IsSamePath(currentHandle.Target.SourcePath, owningExport.SourcePath)
                 && !Nfs40MutationSupport.IsDescendantPath(currentHandle.Target.SourcePath, owningExport.SourcePath))
             {
@@ -4042,6 +4200,48 @@ namespace OpenNFS.Protocol.V40.Compound
                     new NfsFileHandleTarget(currentHandle.Target.ExportPath, parentSourcePath),
                     cancellationToken).ConfigureAwait(false);
             return (parentHandle, nfsstat4.NFS4_OK);
+        }
+
+        private async Task<(Nfs40CompoundResolvedHandle? Handle, nfsstat4 Status)> TryResolveOpaqueParentHandleAsync(
+            Nfs40CompoundResolvedHandle currentHandle,
+            OpenNfsExportDefinition owningExport,
+            CancellationToken cancellationToken)
+        {
+            NfsCheckExportMembershipResponse membership =
+                await _server.Settings.InstrumentedObjectIdentity!.CheckExportMembershipAsync(
+                    new NfsCheckExportMembershipRequest(
+                        owningExport.ExportPath,
+                        owningExport.SourcePath,
+                        currentHandle.Target.SourcePath,
+                        cancellationToken)).ConfigureAwait(false);
+            if (!membership.IsMember)
+            {
+                return (null, nfsstat4.NFS4ERR_STALE);
+            }
+
+            if (NfsObjectIdentitySupport.IsSameObject(currentHandle.Target.SourcePath, owningExport.SourcePath))
+            {
+                return (null, nfsstat4.NFS4ERR_NOENT);
+            }
+
+            NfsGetParentResponse parentResponse =
+                await _server.Settings.InstrumentedObjectIdentity.GetParentAsync(
+                    new NfsGetParentRequest(
+                        owningExport.ExportPath,
+                        owningExport.SourcePath,
+                        currentHandle.Target.SourcePath,
+                        cancellationToken)).ConfigureAwait(false);
+            if (parentResponse.Parent is null || !parentResponse.Parent.Exists)
+            {
+                return (null, nfsstat4.NFS4ERR_NOENT);
+            }
+
+            NfsFileHandleTarget parentTarget = new NfsFileHandleTarget(
+                currentHandle.Target.ExportPath,
+                parentResponse.Parent.Path,
+                parentResponse.Parent.Identity);
+            NfsFileHandle parentFileHandle = await _server.CreateFileHandleAsync(parentTarget, cancellationToken).ConfigureAwait(false);
+            return (new Nfs40CompoundResolvedHandle(parentFileHandle, parentTarget, parentResponse.Parent), nfsstat4.NFS4_OK);
         }
     }
 }

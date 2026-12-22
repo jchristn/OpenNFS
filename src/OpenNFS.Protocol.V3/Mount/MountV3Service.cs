@@ -449,12 +449,20 @@ namespace OpenNFS.Protocol.V3.Mount
                         });
                 }
 
+                NfsFileHandleTarget rootTarget = new NfsFileHandleTarget(
+                    matchingExport.ExportPath,
+                    matchingExport.SourcePath);
+                if (_server.Settings.UsesOpaqueIdentity)
+                {
+                    // Mint the root handle with the host's stable identity so it matches handles minted from LOOKUP answers.
+                    NfsGetPathInfoResponse rootPathInfo =
+                        await _server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
+                            new NfsGetPathInfoRequest(matchingExport.SourcePath, cancellationToken)).ConfigureAwait(false);
+                    rootTarget = NfsObjectIdentitySupport.WithIdentity(rootTarget, rootPathInfo.PathInfo);
+                }
+
                 NfsFileHandle rootHandle =
-                    await _server.CreateFileHandleAsync(
-                        new NfsFileHandleTarget(
-                            matchingExport.ExportPath,
-                            matchingExport.SourcePath),
-                        cancellationToken).ConfigureAwait(false);
+                    await _server.CreateFileHandleAsync(rootTarget, cancellationToken).ConfigureAwait(false);
 
                 byte[] handleBytes = rootHandle.ToArray();
                 if (handleBytes.Length > (int)Nfs3Constants.FHSIZE3)
