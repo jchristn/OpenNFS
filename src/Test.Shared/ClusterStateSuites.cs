@@ -18,6 +18,7 @@ namespace Test.Shared
             cases.AddRange(ClusterStateStoreCases.CreateCases());
             cases.AddRange(ClusterStateV40Cases.CreateCases());
             cases.AddRange(ClusterStateV41Cases.CreateCases());
+            cases.AddRange(ClusterStateV41GraceIoCases.CreateCases());
             cases.AddRange(ClusterStateNlmCases.CreateCases());
             cases.AddRange(ClusterStateIdentityCases.CreateCases());
             cases.AddRange(ClusterStateGraceIoCases.CreateCases());

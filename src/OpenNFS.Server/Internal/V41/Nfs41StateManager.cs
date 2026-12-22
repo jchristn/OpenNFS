@@ -1246,6 +1246,51 @@ namespace OpenNFS.Server.Internal.V41
         }
 
         /// <summary>
+        /// RFC 8881 section 8.4.2: during a grace period READ, WRITE, and SETATTR of size are refused with NFS4ERR_GRACE
+        /// unless no state that may still be reclaimed could conflict with them. During this instance's own grace period
+        /// the only record of reclaimable state is the set of files each owner held, so I/O on a file another owner may
+        /// still reclaim (it has not sent RECLAIM_COMPLETE) is refused. During a cluster grace period the store answers
+        /// from its reclaim records (<see cref="INfsStateStore.HasReclaimableConflictAsync"/>). The requesting client's
+        /// own records never conflict.
+        /// </summary>
+        internal async Task<nfsstat4> CheckGraceIoAsync(
+            Nfs41ClientRecord client,
+            Nfs41ResolvedHandle handle,
+            NfsStateIoKind kind,
+            ulong offset,
+            ulong length,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            ArgumentNullException.ThrowIfNull(handle);
+            DateTimeOffset now = _UtcNow();
+            string fileKey = handle.FileKey;
+            lock (_Gate)
+            {
+                if (_GraceEndsUtc.HasValue && _GraceEndsUtc.Value > now)
+                {
+                    foreach (KeyValuePair<string, HashSet<string>> entry in _ReclaimableFilesByOwner)
+                    {
+                        if (!string.Equals(entry.Key, client.OwnerKey, StringComparison.Ordinal) && entry.Value.Contains(fileKey))
+                        {
+                            return nfsstat4.NFS4ERR_GRACE;
+                        }
+                    }
+                }
+            }
+
+            bool conflict = await _Bridge.Store.HasReclaimableConflictAsync(
+                handle.StoreFileKey,
+                Nfs41StateStoreBridge.CreateIdentity(client),
+                kind,
+                offset,
+                length,
+                now,
+                cancellationToken).ConfigureAwait(false);
+            return conflict ? nfsstat4.NFS4ERR_GRACE : nfsstat4.NFS4_OK;
+        }
+
+        /// <summary>
         /// Decides whether a reclaim (OPEN with CLAIM_PREVIOUS or LOCK with reclaim set) is allowed: outside a grace
         /// period, or after the client's RECLAIM_COMPLETE, it is NFS4ERR_NO_GRACE (RFC 8881 8.4.3 and 18.51.3); during
         /// grace it must match state the client held before the restart, from this instance's own restart record or from
