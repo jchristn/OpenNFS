@@ -6,6 +6,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V40.Generated;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using static Nfs40CompoundMutationResults;
@@ -73,6 +74,14 @@ namespace OpenNFS.Protocol.V40.Compound
             if (childPathInfo.Kind == NfsPathKind.Other)
             {
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
+            }
+
+            // RFC 7530 section 13.1.4.10: REMOVE of a directory that has entries is NFS4ERR_NOTEMPTY; the host's
+            // IOException for it would otherwise reach the client as NFS4ERR_IO.
+            if (childPathInfo.Kind == NfsPathKind.Directory
+                && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateRemoveResult(nfsstat4.NFS4ERR_NOTEMPTY);
             }
 
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
