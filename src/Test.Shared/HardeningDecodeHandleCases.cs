@@ -56,6 +56,11 @@ namespace Test.Shared
                     new KeyValuePair<string, byte[]>("a relative export path", Forge("x", export, string.Empty, string.Empty)),
                     new KeyValuePair<string, byte[]>("half of a stable identity", Forge("/", export, string.Empty, "v")),
                     new KeyValuePair<string, byte[]>("half of a stable identity (scheme only)", Forge("/", export, "s", string.Empty)),
+                    new KeyValuePair<string, byte[]>("a host file outside the export", Forge("/", "/etc/hosts", string.Empty, string.Empty)),
+                    new KeyValuePair<string, byte[]>("a sibling of the export", Forge("/", Path.Combine(root, "export2", "inside.txt"), string.Empty, string.Empty)),
+                    new KeyValuePair<string, byte[]>("a .. component", Forge("/", Path.Combine(export, "..", "outside.txt"), string.Empty, string.Empty)),
+                    new KeyValuePair<string, byte[]>("the export's parent", Forge("/", root, string.Empty, string.Empty)),
+                    new KeyValuePair<string, byte[]>("the inside file without an authenticator", Forge("/inside.txt", Path.Combine(export, "inside.txt"), string.Empty, string.Empty)),
                 };
 
                 foreach (KeyValuePair<string, byte[]> item in forged)
