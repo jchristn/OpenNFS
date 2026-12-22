@@ -141,7 +141,6 @@ namespace Test.Shared
                         caseId: "Krb5pEncryptsPayload",
                         displayName: "OpenNfsKerberosMechanism completes a krb5p bidirectional Wrap/Unwrap round-trip against the live KDC",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteKrb5pEncryptsPayloadAsync),
 
@@ -150,7 +149,6 @@ namespace Test.Shared
                         caseId: "Krb5iDetectsTamper",
                         displayName: "OpenNfsKerberosMechanism computes and verifies krb5i MICs against the live KDC and rejects tampered messages in both directions",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteKrb5iDetectsTamperAsync),
 
@@ -159,7 +157,6 @@ namespace Test.Shared
                         caseId: "Krb5ReadWrite",
                         displayName: "OpenNfsKerberosMechanism supports the krb5 (auth-only) read+write happy path: server-MIC verified by client and client-MIC verified by server over the live KDC",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteKrb5ReadWriteAsync),
 
@@ -168,7 +165,6 @@ namespace Test.Shared
                         caseId: "RpcSecGssContextEstablishment",
                         displayName: "RPCSEC_GSS context establishment completes through OpenNfsKerberosMechanism with a real Kerberos token exchange against the live KDC",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteRpcSecGssContextEstablishmentAsync),
 
@@ -201,7 +197,6 @@ namespace Test.Shared
                         caseId: "RpcSecGssIntegrityFailureRejected",
                         displayName: "RPCSEC_GSS integrity failures (tampered MIC payloads) are rejected by both the client and server sides of an established Kerberos context",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteRpcSecGssIntegrityFailureRejectedAsync),
 

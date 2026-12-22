@@ -205,7 +205,6 @@ namespace Test.Shared
                         caseId: "LinuxMountReadWrite",
                         displayName: "Linux kernel client mounts, reads, and writes through the sample artifact",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxMountReadWriteAsync),
 
@@ -214,7 +213,6 @@ namespace Test.Shared
                         caseId: "LinuxMountDenied",
                         displayName: "Linux kernel client sees a denied mount from the sample artifact",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxMountDeniedAsync),
 

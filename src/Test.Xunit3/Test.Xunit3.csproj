@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>xUnit Touchstone adapter project for OpenNFS.</Description>
+    <Description>xUnit v3 Touchstone adapter project for OpenNFS.</Description>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Test.Shared\Test.Shared.csproj" />
@@ -10,8 +11,8 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="Touchstone.XunitAdapter" />
-    <PackageReference Include="xunit" />
+    <PackageReference Include="Touchstone.Xunit3Adapter" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.mtp-off" />
   </ItemGroup>
 </Project>

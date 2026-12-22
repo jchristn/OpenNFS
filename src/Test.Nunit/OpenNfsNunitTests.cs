@@ -1,7 +1,6 @@
 namespace Test.Nunit
 {
-    using System.Collections;
-    using System.Threading;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using NUnit.Framework;
     using Test.Shared;
@@ -9,32 +8,29 @@ namespace Test.Nunit
     using Touchstone.NunitAdapter;
 
     /// <summary>
-    /// Exposes each fast shared Touchstone adapter-smoke descriptor as an individual NUnit test case.
-    /// The full heavy matrix runs through Test.Automated instead of this adapter project.
+    /// Runs each OpenNFS case as its own NUnit test, with its tags as categories and its skip reason as a native ignore.
     /// </summary>
     [TestFixture]
     public sealed class OpenNfsNunitTests
     {
         /// <summary>
-        /// Gets one NUnit test case for each non-skipped adapter-smoke descriptor.
+        /// Gets one entry per case.
         /// </summary>
-        /// <returns>The fast adapter-smoke test case source.</returns>
-        public static IEnumerable TestCases()
+        /// <returns>Test case data.</returns>
+        public static IEnumerable<TestCaseData> Cases()
         {
-            return new TouchstoneTestCaseSource(OpenNfsSuites.AdapterSmoke);
+            return TouchstoneNunitCases.From(OpenNfsSuites.All);
         }
 
         /// <summary>
-        /// Executes a single Touchstone descriptor.
+        /// Executes one case.
         /// </summary>
-        /// <param name="testCase">Descriptor to execute.</param>
-        /// <returns>A task that completes when the descriptor finishes running.</returns>
-        [Test]
-        [TestCaseSource(nameof(TestCases))]
-        public async Task RunTest(TestCaseDescriptor testCase)
+        /// <param name="testCase">The case.</param>
+        /// <returns>A task that completes when the case passes.</returns>
+        [TestCaseSource(nameof(Cases))]
+        public Task Run(TestCaseDescriptor testCase)
         {
-            CancellationToken cancellationToken = CancellationToken.None;
-            await testCase.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            return TouchstoneNunit.ExecuteAsync(testCase, null, null, TestContext.CurrentContext.CancellationToken);
         }
     }
 }

@@ -31,7 +31,6 @@ namespace Test.Shared
                         caseId: "LinuxKernelClientMountsOpenNfsServer",
                         displayName: "A real Linux kernel NFS client mounts and reads through an OpenNFS server host",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxClientAgainstOpenNfsServerAsync),
 
@@ -40,7 +39,6 @@ namespace Test.Shared
                         caseId: "LinuxKernelClientSeesDeniedMountFromOpenNfsServer",
                         displayName: "A real Linux kernel NFS client receives a failed mount when OpenNFS.Server denies access",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteNegativeLinuxClientAgainstOpenNfsServerAsync),
 
@@ -49,7 +47,6 @@ namespace Test.Shared
                         caseId: "LinuxKernelClientMountsSampleOpenNfsServerArtifact",
                         displayName: "A real Linux kernel NFS client mounts, reads, and writes through the runnable Sample.OpenNfsServer artifact",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxClientAgainstSampleOpenNfsServerAsync),
 
@@ -58,7 +55,6 @@ namespace Test.Shared
                         caseId: "LinuxKernelClientSeesDeniedMountFromSampleOpenNfsServerArtifact",
                         displayName: "A real Linux kernel NFS client receives a failed mount when the runnable Sample.OpenNfsServer artifact denies access",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteNegativeLinuxClientAgainstSampleOpenNfsServerAsync),
             };
