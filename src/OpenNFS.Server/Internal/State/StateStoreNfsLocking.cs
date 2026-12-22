@@ -11,14 +11,16 @@ namespace OpenNFS.Server.Internal.State
     {
         private readonly INfsLocking _Host;
         private readonly NfsStateSettings _Settings;
+        private readonly bool _OpaqueIdentity;
         private readonly Func<DateTimeOffset> _UtcNow;
 
-        internal StateStoreNfsLocking(INfsLocking host, NfsStateSettings settings, Func<DateTimeOffset>? utcNow = null)
+        internal StateStoreNfsLocking(INfsLocking host, NfsStateSettings settings, bool opaqueIdentity, Func<DateTimeOffset>? utcNow = null)
         {
             ArgumentNullException.ThrowIfNull(host);
             ArgumentNullException.ThrowIfNull(settings);
             _Host = host;
             _Settings = settings;
+            _OpaqueIdentity = opaqueIdentity;
             _UtcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         }
 
@@ -94,7 +96,7 @@ namespace OpenNFS.Server.Internal.State
         private NfsStateLock CreateRecord(NfsLockRequest request)
         {
             return new NfsStateLock(
-                NfsStateFileKeys.Create(request.Target),
+                NfsStateFileKeys.Create(request.Target, _OpaqueIdentity),
                 CreateClientKey(_Settings.InstanceId, request.Owner.CallerName),
                 _Settings.InstanceId,
                 request.Owner,

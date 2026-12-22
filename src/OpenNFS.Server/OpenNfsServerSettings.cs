@@ -137,6 +137,7 @@ namespace OpenNFS.Server
                 idMapper,
                 fileSystem as INfsAttributeMutation);
             Capabilities.StateSettings = _State;
+            Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
             RpcSecGssMechanism = rpcSecGssMechanism;
             RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
                 contextStore: new RpcSecGssInMemoryContextStore(),
@@ -188,6 +189,7 @@ namespace OpenNFS.Server
                 idMapper,
                 attributeMutation);
             Capabilities.StateSettings = _State;
+            Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
         }
 
         /// <summary>

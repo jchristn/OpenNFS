@@ -84,14 +84,14 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLockResult(nfsstat4.NFS4ERR_BADXDR);
                 }
 
-                preparation = _stateManager.PrepareLockFromOpen(
+                preparation = await _stateManager.PrepareLockFromOpenAsync(
                     openOwner.open_stateid,
                     openOwner.open_seqid,
                     openOwner.lock_owner.clientid,
                     openOwner.lock_owner.owner,
                     openOwner.lock_seqid,
                     fileKey,
-                    arguments.reclaim);
+                    arguments.reclaim, cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -101,11 +101,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLockResult(nfsstat4.NFS4ERR_BADXDR);
                 }
 
-                preparation = _stateManager.PrepareLock(
+                preparation = await _stateManager.PrepareLockAsync(
                     existingOwner.lock_stateid,
                     existingOwner.lock_seqid,
                     fileKey,
-                    arguments.reclaim);
+                    arguments.reclaim, cancellationToken).ConfigureAwait(false);
             }
 
             if (preparation.Status != nfsstat4.NFS4_OK || preparation.PendingOperation is null)

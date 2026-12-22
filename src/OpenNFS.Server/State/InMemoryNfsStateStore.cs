@@ -20,7 +20,7 @@ namespace OpenNFS.Server.State
         private readonly object _SyncRoot = new object();
         private readonly Dictionary<string, NfsStateClient> _Clients = new Dictionary<string, NfsStateClient>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateOpen> _Opens = new Dictionary<string, NfsStateOpen>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<NfsStateLock>> _LocksByFile = new Dictionary<string, List<NfsStateLock>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<NfsStateLock>> _LocksByFile = new Dictionary<string, List<NfsStateLock>>(NfsStateFileKeys.Comparer);
         private readonly Dictionary<string, NfsStateLockOwner> _LockOwners = new Dictionary<string, NfsStateLockOwner>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateDelegation> _Delegations = new Dictionary<string, NfsStateDelegation>(StringComparer.Ordinal);
         private readonly HashSet<string> _RecallRequested = new HashSet<string>(StringComparer.Ordinal);
@@ -422,7 +422,7 @@ namespace OpenNFS.Server.State
                     NfsStateReclaimOpen candidate = _ReclaimOpens[index];
                     if (string.Equals(candidate.Identity, identity, StringComparison.Ordinal)
                         && string.Equals(candidate.OwnerKey, ownerKey, StringComparison.Ordinal)
-                        && string.Equals(candidate.FileKey, fileKey, StringComparison.OrdinalIgnoreCase)
+                        && NfsStateFileKeys.AreSame(candidate.FileKey, fileKey)
                         && candidate.ShareAccess == shareAccess
                         && candidate.ShareDeny == shareDeny)
                     {
@@ -499,7 +499,7 @@ namespace OpenNFS.Server.State
             foreach (NfsStateDelegation delegation in _Delegations.Values)
             {
                 if (string.Equals(delegation.ClientKey, open.ClientKey, StringComparison.Ordinal)
-                    || !string.Equals(delegation.FileKey, open.FileKey, StringComparison.OrdinalIgnoreCase)
+                    || !NfsStateFileKeys.AreSame(delegation.FileKey, open.FileKey)
                     || !InScope(delegation.InstanceId, open.InstanceId, scope)
                     || !IsLiveUnlocked(delegation.ClientKey, now)
                     || !delegation.ConflictsWithOpen(open.ShareAccess, open.ShareDeny))
@@ -519,7 +519,7 @@ namespace OpenNFS.Server.State
             {
                 if ((string.Equals(existing.ClientKey, open.ClientKey, StringComparison.Ordinal)
                         && string.Equals(existing.OwnerKey, open.OwnerKey, StringComparison.Ordinal))
-                    || !string.Equals(existing.FileKey, open.FileKey, StringComparison.OrdinalIgnoreCase)
+                    || !NfsStateFileKeys.AreSame(existing.FileKey, open.FileKey)
                     || !InScope(existing.InstanceId, open.InstanceId, scope)
                     || !IsLiveUnlocked(existing.ClientKey, now))
                 {
@@ -635,7 +635,7 @@ namespace OpenNFS.Server.State
         {
             return !string.Equals(instanceId, delegation.InstanceId, StringComparison.Ordinal)
                 && !string.Equals(clientKey, delegation.ClientKey, StringComparison.Ordinal)
-                && string.Equals(fileKey, delegation.FileKey, StringComparison.OrdinalIgnoreCase)
+                && NfsStateFileKeys.AreSame(fileKey, delegation.FileKey)
                 && IsLiveUnlocked(clientKey, now);
         }
 

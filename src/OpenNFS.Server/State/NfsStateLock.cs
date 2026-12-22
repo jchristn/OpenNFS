@@ -16,7 +16,7 @@ namespace OpenNFS.Server.State
         /// <summary>
         /// Initializes a new instance of the <see cref="NfsStateLock"/> class.
         /// </summary>
-        /// <param name="fileKey">File the lock covers; compared case-insensitively (see <see cref="NfsStateFileKeys"/>).</param>
+        /// <param name="fileKey">File the lock covers; compared with <see cref="NfsStateFileKeys.AreSame"/>.</param>
         /// <param name="clientKey">Key of the owning client registration. For NLM and NFSv4.0 locks the server uses the instance id, a <c>|</c>, and the lock owner's caller name.</param>
         /// <param name="instanceId">Identifier of the server instance the lock was taken through.</param>
         /// <param name="owner">Protocol lock owner (caller name, owner handle, process id).</param>
@@ -128,7 +128,7 @@ namespace OpenNFS.Server.State
         {
             ArgumentNullException.ThrowIfNull(request);
             return !IsSameOwner(request)
-                && string.Equals(FileKey, request.FileKey, StringComparison.OrdinalIgnoreCase)
+                && NfsStateFileKeys.AreSame(FileKey, request.FileKey)
                 && Overlaps(request)
                 && (Exclusive || request.Exclusive);
         }

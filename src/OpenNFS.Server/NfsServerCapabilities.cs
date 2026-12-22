@@ -113,11 +113,13 @@ namespace OpenNFS.Server
 
         internal NfsStateSettings? StateSettings { get; set; }
 
+        internal bool UsesOpaqueIdentity { get; set; }
+
         internal INfsLocking? TrackedLocking => _TrackedLocking ??= Locking is null
             ? null
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
-                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings);
+                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity);
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

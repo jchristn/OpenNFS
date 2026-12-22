@@ -42,7 +42,7 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             ArgumentNullException.ThrowIfNull(server);
             _server = server;
-            _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow);
+            _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
 
@@ -56,8 +56,45 @@ namespace OpenNFS.Protocol.V40.Compound
             _stateManager.SimulateRecovery();
         }
 
+        private bool TryGetRecallTarget(string fileKey, out string exportPath, out string sourcePath)
+        {
+            if (_server.Settings.UsesOpaqueIdentity)
+            {
+                _retainedObjectsGate.Wait();
+                try
+                {
+                    if (_retainedObjects.TryGetValue(fileKey, out Nfs40RetainedObject? retained))
+                    {
+                        exportPath = retained.ExportPath;
+                        sourcePath = retained.SourcePath;
+                        return true;
+                    }
+                }
+                finally
+                {
+                    _retainedObjectsGate.Release();
+                }
+
+                exportPath = string.Empty;
+                sourcePath = string.Empty;
+                return false;
+            }
+
+            return Nfs40CompoundFileKeySupport.TrySplitOpenFileKey(fileKey, out exportPath, out sourcePath);
+        }
+
         private async Task ReleaseExpiredLocksAsync(CancellationToken cancellationToken)
         {
+            IReadOnlyList<Nfs40DelegationRecallInfo> remoteRecalls =
+                await _stateManager.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+            for (int index = 0; index < remoteRecalls.Count; index++)
+            {
+                if (TryGetRecallTarget(remoteRecalls[index].FileKey, out string recallExportPath, out string recallSourcePath))
+                {
+                    await NotifyDelegationRecallsAsync(new[] { remoteRecalls[index] }, recallExportPath, recallSourcePath, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups =
                 _stateManager.DrainExpiredLockCleanups();
             if (expiredLockCleanups.Count == 0 || _server.Capabilities.Locking is null)
@@ -1686,14 +1723,15 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLockResult(nfsstat4.NFS4ERR_BADXDR);
                 }
 
-                preparation = _stateManager.PrepareLockFromOpen(
+                preparation = await _stateManager.PrepareLockFromOpenAsync(
                     openOwner.open_stateid,
                     openOwner.open_seqid,
                     openOwner.lock_owner.clientid,
                     openOwner.lock_owner.owner,
                     openOwner.lock_seqid,
                     fileKey,
-                    arguments.reclaim);
+                    arguments.reclaim,
+                    cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -1703,11 +1741,12 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLockResult(nfsstat4.NFS4ERR_BADXDR);
                 }
 
-                preparation = _stateManager.PrepareLock(
+                preparation = await _stateManager.PrepareLockAsync(
                     existingOwner.lock_stateid,
                     existingOwner.lock_seqid,
                     fileKey,
-                    arguments.reclaim);
+                    arguments.reclaim,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             if (preparation.Status != nfsstat4.NFS4_OK || preparation.PendingOperation is null)
@@ -1798,7 +1837,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            nfsstat4 validationStatus = _stateManager.ValidateLockTest(arguments.owner.clientid, arguments.owner.owner);
+            nfsstat4 validationStatus = await _stateManager.ValidateLockTestAsync(arguments.owner.clientid, arguments.owner.owner, cancellationToken).ConfigureAwait(false);
             if (validationStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockTestResult(validationStatus);
@@ -2208,13 +2247,14 @@ namespace OpenNFS.Protocol.V40.Compound
                         fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(refreshedHandle.Target.ExportPath, targetSourcePath);
                     }
 
-                    nfsstat4 validationStatus = _stateManager.ValidateOpen(
+                    nfsstat4 validationStatus = await _stateManager.ValidateOpenAsync(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
                         arguments.seqid,
                         fileKey,
                         arguments.share_access,
-                        arguments.share_deny);
+                        arguments.share_deny,
+                        cancellationToken).ConfigureAwait(false);
                     if (validationStatus != nfsstat4.NFS4_OK)
                     {
                         if (validationStatus == nfsstat4.NFS4ERR_DELAY
@@ -2435,13 +2475,14 @@ namespace OpenNFS.Protocol.V40.Compound
                         fileKey = BuildOpenFileKey(openedHandle);
                     }
 
-                    transition = _stateManager.Open(
+                    transition = await _stateManager.OpenAsync(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
                         arguments.seqid,
                         fileKey,
                         arguments.share_access,
-                        arguments.share_deny);
+                        arguments.share_deny,
+                        cancellationToken).ConfigureAwait(false);
                     if (transition.Status != nfsstat4.NFS4_OK)
                     {
                         if (transition.Status == nfsstat4.NFS4ERR_DELAY
@@ -2505,13 +2546,14 @@ namespace OpenNFS.Protocol.V40.Compound
 
                     fileKey = BuildOpenFileKey(refreshedHandle);
                     openedHandle = refreshedHandle;
-                    transition = _stateManager.ReclaimOpen(
+                    transition = await _stateManager.ReclaimOpenAsync(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
                         arguments.seqid,
                         fileKey,
                         arguments.share_access,
-                        arguments.share_deny);
+                        arguments.share_deny,
+                        cancellationToken).ConfigureAwait(false);
                     if (transition.Status != nfsstat4.NFS4_OK)
                     {
                         return CreateOpenResult(transition.Status);
@@ -2552,7 +2594,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 if (delegationDecision.DelegationKind != NfsDelegationKind.None)
                 {
                     Nfs40DelegationTransitionResult delegationTransition =
-                        _stateManager.TryGrantDelegation(transition.StateId, delegationDecision.DelegationKind);
+                        await _stateManager.TryGrantDelegationAsync(transition.StateId, delegationDecision.DelegationKind, cancellationToken).ConfigureAwait(false);
                     if (delegationTransition.Status != nfsstat4.NFS4_OK)
                     {
                         return CreateOpenResult(delegationTransition.Status);

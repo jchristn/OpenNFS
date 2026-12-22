@@ -19,6 +19,7 @@ namespace OpenNFS.Protocol.V3.Nlm
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     internal sealed class NlmV4Service
     {
@@ -126,6 +127,23 @@ namespace OpenNFS.Protocol.V3.Nlm
             }
         }
 
+        private async Task<bool> ShouldDenyDuringGracePeriodAsync(NfsLockOperation operation, bool reclaim, CancellationToken cancellationToken)
+        {
+            if (_recoveryCoordinator.ShouldDenyDuringGracePeriod(operation, reclaim))
+            {
+                return true;
+            }
+
+            if (operation != NfsLockOperation.Test && (operation != NfsLockOperation.Lock || reclaim))
+            {
+                return false;
+            }
+
+            NfsGracePeriod? clusterGrace =
+                await _server.Settings.State.ResolvedStore.GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
+            return clusterGrace is not null && clusterGrace.IsActive(DateTimeOffset.UtcNow);
+        }
+
         private static RpcMessageEnvelope CreateGarbageArgumentsReply(uint xid)
         {
             return RpcMessageFactory.CreateAcceptedReply(
@@ -200,7 +218,7 @@ namespace OpenNFS.Protocol.V3.Nlm
             try
             {
                 byte[] cookieBytes = NlmLockingAdapter.ReadRequiredNetObject(arguments.cookie, "cookie", allowEmpty: true);
-                if (_recoveryCoordinator.ShouldDenyDuringGracePeriod(NfsLockOperation.Test, reclaim: false))
+                if (await ShouldDenyDuringGracePeriodAsync(NfsLockOperation.Test, reclaim: false, cancellationToken).ConfigureAwait(false))
                 {
                     return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
                         request.Header.xid,
@@ -464,7 +482,7 @@ namespace OpenNFS.Protocol.V3.Nlm
             try
             {
                 byte[] cookieBytes = NlmLockingAdapter.ReadRequiredNetObject(cookie, "cookie", allowEmpty: true);
-                if (_recoveryCoordinator.ShouldDenyDuringGracePeriod(operation, reclaim))
+                if (await ShouldDenyDuringGracePeriodAsync(operation, reclaim, cancellationToken).ConfigureAwait(false))
                 {
                     return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
                         request.Header.xid,
@@ -538,7 +556,7 @@ namespace OpenNFS.Protocol.V3.Nlm
             try
             {
                 byte[] cookieBytes = NlmLockingAdapter.ReadRequiredNetObject(cookie, "cookie", allowEmpty: true);
-                if (_recoveryCoordinator.ShouldDenyDuringGracePeriod(operation, reclaim))
+                if (await ShouldDenyDuringGracePeriodAsync(operation, reclaim, cancellationToken).ConfigureAwait(false))
                 {
                     return CreateSuccessReply(request.Header.xid);
                 }

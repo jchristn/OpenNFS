@@ -72,7 +72,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            nfsstat4 validationStatus = _stateManager.ValidateLockTest(arguments.owner.clientid, arguments.owner.owner);
+            nfsstat4 validationStatus = await _stateManager.ValidateLockTestAsync(arguments.owner.clientid, arguments.owner.owner, cancellationToken).ConfigureAwait(false);
             if (validationStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockTestResult(validationStatus);

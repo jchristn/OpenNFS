@@ -268,49 +268,10 @@ namespace OpenNFS.Protocol.V40.State
         internal Dictionary<string, OpenOwnerRecord> OpenOwners { get; }
 
         internal HashSet<string> StateKeys { get; }
-    }
 
-    internal sealed class ReclaimOpenRecord
-    {
-        internal ReclaimOpenRecord(
-            ulong clientId,
-            string ownerKey,
-            string fileKey,
-            uint shareAccess,
-            uint shareDeny)
-        {
-            ClientId = clientId;
-            OwnerKey = ownerKey;
-            FileKey = fileKey;
-            ShareAccess = shareAccess;
-            ShareDeny = shareDeny;
-        }
+        internal string StoreKey { get; set; } = string.Empty;
 
-        internal ulong ClientId { get; }
-
-        internal string FileKey { get; }
-
-        internal string OwnerKey { get; }
-
-        internal uint ShareAccess { get; }
-
-        internal uint ShareDeny { get; }
-    }
-
-    internal sealed class ReclaimLockRecord
-    {
-        internal ReclaimLockRecord(ulong clientId, string ownerKey, string fileKey)
-        {
-            ClientId = clientId;
-            OwnerKey = ownerKey;
-            FileKey = fileKey;
-        }
-
-        internal ulong ClientId { get; }
-
-        internal string FileKey { get; }
-
-        internal string OwnerKey { get; }
+        internal DateTimeOffset? StoreExpiresUtc { get; set; }
     }
 
     internal sealed class LockOwnerRecord
