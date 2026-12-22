@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added: transport limits (hardening)
+
+See [docs/transport-limits.md](./docs/transport-limits.md).
+
+- `RpcServerLimits` (`MaximumRecordLength` default 1 MiB + 64 KiB, 4096 to 256 MiB; `RecordTimeout` default 2 minutes; `IdleTimeout` default 6 minutes; `WriteTimeout` default 1 minute; 1 s to 24 h each), set with `OpenNfsServerBuilder.WithTransportLimits` or `OpenNfsServerSettings.TransportLimits`. Every TCP listener enforces them. The NFSv4.1 and NFSv4.2 listeners raise the record limit to their I/O size plus 64 KiB and keep idle connections for at least four leases.
+- `RpcTransportOptions.MaximumRecordLength` (default 16 MiB + 64 KiB) and `RpcTransportOptions.RecordTimeout` (default none) for `RpcTcpTransport`; `RpcRecordLimitException`.
+- Connection close reasons `record_too_large`, `record_timeout` and `connection_limit` (TELEMETRY.md).
+- `HardeningRpcSuites`: call-header rejections on every listener, record-marking and limit cases, and seeded fuzzing of the header decoder and record marking (`OPENNFS_FUZZ_ITERATIONS`, `OPENNFS_FUZZ_SEED`).
+
+### Fixed: hostile input at the RPC layer
+
+- A record-marking fragment header sized the receive buffer: a peer declaring a 1 GiB fragment made the server allocate 1 GiB per connection, and records had no size limit at all. Data is now buffered as it arrives and records past the limit close the connection.
+- `OpenNfsServerSettings.MaximumConnections` (default 256) was documented but never enforced; it is now enforced across all listeners.
+- A call with `rpcvers` other than 2 closed the connection; RFC 5531 Section 9 requires `MSG_DENIED` `RPC_MISMATCH` with the supported range (2..2).
+- A credential or verifier over 400 bytes or running past the record closed the connection; RFC 5531 Sections 8.2 and 9 require `AUTH_ERROR` `AUTH_BADCRED` (credential) or `AUTH_BADVERF` (verifier).
+- A malformed AUTH_SYS body (machine name over 255 bytes, more than 16 gids, cut short) was accepted on MOUNT, NFSv3, NLM, NSM, NFSv4.0 and NFSv4.2; it is now `AUTH_BADCRED` (RFC 5531 Appendix A).
+- A slow peer could hold a connection forever by sending one byte of a record just inside the idle timeout; records now have a whole-record deadline.
+- `XdrReader.ReadVariableArray` allocated an array of the declared count before reading elements; a count larger than the remaining data could hold (RFC 4506 Section 4: every item takes at least 4 bytes) is now refused first.
+- The NFSv4.2 listener and the single NFS port closed connections idle for 60 seconds, shorter than the 90 second lease, like the NFSv4.1 listener did before 0.3.0; they now keep them for at least four leases.
+- A failed accept (`EMFILE`, a reset during accept) ended the listener's accept loop for good; the loop now keeps accepting.
+
 ### Added: NFSv4.1 server (RFC 8881)
 
 The NFSv4.1 listener (`OpenNfsServerApplicationOptions.EnableNfs41`, or the single NFS port) now runs a complete NFSv4.1 server over `INfsFileSystem`. The Linux kernel client mounts it with `vers=4.1` for ordinary file work, and pynfs `nfs4.1/testserver.py --minorversion=1` passes everything except the tests listed with their reasons in `scripts/interop/pynfs/nfs41-expected-failures.txt`. See [docs/nfsv41-server.md](./docs/nfsv41-server.md) and [docs/interop-matrix.md](./docs/interop-matrix.md).
