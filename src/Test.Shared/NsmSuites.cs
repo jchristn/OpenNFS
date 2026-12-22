@@ -91,9 +91,9 @@ namespace Test.Shared
                                     CreateStatArguments("linux-client")),
                                 cancellationToken).ConfigureAwait(false);
                             sm_stat_res statResult = ReadStatResult(statReply, "SM_STAT");
-                            if (statResult.res_stat != res.STAT_SUCC || statResult.state != 44)
+                            if (statResult.res_stat != res.STAT_SUCC || statResult.state != 1)
                             {
-                                throw new InvalidOperationException("Expected NSM STAT to surface the observed remote state after NOTIFY.");
+                                throw new InvalidOperationException("Expected NSM STAT to report the local state after NOTIFY.");
                             }
 
                             RpcMessageEnvelope crashReply = await service.DispatchAsync(
@@ -111,7 +111,7 @@ namespace Test.Shared
                                     CreateStatArguments("unseen-host")),
                                 cancellationToken).ConfigureAwait(false);
                             sm_stat_res postCrashStat = ReadStatResult(postCrashStatReply, "SM_STAT");
-                            if (postCrashStat.res_stat != res.STAT_SUCC || postCrashStat.state != 2)
+                            if (postCrashStat.res_stat != res.STAT_SUCC || postCrashStat.state != 3)
                             {
                                 throw new InvalidOperationException("Expected SM_SIMU_CRASH to bump the local NSM state and surface it through SM_STAT.");
                             }
