@@ -38,6 +38,22 @@ namespace Test.Shared.Compliance
         }
 
         /// <summary>
+        /// Gets sample arguments of a callback operation.
+        /// </summary>
+        /// <param name="name">Callback operation name without <c>OP_</c>.</param>
+        /// <returns>The decoded operation.</returns>
+        internal static nfs_cb_argop4 CallbackArguments(string name)
+        {
+            byte[] encoded;
+            lock (_Gate)
+            {
+                encoded = _Writer.Value.WriteUnionArm("nfs_cb_argop4", "OP_" + name, 0);
+            }
+
+            return nfs_cb_argop4.ReadFrom(new XdrReader(encoded));
+        }
+
+        /// <summary>
         /// Gets the operation number of a catalog entry name.
         /// </summary>
         /// <param name="name">Operation name without <c>OP_</c>.</param>

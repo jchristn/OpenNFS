@@ -27,10 +27,10 @@ namespace Test.Shared.Compliance
                     "RFC 8881 16.1",
                     null,
                     ComplianceImplementation.Implemented,
-                    ComplianceImplementation.Implemented,
+                    ComplianceImplementation.NotApplicable,
                     declinedError: null,
                     existingCases: Existing("NULL"),
-                    notes: "NFSPROC4_NULL."),
+                    notes: "NFSPROC4_NULL. The client never sends NULL; RFC 8881 does not require a client to."),
                 new ComplianceEntry(
                     ComplianceProtocol.NfsV41,
                     ComplianceEntryKind.Procedure,

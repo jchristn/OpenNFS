@@ -19,6 +19,8 @@ namespace Test.Shared.Compliance
             cases.AddRange(NfsV41NamespaceComplianceCases.Create());
             cases.AddRange(NfsV41DataComplianceCases.Create());
             cases.AddRange(NfsV41StateComplianceCases.Create());
+            cases.AddRange(NfsV41ClientComplianceCases.Create());
+            cases.AddRange(NfsV41CallbackComplianceCases.Create());
             cases.AddRange(NfsV41GenericComplianceCases.Create());
             cases.AddRange(NfsV41XdrComplianceCases.Create());
             return cases;
