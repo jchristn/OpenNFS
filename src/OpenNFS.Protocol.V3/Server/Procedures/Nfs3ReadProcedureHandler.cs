@@ -78,13 +78,34 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
-            NfsReadFileResponse readResponse =
-                await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
-                    new NfsReadFileRequest(
-                        resolution.Target!.SourcePath,
-                        offset,
-                        count,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsReadFileResponse readResponse;
+            try
+            {
+                readResponse =
+                    await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
+                        new NfsReadFileRequest(
+                            resolution.Target!.SourcePath,
+                            offset,
+                            count,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 1813 3.3.6 lists NFS3ERR_ACCES for READ; a permission failure is not a server fault.
+                return CreateFailureResult(nfsstat3.NFS3ERR_ACCES, resolution.PostOperationAttributes);
+            }
+            catch (System.IO.FileNotFoundException)
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_STALE, resolution.PostOperationAttributes);
+            }
+            catch (System.IO.DirectoryNotFoundException)
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_STALE, resolution.PostOperationAttributes);
+            }
+            catch (System.IO.IOException)
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_IO, resolution.PostOperationAttributes);
+            }
 
             if (!readResponse.Found)
             {
@@ -118,6 +139,18 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
         protected override void WriteResult(READ3res result, XdrWriter writer)
         {
             result.WriteTo(writer);
+        }
+
+        private static READ3res CreateFailureResult(nfsstat3 status, post_op_attr fileAttributes)
+        {
+            return new READ3res
+            {
+                status = status,
+                resfail = new READ3resfail
+                {
+                    file_attributes = fileAttributes,
+                },
+            };
         }
     }
 }
