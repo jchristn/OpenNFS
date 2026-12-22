@@ -14,8 +14,17 @@ namespace OpenNFS.Server.FileHandles
     /// <summary>
     /// Filehandle provider that persists identity-to-handle mappings across process restarts.
     /// </summary>
-    public sealed class PersistentMappingHandleProvider : IFileHandleProvider
+    /// <remarks>
+    /// Without a host-supplied stable identity (<see cref="NfsPathInfo.Identity"/>) a mapping is keyed by the path, so after
+    /// a rename the handle keeps naming the old path, not the object. The handles are therefore volatile
+    /// (<see cref="HandlesArePersistent"/> is false; RFC 7530 section 4.2.3). Removals made through the server drop the
+    /// mapping, so a new object at a removed path gets a new handle. Hosts that need handles which follow renames use
+    /// <see cref="DurableFileHandleProvider"/>.
+    /// </remarks>
+    public sealed class PersistentMappingHandleProvider : IFileHandleProvider, IFileHandleLifecycle
     {
+        private const string TemporarySuffix = ".tmp";
+
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         private PersistentHandleProviderState? _State;
 
@@ -59,6 +68,12 @@ namespace OpenNFS.Server.FileHandles
         /// Gets the length of the random opaque payload appended after the provider version byte.
         /// </summary>
         public int RandomHandleLengthBytes { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether handles are persistent: false, because a path-keyed handle does not follow a
+        /// rename. NFSv4 reports <c>FH4_VOLATILE_ANY</c>.
+        /// </summary>
+        public bool HandlesArePersistent => false;
 
         /// <summary>
         /// Creates or reuses a stable filehandle for a target.
@@ -161,6 +176,85 @@ namespace OpenNFS.Server.FileHandles
             }
         }
 
+        /// <summary>
+        /// Does nothing: a path-keyed handle keeps naming the old path after a rename (see the remarks), as it always has.
+        /// Keeping it there lets a client still close a file a rename replaced.
+        /// </summary>
+        /// <param name="request">The rename that took place.</param>
+        /// <returns>A completed task.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+        public Task PathRenamedAsync(NfsFileHandlePathRenamedRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Drops the mapping of the removed path and of every path under it; their handles become stale and are never
+        /// issued again, because handles are random.
+        /// </summary>
+        /// <param name="request">The removal that took place.</param>
+        /// <returns>A task that completes when the mapping file is written.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+        public async Task PathRemovedAsync(NfsFileHandlePathRemovedRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            await _Gate.WaitAsync(request.CancellationToken).ConfigureAwait(false);
+            try
+            {
+                PersistentHandleProviderState state = await LoadStateAsync(request.CancellationToken).ConfigureAwait(false);
+                if (RemovePaths(state, request.SourcePath))
+                {
+                    await SaveStateAsync(state, request.CancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        private static string? Rebase(string path, string fromPath, string toPath)
+        {
+            if (string.Equals(path, fromPath, StringComparison.Ordinal))
+            {
+                return toPath;
+            }
+
+            if (path.Length > fromPath.Length && path.StartsWith(fromPath, StringComparison.Ordinal) && Internal.NfsSourcePath.IsSeparator(path[fromPath.Length]))
+            {
+                return toPath + path.Substring(fromPath.Length);
+            }
+
+            return null;
+        }
+
+        private static bool RemovePaths(PersistentHandleProviderState state, string removedPath)
+        {
+            bool changed = false;
+            foreach (KeyValuePair<string, PersistentHandleTargetRecord> entry in new List<KeyValuePair<string, PersistentHandleTargetRecord>>(state.HandleToTarget))
+            {
+                if (Rebase(entry.Value.SourcePath, removedPath, removedPath) is null)
+                {
+                    continue;
+                }
+
+                state.IdentityToHandle.Remove(BuildIdentityKey(ToTarget(entry.Value)));
+                state.HandleToTarget.Remove(entry.Key);
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static NfsFileHandleTarget ToTarget(PersistentHandleTargetRecord record)
+        {
+            NfsFileHandleIdentity? stableIdentity = string.IsNullOrWhiteSpace(record.IdentityScheme) && string.IsNullOrWhiteSpace(record.IdentityValue)
+                ? null
+                : new NfsFileHandleIdentity(record.IdentityScheme!, record.IdentityValue!);
+            return new NfsFileHandleTarget(record.ExportPath, record.SourcePath, stableIdentity);
+        }
+
         private static string BuildIdentityKey(NfsFileHandleTarget target)
         {
             if (target.StableIdentity is null)
@@ -222,8 +316,18 @@ namespace OpenNFS.Server.FileHandles
                 Directory.CreateDirectory(directoryPath);
             }
 
+            // Written beside the mapping file, flushed to stable storage, then moved over it, so a crash leaves the old
+            // mapping or the new one, never a torn file.
             string content = JsonSerializer.Serialize(state, PersistentHandleProviderJsonContext.Default.PersistentHandleProviderState);
-            await File.WriteAllTextAsync(StoragePath, content, cancellationToken).ConfigureAwait(false);
+            string temporaryPath = StoragePath + TemporarySuffix;
+            using (FileStream stream = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(content);
+                await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporaryPath, StoragePath, overwrite: true);
         }
     }
 }

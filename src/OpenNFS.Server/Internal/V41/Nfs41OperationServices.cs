@@ -19,7 +19,8 @@ namespace OpenNFS.Server.Internal.V41
             AttributeOptions = new Nfs41AttributeOptions(
                 (uint)Math.Max(1.0, Math.Ceiling(options.StateOptions.LeaseTime.TotalSeconds)),
                 options.MaximumReadSize,
-                options.MaximumWriteSize);
+                options.MaximumWriteSize,
+                server.Settings.FileHandlesArePersistent);
             _Server = server;
         }
 

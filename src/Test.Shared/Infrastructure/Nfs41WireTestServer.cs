@@ -92,6 +92,16 @@ namespace Test.Shared.Infrastructure
             return StartCore(server, leaseTime, TimeSpan.Zero, rootDirectory, rootDirectory);
         }
 
+        /// <summary>
+        /// Starts the host over a caller-built server; the caller owns and removes its directories.
+        /// </summary>
+        internal static Nfs41WireTestServer Start(OpenNfsServer server)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            string unusedRoot = Path.Combine(Path.GetTempPath(), "OpenNFS.Nfs41Wire", Guid.NewGuid().ToString("N"));
+            return StartCore(server, TimeSpan.FromSeconds(90), TimeSpan.Zero, unusedRoot, unusedRoot);
+        }
+
         private static Nfs41WireTestServer StartCore(OpenNfsServer server, TimeSpan leaseTime, TimeSpan gracePeriod, string rootDirectory, string exportDirectory)
         {
             byte[] identity = Encoding.UTF8.GetBytes("opennfs-nfs41-wire");

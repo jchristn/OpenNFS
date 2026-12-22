@@ -138,6 +138,12 @@ namespace OpenNFS.Protocol.V40.Compound
 
         internal static ulong CreateFileId(Nfs40CompoundResolvedHandle resolvedHandle)
         {
+            // The host's own number when it reports one (NfsPathInfo.FileId), so the fileid stays the same across renames.
+            if (resolvedHandle.PathInfo?.FileId is ulong hostFileId)
+            {
+                return hostFileId;
+            }
+
             string stableKey = resolvedHandle.Target.StableIdentity is null
                 ? resolvedHandle.Target.SourcePath
                 : resolvedHandle.Target.StableIdentity.Scheme + ":" + resolvedHandle.Target.StableIdentity.Value;

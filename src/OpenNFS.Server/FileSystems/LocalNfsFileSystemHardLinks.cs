@@ -17,6 +17,8 @@ namespace OpenNFS.Server.FileSystems
         private const int ErrorCrossDevice = 18;
         private const int ErrorNotSupported = 95;
         private const int MacOsErrorNotSupported = 45;
+        private const int InodeOffset = 8;
+        private const ulong DeviceMixMultiplier = 0x9E3779B97F4A7C15UL;
         private const int StatBufferSize = 256;
 
         internal static void Create(string existingPath, string linkPath)
@@ -60,65 +62,87 @@ namespace OpenNFS.Server.FileSystems
         }
 
         /// <summary>
-        /// Reads st_nlink with lstat on Linux and macOS. Returns null on other hosts or when the call is unavailable.
+        /// Reads the object's number with lstat on Linux and macOS: st_ino mixed with st_dev, so objects on different devices
+        /// under one export do not share a number. Returns null on other hosts or when the call is unavailable.
         /// </summary>
-        internal static uint? TryGetLinkCount(string path)
+        internal static ulong? TryGetFileId(string path)
         {
+            return TryReadStat(path, out _, out ulong fileId) ? fileId : null;
+        }
+
+        /// <summary>
+        /// Reads the link count and the object's number (see <see cref="TryGetFileId"/>) with one lstat call.
+        /// </summary>
+        internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId)
+        {
+            linkCount = 0;
+            fileId = 0;
             if (OperatingSystem.IsWindows())
             {
-                return null;
+                return false;
             }
 
             byte[] buffer = new byte[StatBufferSize];
             try
             {
-                int result;
                 if (OperatingSystem.IsMacOS())
                 {
-                    result = RuntimeInformation.ProcessArchitecture == Architecture.X64
+                    int result = RuntimeInformation.ProcessArchitecture == Architecture.X64
                         ? lstat_inode64(path, buffer)
                         : lstat(path, buffer);
                     if (result != 0)
                     {
-                        return null;
+                        return false;
                     }
 
-                    // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16.
-                    return BitConverter.ToUInt16(buffer, 6);
+                    // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16, st_ino uint64.
+                    linkCount = BitConverter.ToUInt16(buffer, 6);
+                    fileId = MixFileId(BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                    return true;
                 }
 
                 if (!OperatingSystem.IsLinux())
                 {
-                    return null;
+                    return false;
                 }
 
-                result = lstat(path, buffer);
-                if (result != 0)
+                if (lstat(path, buffer) != 0)
                 {
-                    return null;
+                    return false;
                 }
 
-                // x86_64: st_dev, st_ino, then a 64-bit st_nlink; the generic layout (arm64) has st_mode before a 32-bit st_nlink.
+                // Both layouts start with a 64-bit st_dev and a 64-bit st_ino. x86_64 then has a 64-bit st_nlink; the
+                // generic layout (arm64) has st_mode before a 32-bit st_nlink.
                 if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
                 {
-                    return (uint)Math.Min(BitConverter.ToUInt64(buffer, 16), uint.MaxValue);
+                    linkCount = (uint)Math.Min(BitConverter.ToUInt64(buffer, 16), uint.MaxValue);
                 }
-
-                if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                else if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
                 {
-                    return BitConverter.ToUInt32(buffer, 20);
+                    linkCount = BitConverter.ToUInt32(buffer, 20);
+                }
+                else
+                {
+                    return false;
                 }
 
-                return null;
+                fileId = MixFileId(BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                return true;
             }
             catch (EntryPointNotFoundException)
             {
-                return null;
+                return false;
             }
             catch (DllNotFoundException)
             {
-                return null;
+                return false;
             }
+        }
+
+        private static ulong MixFileId(ulong device, ulong inode)
+        {
+            // The inode alone for the common single-device export; another device's objects are moved away from it.
+            return unchecked(inode ^ (device * DeviceMixMultiplier));
         }
 
         [DllImport("libc", EntryPoint = "lstat", SetLastError = true, CharSet = CharSet.Ansi)]

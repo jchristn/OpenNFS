@@ -117,7 +117,12 @@ namespace OpenNFS.Server
             }
 
             FileSystem = fileSystem;
-            InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem);
+            FileHandleProvider = fileHandleProvider ?? FileHandles.IntrinsicHandleProvider.Default;
+            IFileHandleLifecycle? handleLifecycle = FileHandleProvider as IFileHandleLifecycle;
+            FileHandlesArePersistent = handleLifecycle?.HandlesArePersistent ?? true;
+            // Source identifiers of an INfsObjectIdentity host are opaque and name the object, not a path, so they stay the
+            // same across renames; the library cannot combine them into paths for the rename and removal notifications.
+            InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem, fileSystem is INfsObjectIdentity ? null : handleLifecycle);
             ObjectIdentity = fileSystem as INfsObjectIdentity;
             InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
@@ -130,7 +135,6 @@ namespace OpenNFS.Server
             ExportProvider = exportProvider ?? EmptyNfsExportProvider.Instance;
             MountAuthorization = mountAuthorization ?? AllowAllNfsMountAuthorization.Instance;
             InstrumentedMountAuthorization = new TelemetryNfsMountAuthorization(MountAuthorization);
-            FileHandleProvider = fileHandleProvider ?? FileHandles.IntrinsicHandleProvider.Default;
             Capabilities = new NfsServerCapabilities(
                 locking,
                 acls,
@@ -218,6 +222,12 @@ namespace OpenNFS.Server
         public INfsFileSystem FileSystem { get; }
 
         internal INfsFileSystem InstrumentedFileSystem { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the filehandle provider's handles are persistent: true unless the provider
+        /// implements <see cref="IFileHandleLifecycle"/> and says otherwise. NFSv4 reports it in <c>fh_expire_type</c>.
+        /// </summary>
+        internal bool FileHandlesArePersistent { get; }
 
         /// <summary>
         /// Gets the opaque-identity contract of the configured file system, or <c>null</c> when the file system does not

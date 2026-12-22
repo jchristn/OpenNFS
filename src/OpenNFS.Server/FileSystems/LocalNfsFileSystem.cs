@@ -708,7 +708,10 @@ namespace OpenNFS.Server.FileSystems
                         CreateAccessTime(fileSystemInfo),
                         CreateModificationTime(fileSystemInfo),
                         CreateChangeTime(fileSystemInfo),
-                        GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true));
+                        GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true))
+                    {
+                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                    };
                 }
 
                 if (isDirectory)
@@ -721,10 +724,14 @@ namespace OpenNFS.Server.FileSystems
                         CreateAccessTime(directoryInfo),
                         CreateModificationTime(directoryInfo),
                         CreateChangeTime(directoryInfo),
-                        GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false));
+                        GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false))
+                    {
+                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                    };
                 }
 
                 FileInfo fileInfo = new FileInfo(sourcePath);
+                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(sourcePath, out uint linkCount, out ulong fileId);
                 return new NfsPathInfo(
                     sourcePath,
                     NfsPathKind.File,
@@ -734,7 +741,8 @@ namespace OpenNFS.Server.FileSystems
                     CreateChangeTime(fileInfo),
                     GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
                 {
-                    LinkCount = LocalNfsFileSystemHardLinks.TryGetLinkCount(sourcePath),
+                    LinkCount = statted ? linkCount : null,
+                    FileId = statted ? fileId : null,
                 };
             }
 
