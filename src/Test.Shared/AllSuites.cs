@@ -57,7 +57,8 @@ namespace Test.Shared
                     ServerIdentitySuites.Create(),
                     SinglePortSuites.Create(),
                     RpcTlsSuites.Create(),
-                    TransportInteropSuites.Create()
+                    TransportInteropSuites.Create(),
+                    LocalFileSystemSuites.Create()
                 };
             }
         }

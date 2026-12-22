@@ -668,11 +668,6 @@ namespace OpenNFS.Protocol.V40.State
                 return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            if (!IsValidShareAccess(shareAccess) || !IsValidShareDeny(shareDeny))
-            {
-                return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_INVAL);
-            }
-
             DateTimeOffset now = GetUtcNow();
 
             lock (_syncRoot)
@@ -695,8 +690,14 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_BAD_SEQID);
                 }
 
-                if ((shareAccess & ~stateRecord.ShareAccess) != 0U || (shareDeny & ~stateRecord.ShareDeny) != 0U)
+                // RFC 7530 section 9.1.7: NFS4ERR_INVAL is not one of the errors that leave the seqid unchanged, so the
+                // open-owner seqid advances with the client's.
+                if (!IsValidShareAccess(shareAccess)
+                    || !IsValidShareDeny(shareDeny)
+                    || (shareAccess & ~stateRecord.ShareAccess) != 0U
+                    || (shareDeny & ~stateRecord.ShareDeny) != 0U)
                 {
+                    stateRecord.Owner.NextExpectedSequenceId++;
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_INVAL);
                 }
 
@@ -748,6 +749,8 @@ namespace OpenNFS.Protocol.V40.State
                     if (_lockStatesByToken.TryGetValue(lockStateKey, out LockStateRecord? lockState)
                         && lockState.HasActiveLocks)
                     {
+                        // RFC 7530 section 9.1.7: NFS4ERR_LOCKS_HELD advances the open-owner seqid.
+                        stateRecord.Owner.NextExpectedSequenceId++;
                         return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_LOCKS_HELD);
                     }
                 }

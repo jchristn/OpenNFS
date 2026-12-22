@@ -1,6 +1,8 @@
 namespace OpenNFS.Server.FileHandles
 {
     using System;
+    using System.Collections.Concurrent;
+    using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
     using OpenNFS.Server.Abstractions;
@@ -8,11 +10,34 @@ namespace OpenNFS.Server.FileHandles
     using OpenNFS.Server.Responses;
 
     /// <summary>
-    /// Stateless filehandle provider that intrinsically encodes the target into the handle payload.
+    /// Filehandle provider that intrinsically encodes the target into the handle payload.
     /// </summary>
+    /// <remarks>
+    /// A filehandle may be at most 64 bytes on NFSv3 (<c>NFS3_FHSIZE</c>, RFC 1813 section 2.5) and 128 bytes on NFSv4
+    /// (<c>NFS4_FHSIZE</c>, RFC 7530 section 4.2.1), and the same handle is used for every protocol version. When the encoded
+    /// target fits in <see cref="InlineHandleLimitBytes"/> bytes it is the handle, so the handle needs no server state and
+    /// survives a restart. A longer target (a deep path) gets a digest handle of <see cref="DigestHandleLengthBytes"/>
+    /// bytes, a prefix and the SHA-256 of the encoded target, recorded in this provider's memory. A digest handle resolves
+    /// for the life of the process; after a restart it is unknown until the client looks the file up again, and the server
+    /// answers it as stale. Hosts that need every handle to survive restarts use <see cref="PersistentMappingHandleProvider"/>.
+    /// This type is thread safe.
+    /// </remarks>
     public sealed class IntrinsicHandleProvider : IFileHandleProvider
     {
+        /// <summary>
+        /// The longest encoded target that is placed in the handle itself: the NFSv3 filehandle limit.
+        /// </summary>
+        public const int InlineHandleLimitBytes = 64;
+
+        /// <summary>
+        /// The length of a digest handle: a six-byte prefix and a 32-byte SHA-256 digest.
+        /// </summary>
+        public const int DigestHandleLengthBytes = 38;
+
         private const string Prefix = "ONFSH1";
+        private const string DigestPrefix = "ONFSH2";
+
+        private readonly ConcurrentDictionary<string, NfsFileHandleTarget> _DigestTargets = new ConcurrentDictionary<string, NfsFileHandleTarget>(StringComparer.Ordinal);
 
         /// <summary>
         /// Gets the default intrinsic filehandle provider instance.
@@ -23,7 +48,9 @@ namespace OpenNFS.Server.FileHandles
         /// Initializes a new instance of the <see cref="IntrinsicHandleProvider"/> class.
         /// </summary>
         /// <param name="maximumHandleLengthBytes">
-        /// Maximum intrinsic filehandle payload length in bytes.
+        /// Maximum filehandle length in bytes. Handles are never longer than <see cref="InlineHandleLimitBytes"/>; a smaller
+        /// value lowers the inline limit, and a value below <see cref="DigestHandleLengthBytes"/> makes targets that do not
+        /// fit inline fail.
         /// Default value: <c>1024</c>.
         /// Minimum value: <c>32</c>.
         /// Maximum value: <c>65535</c>.
@@ -75,13 +102,23 @@ namespace OpenNFS.Server.FileHandles
                 stableIdentityValue);
             byte[] payloadBytes = Encoding.UTF8.GetBytes(payload);
 
-            if (payloadBytes.Length > MaximumHandleLengthBytes)
+            if (payloadBytes.Length <= Math.Min(InlineHandleLimitBytes, MaximumHandleLengthBytes))
+            {
+                return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(payloadBytes)));
+            }
+
+            if (DigestHandleLengthBytes > MaximumHandleLengthBytes)
             {
                 throw new InvalidOperationException(
                     "The intrinsic filehandle for export path '" + target.ExportPath + "' and source path '" + target.SourcePath + "' exceeded the configured maximum length of " + MaximumHandleLengthBytes + " bytes.");
             }
 
-            return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(payloadBytes)));
+            byte[] digest = SHA256.HashData(payloadBytes);
+            byte[] handleBytes = new byte[DigestHandleLengthBytes];
+            Encoding.ASCII.GetBytes(DigestPrefix, 0, DigestPrefix.Length, handleBytes, 0);
+            Buffer.BlockCopy(digest, 0, handleBytes, DigestPrefix.Length, digest.Length);
+            _DigestTargets[Convert.ToHexString(digest)] = target;
+            return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(handleBytes)));
         }
 
         /// <summary>
@@ -95,7 +132,18 @@ namespace OpenNFS.Server.FileHandles
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
 
-            string payload = Encoding.UTF8.GetString(request.FileHandle.Bytes.Span);
+            ReadOnlySpan<byte> handleBytes = request.FileHandle.Bytes.Span;
+            if (handleBytes.Length == DigestHandleLengthBytes
+                && handleBytes.Slice(0, DigestPrefix.Length).SequenceEqual(Encoding.ASCII.GetBytes(DigestPrefix)))
+            {
+                string digestKey = Convert.ToHexString(handleBytes.Slice(DigestPrefix.Length));
+                return Task.FromResult(new NfsResolveFileHandleResponse(
+                    _DigestTargets.TryGetValue(digestKey, out NfsFileHandleTarget? digestTarget)
+                        ? new NfsFileHandleResolution(found: true, target: digestTarget)
+                        : new NfsFileHandleResolution(found: false)));
+            }
+
+            string payload = Encoding.UTF8.GetString(handleBytes);
             string[] components = payload.Split('\0');
 
             if (components.Length != 5 || !string.Equals(components[0], Prefix, StringComparison.Ordinal))

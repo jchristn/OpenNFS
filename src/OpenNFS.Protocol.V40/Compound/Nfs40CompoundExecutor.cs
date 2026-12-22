@@ -1931,6 +1931,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition != NfsLockDisposition.Granted)
             {
+                _stateManager.CommitLockRefused(preparation.PendingOperation);
                 return CreateLockUnlockResult(MapLockDisposition(response.Disposition));
             }
 

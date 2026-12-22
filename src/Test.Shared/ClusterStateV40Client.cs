@@ -247,6 +247,10 @@ namespace Test.Shared
                 _LockOwnerSequence[lockOwner] = lockSequence + 1U;
                 _LockStateIds[lockOwner] = result.resarray![1].oplocku!.lock_stateid!;
             }
+            else
+            {
+                AdvanceAfterError(_LockOwnerSequence, lockOwner, lockSequence, StatusOf(result));
+            }
 
             return StatusOf(result);
         }
@@ -267,8 +271,40 @@ namespace Test.Shared
             {
                 _OpenOwnerSequence[owner] = sequence + 1U;
             }
+            else
+            {
+                AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
+            }
 
             return StatusOf(result);
+        }
+
+        internal async Task<ClusterStateOpenOutcome> DowngradeAsync(string owner, stateid4 openStateId, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            uint sequence = GetOpenSequence(owner);
+            COMPOUND4res result = await SendAsync(
+                "open-downgrade",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_OPEN_DOWNGRADE,
+                    opopen_downgrade = new OPEN_DOWNGRADE4args
+                    {
+                        open_stateid = openStateId,
+                        seqid = CreateSequenceId(sequence),
+                        share_access = shareAccess,
+                        share_deny = shareDeny,
+                    },
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (StatusOf(result) != nfsstat4.NFS4_OK)
+            {
+                AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
+                return new ClusterStateOpenOutcome(StatusOf(result), null);
+            }
+
+            _OpenOwnerSequence[owner] = sequence + 1U;
+            return new ClusterStateOpenOutcome(nfsstat4.NFS4_OK, result.resarray![1].opopen_downgrade!.resok4!.open_stateid);
         }
 
         // RFC 7530 section 9.1.7: the client advances the seqid after every reply except the listed errors.
