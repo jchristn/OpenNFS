@@ -1140,7 +1140,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_NUMLINKS:
                     new fattr4_numlinks
                     {
-                        Value = checked((uint)CreateLinkCount(resolvedHandle.PathInfo.Kind)),
+                        // RFC 7530 5.8.2.21: the host's link count when it reports one (st_nlink).
+                        Value = resolvedHandle.PathInfo.LinkCount ?? checked((uint)CreateLinkCount(resolvedHandle.PathInfo.Kind)),
                     }.WriteTo(writer);
                     break;
 

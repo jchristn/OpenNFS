@@ -6,10 +6,6 @@ namespace Test.Shared.Compliance
     /// </summary>
     internal static class KnownViolations
     {
-        /// <summary>fileid and numlinks of hard links.</summary>
-        internal const string HardLinkFileId =
-            "Known violation of RFC 7530 5.8.2.6 and 5.8.2.21: the NFSv4.0 fileid is a hash of the source path (Nfs40AttributeSupport.CreateFileId) because LocalNfsFileSystem supplies no stable identity, so two hard links to one file report different fileids; numlinks is 1 for every file because Nfs40AttributeEncoder.CreateLinkCount ignores NfsPathInfo.LinkCount. The fixes belong in LocalNfsFileSystem or Nfs40AttributeSupport, and Nfs40AttributeEncoder, which this slice may not change.";
-
         /// <summary>The callback program.</summary>
         internal const string NoCallbacks =
             "Known gap (RFC 7530 10.2, 10.4.1, 17, 18): the server never calls the client's callback program. It grants delegations only when the host implements INfsDelegations and recalls them through INfsDelegations.RecallDelegationAsync, not CB_RECALL over the callback path from SETCLIENTID, so CB_NULL, CB_COMPOUND, CB_GETATTR, CB_RECALL and CB_ILLEGAL are not implemented. Without a delegation host the server grants no delegations, which needs no callback path (case NoCallbackPathNeeded).";

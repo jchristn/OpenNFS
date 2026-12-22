@@ -344,9 +344,10 @@ namespace OpenNFS.Server.FileSystems
 
             RequireRepresentableEntryName(request.DestinationEntryName);
             string linkPath = Path.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
-            if (!File.Exists(request.SourcePath))
+            NfsPathKind sourceKind = GetPathInfo(request.SourcePath).Kind;
+            if (sourceKind != NfsPathKind.File && sourceKind != NfsPathKind.SymbolicLink)
             {
-                throw new FileNotFoundException("The hard-link source does not exist or is not a file.", request.SourcePath);
+                throw new FileNotFoundException("The hard-link source does not exist or is not a file or symbolic link.", request.SourcePath);
             }
 
             LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);

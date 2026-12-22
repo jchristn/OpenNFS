@@ -1669,7 +1669,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLinkResult(nfsstat4.NFS4ERR_ISDIR);
             }
 
-            if (refreshedSource.PathInfo.Kind != NfsPathKind.File)
+            // RFC 7530 16.9: LINK gives any object but a directory another name, a symbolic link included.
+            if (refreshedSource.PathInfo.Kind != NfsPathKind.File && refreshedSource.PathInfo.Kind != NfsPathKind.SymbolicLink)
             {
                 return CreateLinkResult(
                     refreshedSource.PathInfo.Kind == NfsPathKind.Other
@@ -1727,7 +1728,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLinkResult(nfsstat4.NFS4ERR_SERVERFAULT);
                 }
 
-                if (createResponse.SourcePathInfo.Kind != NfsPathKind.File || createResponse.LinkPathInfo.Kind != NfsPathKind.File)
+                if (createResponse.LinkPathInfo.Kind != refreshedSource.PathInfo.Kind)
                 {
                     return CreateLinkResult(
                         createResponse.SourcePathInfo.Kind == NfsPathKind.Other

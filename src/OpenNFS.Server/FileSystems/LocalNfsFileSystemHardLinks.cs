@@ -21,6 +21,10 @@ namespace OpenNFS.Server.FileSystems
         private const int InodeOffset = 8;
         private const ulong DeviceMixMultiplier = 0x9E3779B97F4A7C15UL;
         private const int StatBufferSize = 256;
+        private const int MacOsChangeTimeOffset = 64;
+        private const int LinuxChangeTimeOffset = 104;
+        private const int LinuxCurrentDirectory = -100;
+        private const int MacOsCurrentDirectory = -2;
 
         internal static void Create(string existingPath, string linkPath)
         {
@@ -37,7 +41,9 @@ namespace OpenNFS.Server.FileSystems
                 return;
             }
 
-            if (link(existingPath, linkPath) == 0)
+            // linkat without AT_SYMLINK_FOLLOW links a symbolic link itself; plain link() follows it on macOS.
+            int currentDirectory = OperatingSystem.IsMacOS() ? MacOsCurrentDirectory : LinuxCurrentDirectory;
+            if (linkat(currentDirectory, existingPath, currentDirectory, linkPath, 0) == 0)
             {
                 return;
             }
@@ -224,7 +230,7 @@ namespace OpenNFS.Server.FileSystems
         private static extern int fsync(int descriptor);
 
         [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
-        private static extern int link(string existingPath, string linkPath);
+        private static extern int linkat(int existingDirectory, string existingPath, int linkDirectory, string linkPath, int flags);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
