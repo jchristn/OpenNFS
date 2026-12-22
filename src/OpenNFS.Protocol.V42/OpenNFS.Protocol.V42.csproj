@@ -2,6 +2,7 @@
   <PropertyGroup>
     <Description>Internal NFSv4.2 protocol implementation for OpenNFS.</Description>
     <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\OpenNFS.Server\Internal\V42\*.cs" Link="Internal\V42\%(Filename)%(Extension)" />

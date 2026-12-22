@@ -684,7 +684,7 @@ namespace Test.Shared
 
         private static string ResolveRepositoryRoot()
         {
-            string? assemblyDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            string? assemblyDir = AppContext.BaseDirectory;
             if (assemblyDir is null)
             {
                 throw new InvalidOperationException("Unable to resolve the test assembly directory.");

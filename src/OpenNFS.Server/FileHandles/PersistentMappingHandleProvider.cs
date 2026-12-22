@@ -17,7 +17,6 @@ namespace OpenNFS.Server.FileHandles
     public sealed class PersistentMappingHandleProvider : IFileHandleProvider
     {
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
-        private readonly JsonSerializerOptions _JsonSerializerOptions = new JsonSerializerOptions();
         private PersistentHandleProviderState? _State;
 
         /// <summary>
@@ -203,7 +202,7 @@ namespace OpenNFS.Server.FileHandles
             }
 
             string content = await File.ReadAllTextAsync(StoragePath, cancellationToken).ConfigureAwait(false);
-            PersistentHandleProviderState? state = JsonSerializer.Deserialize<PersistentHandleProviderState>(content, _JsonSerializerOptions);
+            PersistentHandleProviderState? state = JsonSerializer.Deserialize(content, PersistentHandleProviderJsonContext.Default.PersistentHandleProviderState);
 
             if (state is null)
             {
@@ -223,7 +222,7 @@ namespace OpenNFS.Server.FileHandles
                 Directory.CreateDirectory(directoryPath);
             }
 
-            string content = JsonSerializer.Serialize(state, _JsonSerializerOptions);
+            string content = JsonSerializer.Serialize(state, PersistentHandleProviderJsonContext.Default.PersistentHandleProviderState);
             await File.WriteAllTextAsync(StoragePath, content, cancellationToken).ConfigureAwait(false);
         }
     }

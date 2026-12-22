@@ -466,7 +466,7 @@ namespace Test.Shared
                 "hello-idmap",
                 cancellationToken).ConfigureAwait(false);
 
-            string configurationJson = JsonSerializer.Serialize(
+            string configurationJson = TestJson.SerializeObject(
                 new
                 {
                     serverName = "IdMap Sample",

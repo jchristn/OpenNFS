@@ -2,6 +2,7 @@ namespace OpenNFS.Server
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics.CodeAnalysis;
     using System.IO;
     using System.Reflection;
     using System.Runtime.ExceptionServices;
@@ -491,6 +492,13 @@ namespace OpenNFS.Server
             return disposable;
         }
 
+        // The protocol host types live in assemblies that reference OpenNFS.Server, so they are
+        // loaded by name. The DynamicDependency attributes on StartHost keep each host type's
+        // public static Start method and public properties through trimming and native AOT.
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "The host types read here are rooted with their public properties by the DynamicDependency attributes on StartHost.")]
         private static int ReadRequiredIntProperty(object instance, string propertyName)
         {
             PropertyInfo? property = instance.GetType().GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public);
@@ -510,6 +518,18 @@ namespace OpenNFS.Server
             return value;
         }
 
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, NfsV3HostTypeName, NfsV3AssemblyName)]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs40HostTypeName, Nfs40AssemblyName)]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs41HostTypeName, Nfs41AssemblyName)]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs42HostTypeName, Nfs42AssemblyName)]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2026",
+            Justification = "Every host type name passed here is rooted by a DynamicDependency attribute on this method.")]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "Every host type name passed here is rooted with its public methods by a DynamicDependency attribute on this method.")]
         private static object StartHost(string assemblyName, string typeName, params object?[] arguments)
         {
             try

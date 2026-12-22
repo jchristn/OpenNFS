@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Added: native AOT support and CI
+
+- `OpenNFS.Server`, `OpenNFS.Client`, and the bundled internal runtime assemblies (`OpenNFS.Rpc`, `OpenNFS.Protocol.V3`, `OpenNFS.Protocol.V40`, `OpenNFS.Protocol.V41`, `OpenNFS.Protocol.V42`) set `IsAotCompatible` and publish under native AOT with no trim or AOT warnings. See the `AOT support` section of the README.
+- `src/Test.Aot`: the full shared Touchstone catalog as a native AOT binary, built with `TreatWarningsAsErrors`.
+- `.github/workflows/tests.yaml`: on every push and pull request, builds the solution and runs `Test.Automated` (`net8.0` and `net10.0`) and `Test.Aot` on `ubuntu-latest`, `windows-latest`, and `macos-latest` with `fail-fast: false`, uploading the JSON results from every job. Docker-backed cases run on `ubuntu-latest` (with the Kerberos test KDC started) and report Skipped with the probe's reason on the other runners. No suite, tag, or case is filtered out. Unlike the GitHub Actions setup removed in May 2026, no test or release script reads the workflow file, no job needs a self-hosted runner, and the framework hosts are not run a second and third time.
+
+### Fixed
+
+- `PersistentMappingHandleProvider` failed under native AOT (reflection-based `System.Text.Json` is disabled there). It now uses source-generated serialization; the file format is unchanged.
+- `OpenNfsServerApplication.StartAsync` failed under trimming and native AOT with `TypeLoadException`, because the protocol host types it loads by name were trimmed away. `DynamicDependency` attributes now keep them.
+
+### Changed: test tooling
+
+- `Touchstone.Core`, `Touchstone.Cli`, and `Touchstone.NunitAdapter` 0.2.1 -> 1.1.1. The deprecated `Touchstone.XunitAdapter` is replaced by `Touchstone.Xunit3Adapter` 1.1.1, and `src/Test.Xunit` (xUnit v2) by `src/Test.Xunit3` (`xunit.v3.mtp-off` 4.0.2, `xunit.runner.visualstudio` 4.0.1).
+- `Test.Xunit3` and `Test.Nunit` now expose the full catalog (a run-all fact or test with suite hooks, and one row per case with tags as categories and skip reasons as native skips) instead of the unit-tagged adapter-smoke subset; `OpenNfsSuites.AdapterSmoke` is removed and `OpenNfsSuites` implements `ITestSuiteProvider`.
+- `Test.Automated` uses `ConsoleRunner.RunMainAsync`, so it takes the standard Touchstone options. `--case <CaseId>` is replaced by `--test <SuiteId.CaseId>`; `--suite` and `--results` are unchanged.
+- Docker and Kerberos gated cases skip through `skipReason` alone (Touchstone 1.x removed the `skip` flag); the probes return a null reason when the peer is available.
+- `Invoke-ReleaseValidation.ps1` runs `Test.Automated` on both `net8.0` and `net10.0` and no longer reruns the catalog through each framework host.
+- Shared suites that wrote JSON from anonymous objects now use a small `Utf8JsonWriter` helper, and `SecuritySuites` resolves the repository root from `AppContext.BaseDirectory`, so the catalog runs unchanged under native AOT.
+
 ## v0.2.1
 
 This `v0.2.1` line is still an alpha baseline, not a stability or support claim. No public API signature or package dependency of `OpenNFS.Server` or `OpenNFS.Client` changed.

@@ -28,3 +28,7 @@ scripts/interop/kerberos/keytabs/*.keytab
 
 
 .claude/
+
+# Native AOT publish output (src/Test.Aot) and per-run Touchstone results.
+out/
+results-*.json

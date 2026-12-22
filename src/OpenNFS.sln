@@ -35,6 +35,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OpenNFS.KerberosProbe", "Op
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Test.Xunit3", "Test.Xunit3\Test.Xunit3.csproj", "{F112020E-1CB5-48AF-BE6E-B5B65D795773}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Test.Aot", "Test.Aot\Test.Aot.csproj", "{24A02FD5-616F-4C8D-8601-FDA1722AF348}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -237,6 +239,18 @@ Global
 		{F112020E-1CB5-48AF-BE6E-B5B65D795773}.Release|x64.Build.0 = Release|Any CPU
 		{F112020E-1CB5-48AF-BE6E-B5B65D795773}.Release|x86.ActiveCfg = Release|Any CPU
 		{F112020E-1CB5-48AF-BE6E-B5B65D795773}.Release|x86.Build.0 = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|x64.Build.0 = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Debug|x86.Build.0 = Debug|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|Any CPU.Build.0 = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|x64.ActiveCfg = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|x64.Build.0 = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|x86.ActiveCfg = Release|Any CPU
+		{24A02FD5-616F-4C8D-8601-FDA1722AF348}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

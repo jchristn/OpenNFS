@@ -1294,15 +1294,13 @@ namespace Test.Shared
             return (rootHandle, docsHandle, nestedLookup.ObjectFileHandle.ToArray());
         }
 
-        private static async Task WriteSampleConfigurationAsync(
+        private static async Task WriteSampleConfigurationAsync<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties)] T>(
             string configPath,
-            object configuration,
+            T configuration,
             System.Threading.CancellationToken cancellationToken)
+            where T : notnull
         {
-            string json = JsonSerializer.Serialize(configuration, new JsonSerializerOptions
-            {
-                WriteIndented = true,
-            });
+            string json = TestJson.SerializeObject(configuration, indented: true);
 
             await File.WriteAllTextAsync(configPath, json, cancellationToken).ConfigureAwait(false);
         }

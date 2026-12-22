@@ -503,7 +503,7 @@ namespace Test.Shared
 
             await File.WriteAllTextAsync(
                 manifestPath,
-                JsonSerializer.Serialize(manifest),
+                TestJson.SerializeObject(manifest),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -563,7 +563,7 @@ namespace Test.Shared
                 Directory.CreateDirectory(resultsDirectory);
 
                 string resultsPath = Path.Combine(resultsDirectory, "touchstone-results.json");
-                object[] positiveResults =
+                string[] positiveResults =
                 {
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsOpenNfsServer"),
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsOpenNfsServerOverNfs40"),
@@ -585,7 +585,7 @@ namespace Test.Shared
 
                 await File.WriteAllTextAsync(
                     resultsPath,
-                    JsonSerializer.Serialize(positiveResults),
+                    TestJson.JoinArray(positiveResults),
                     cancellationToken).ConfigureAwait(false);
 
                 PowerShellCommandResult positiveResult = await RunScriptAsync(
@@ -624,7 +624,7 @@ namespace Test.Shared
                     throw new InvalidOperationException("Expected the privileged interop manifest to record every required validated case.");
                 }
 
-                object[] negativeResults =
+                string[] negativeResults =
                 {
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsOpenNfsServer"),
                     CreateSyntheticTouchstoneResult("ReplaySuites", "DisconnectReplayRecovery"),
@@ -632,7 +632,7 @@ namespace Test.Shared
 
                 await File.WriteAllTextAsync(
                     resultsPath,
-                    JsonSerializer.Serialize(negativeResults),
+                    TestJson.JoinArray(negativeResults),
                     cancellationToken).ConfigureAwait(false);
 
                 PowerShellCommandResult negativeResult = await RunScriptAsync(
@@ -840,9 +840,9 @@ namespace Test.Shared
             }
         }
 
-        private static object CreateSyntheticTouchstoneResult(string suiteId, string caseId)
+        private static string CreateSyntheticTouchstoneResult(string suiteId, string caseId)
         {
-            return new
+            return TestJson.SerializeObject(new
             {
                 testId = suiteId + "." + caseId,
                 suiteId,
@@ -852,7 +852,7 @@ namespace Test.Shared
                 skipped = false,
                 durationMs = 1,
                 message = (string?)null,
-            };
+            });
         }
 
         private static async Task ExecutePackedServerPackageServesLinuxKernelClientAsync(CancellationToken cancellationToken)
