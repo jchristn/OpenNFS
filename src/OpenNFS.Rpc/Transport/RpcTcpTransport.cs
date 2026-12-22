@@ -44,6 +44,20 @@ namespace OpenNFS.Rpc.Transport
         /// <inheritdoc/>
         public async Task<RpcMessageEnvelope> ReceiveAsync(CancellationToken cancellationToken)
         {
+            byte[] record = await ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
+            return RpcMessageCodec.Decode(record);
+        }
+
+        /// <summary>
+        /// Reads the next complete record-marked record (RFC 5531 Section 11) without decoding it, so a caller can answer
+        /// a message whose header it cannot decode (for example a call with an RPC version other than 2).
+        /// </summary>
+        /// <param name="cancellationToken">A token used to cancel the read.</param>
+        /// <returns>The reassembled record bytes, possibly empty.</returns>
+        /// <exception cref="EndOfStreamException">The stream ended before the record was complete.</exception>
+        /// <exception cref="TimeoutException">The read timed out.</exception>
+        public async Task<byte[]> ReceiveRecordAsync(CancellationToken cancellationToken)
+        {
             byte[] headerBytes = new byte[RecordMarkingCodec.HeaderLength];
             MemoryStream recordBuffer = new MemoryStream();
 
@@ -65,7 +79,7 @@ namespace OpenNFS.Rpc.Transport
                 }
             }
 
-            return RpcMessageCodec.Decode(recordBuffer.ToArray());
+            return recordBuffer.ToArray();
         }
 
         /// <inheritdoc/>

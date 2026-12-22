@@ -1,7 +1,10 @@
 namespace OpenNFS.Rpc.RpcMessages
 {
     using System;
+    using System.Buffers.Binary;
+    using System.IO;
     using OpenNFS.Rpc.Generated;
+    using OpenNFS.Rpc.Xdr;
 
     /// <summary>
     /// Builds RFC 5531 message envelopes over the generated RPC header models.
@@ -189,6 +192,80 @@ namespace OpenNFS.Rpc.RpcMessages
                         },
                     },
                 });
+        }
+
+        /// <summary>
+        /// Builds the RPC_MISMATCH rejection for an encoded message that is a call with an RPC version other than 2
+        /// (RFC 5531 Section 9). Only the xid, message type and RPC version of such a call are read, because the rest of
+        /// its header is not defined by RPC version 2.
+        /// </summary>
+        /// <param name="encodedMessage">The encoded message, without record marking.</param>
+        /// <returns>
+        /// The MSG_DENIED RPC_MISMATCH reply with low and high version 2, or <c>null</c> when the message is shorter than
+        /// 12 bytes, is not a call, or declares RPC version 2.
+        /// </returns>
+        public static RpcMessageEnvelope? TryCreateRpcVersionMismatchReply(ReadOnlyMemory<byte> encodedMessage)
+        {
+            if (encodedMessage.Length < 12)
+            {
+                return null;
+            }
+
+            ReadOnlySpan<byte> span = encodedMessage.Span;
+            uint xid = BinaryPrimitives.ReadUInt32BigEndian(span);
+            uint messageType = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(4));
+            uint rpcVersion = BinaryPrimitives.ReadUInt32BigEndian(span.Slice(8));
+            if (messageType != (uint)msg_type.CALL || rpcVersion == RpcProtocolConstants.RpcVersion)
+            {
+                return null;
+            }
+
+            return CreateRejectedReply(
+                xid,
+                reject_stat.RPC_MISMATCH,
+                mismatchLowVersion: RpcProtocolConstants.RpcVersion,
+                mismatchHighVersion: RpcProtocolConstants.RpcVersion);
+        }
+
+        /// <summary>
+        /// Checks the credential of a call before its procedure runs (RFC 5531 Section 9 and Appendix A) and builds the
+        /// rejection when the server cannot accept it: an AUTH_SYS body that does not decode as <c>authsys_parms</c> gets
+        /// AUTH_ERROR / AUTH_BADCRED, and a flavor other than AUTH_NONE, AUTH_SYS, RPCSEC_GSS and AUTH_TLS gets AUTH_ERROR /
+        /// AUTH_REJECTEDCRED (the reply RFC 2203 Section 5.2.3.2 records as common practice for an unrecognized flavor).
+        /// RPCSEC_GSS and AUTH_TLS credentials are left to their own processing.
+        /// </summary>
+        /// <param name="call">The decoded call.</param>
+        /// <returns>The rejection, or <c>null</c> when the credential is acceptable or the message is not a call.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="call"/> is null.</exception>
+        public static RpcMessageEnvelope? TryCreateCredentialRejection(RpcMessageEnvelope call)
+        {
+            ArgumentNullException.ThrowIfNull(call);
+            opaque_auth? credential = call.Header.body?.cbody?.cred;
+            if (call.Header.body?.mtype != msg_type.CALL || credential is null)
+            {
+                return null;
+            }
+
+            switch (credential.flavor)
+            {
+                case auth_flavor.AUTH_NONE:
+                case auth_flavor.RPCSEC_GSS:
+                case auth_flavor.AUTH_TLS:
+                    return null;
+                case auth_flavor.AUTH_SYS:
+                    try
+                    {
+                        _ = RpcAuthenticationCodec.ReadSystem(credential);
+                        return null;
+                    }
+                    catch (Exception exception) when (exception is XdrDataException || exception is InvalidDataException)
+                    {
+                        return CreateRejectedReply(call.Header.xid, reject_stat.AUTH_ERROR, authenticationStatus: auth_stat.AUTH_BADCRED);
+                    }
+
+                default:
+                    return CreateRejectedReply(call.Header.xid, reject_stat.AUTH_ERROR, authenticationStatus: auth_stat.AUTH_REJECTEDCRED);
+            }
         }
 
         private static void EnsureMismatchArguments<TStatus>(TStatus status, uint? mismatchLowVersion, uint? mismatchHighVersion)

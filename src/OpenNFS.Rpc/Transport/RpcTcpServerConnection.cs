@@ -59,9 +59,10 @@ namespace OpenNFS.Rpc.Transport
                     while (!cancellationToken.IsCancellationRequested)
                     {
                         RpcMessageEnvelope request;
+                        byte[] record;
                         try
                         {
-                            request = await transport.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                            record = await transport.ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
                         }
                         catch (EndOfStreamException)
                         {
@@ -82,6 +83,34 @@ namespace OpenNFS.Rpc.Transport
                         {
                             closeReason = OpenNfsTelemetryNames.ReasonProtocolError;
                             break;
+                        }
+
+                        try
+                        {
+                            request = RpcMessageCodec.Decode(record);
+                        }
+                        catch (Exception exception) when (exception is XdrDataException || exception is InvalidDataException)
+                        {
+                            // RFC 5531 Section 9: a call with an RPC version other than 2 is rejected with RPC_MISMATCH and
+                            // the lowest and highest supported versions. Only xid, mtype and rpcvers can be read from it.
+                            RpcMessageEnvelope? mismatch = RpcMessageFactory.TryCreateRpcVersionMismatchReply(record);
+                            if (mismatch is null)
+                            {
+                                closeReason = OpenNfsTelemetryNames.ReasonProtocolError;
+                                break;
+                            }
+
+                            try
+                            {
+                                await transport.SendAsync(mismatch, cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (IOException)
+                            {
+                                closeReason = OpenNfsTelemetryNames.ReasonSendFailed;
+                                break;
+                            }
+
+                            continue;
                         }
 
                         request = new RpcMessageEnvelope(request.Header, request.ProcedurePayload, remoteEndpoint, connection);
@@ -120,6 +149,11 @@ namespace OpenNFS.Rpc.Transport
                                 cleartextAudited = true;
                                 Audit(options, RpcTlsAuditOutcome.CleartextRefused, remoteEndpoint, security, null);
                             }
+                        }
+                        else if (isCall && RpcMessageFactory.TryCreateCredentialRejection(request) is RpcMessageEnvelope credentialRejection)
+                        {
+                            // RFC 5531 Section 9 and Appendix A: a credential is checked before the procedure runs.
+                            reply = credentialRejection;
                         }
                         else
                         {
