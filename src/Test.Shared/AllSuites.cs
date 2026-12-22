@@ -50,7 +50,11 @@ namespace Test.Shared
                     MountSessionSuites.Create(),
                     InteropMountSessionSuites.Create(),
                     TelemetrySuites.Create(),
-                    NfsSeamSuites.Create()
+                    NfsSeamSuites.Create(),
+                    ServerIdentitySuites.Create(),
+                    SinglePortSuites.Create(),
+                    RpcTlsSuites.Create(),
+                    TransportInteropSuites.Create(),
                 };
             }
         }
