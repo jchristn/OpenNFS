@@ -16,7 +16,23 @@ namespace OpenNFS.Server
     /// </summary>
     public sealed class OpenNfsServerSettings
     {
+        /// <summary>
+        /// Default for <see cref="MaximumIoSize"/>: 1048576 bytes (1 MiB).
+        /// </summary>
+        public const int DefaultMaximumIoSize = 1024 * 1024;
+
+        /// <summary>
+        /// Smallest accepted <see cref="MaximumIoSize"/>: 4096 bytes.
+        /// </summary>
+        public const int MinimumMaximumIoSize = 4096;
+
+        /// <summary>
+        /// Largest accepted <see cref="MaximumIoSize"/>: 16777216 bytes (16 MiB).
+        /// </summary>
+        public const int MaximumMaximumIoSize = 16 * 1024 * 1024;
+
         private NfsStateSettings _State = new NfsStateSettings();
+        private int _MaximumIoSize = DefaultMaximumIoSize;
         private OpenNfsServerIdentity? _ServerIdentity;
 
         /// <summary>
@@ -220,6 +236,36 @@ namespace OpenNFS.Server
                 ArgumentNullException.ThrowIfNull(value);
                 _State = value;
                 Capabilities.StateSettings = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets the largest READ, WRITE, READDIR and READDIRPLUS transfer the NFSv3 and NFSv4.0 servers accept, in bytes.
+        /// It is advertised as rtmax and wtmax in NFSv3 FSINFO (RFC 1813 Section 3.3.19) and as the maxread and maxwrite
+        /// attributes in NFSv4.0 (RFC 7530 Section 5.8.2). A READ asking for more is answered with at most this many bytes
+        /// (a short read, RFC 1813 Section 3.3.6 and RFC 7530 Section 16.23.4), and the host file system is never asked for
+        /// more; a WRITE carrying more writes only this many bytes and reports that count (RFC 1813 Section 3.3.7 and
+        /// RFC 7530 Section 16.36.4); the count or maxcount of READDIR and READDIRPLUS is reduced to this value (RFC 1813
+        /// Section 3.3.16 and Section 3.3.17, RFC 7530 Section 16.24.4). NFSv4.1 and later use
+        /// <c>OpenNfsServerApplicationOptions.Nfs41MaximumIoSize</c> and the session channel limits instead.
+        /// Default value: <see cref="DefaultMaximumIoSize"/>. Minimum value: <see cref="MinimumMaximumIoSize"/>.
+        /// Maximum value: <see cref="MaximumMaximumIoSize"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when set outside the accepted range.</exception>
+        public int MaximumIoSize
+        {
+            get => _MaximumIoSize;
+            init
+            {
+                if (value < MinimumMaximumIoSize || value > MaximumMaximumIoSize)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(MaximumIoSize),
+                        value,
+                        "The maximum I/O size must be between " + MinimumMaximumIoSize + " and " + MaximumMaximumIoSize + " bytes.");
+                }
+
+                _MaximumIoSize = value;
             }
         }
 

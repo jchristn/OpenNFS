@@ -72,7 +72,10 @@ namespace OpenNFS.Server.FileSystems
 
             stream.Position = checked((long)request.Offset);
 
-            int requestedByteCount = request.Count > int.MaxValue ? int.MaxValue : (int)request.Count;
+            // The buffer is sized by what the file can still return, never by the requested count alone, so a large count
+            // against a small file does not allocate a large buffer.
+            long remaining = stream.Length - checked((long)request.Offset);
+            int requestedByteCount = (int)Math.Min(Math.Min((long)request.Count, remaining), int.MaxValue);
             byte[] buffer = new byte[requestedByteCount];
             int totalBytesRead = 0;
 

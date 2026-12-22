@@ -9,7 +9,6 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
     internal sealed class Nfs3FsInfoProcedureHandler : Nfs3ProcedureHandlerBase<FSINFO3args, FSINFO3res>
     {
-        private const uint DefaultTransferMaximum = 1048576;
         private const uint DefaultTransferPreferred = 65536;
         private const uint DefaultTransferMultiple = 4096;
         private const uint DefaultDirectoryPreferred = 32768;
@@ -40,19 +39,22 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
+            // RFC 1813 3.3.19: rtmax and wtmax are the largest READ and WRITE the server accepts; READ, WRITE and READDIR
+            // enforce the same OpenNfsServerSettings.MaximumIoSize.
+            uint transferMaximum = (uint)_server.Settings.MaximumIoSize;
             return new FSINFO3res
             {
                 status = nfsstat3.NFS3_OK,
                 resok = new FSINFO3resok
                 {
                     obj_attributes = resolution.PostOperationAttributes,
-                    rtmax = Nfs3MetadataResolver.CreateUInt32(DefaultTransferMaximum),
-                    rtpref = Nfs3MetadataResolver.CreateUInt32(DefaultTransferPreferred),
+                    rtmax = Nfs3MetadataResolver.CreateUInt32(transferMaximum),
+                    rtpref = Nfs3MetadataResolver.CreateUInt32(Math.Min(DefaultTransferPreferred, transferMaximum)),
                     rtmult = Nfs3MetadataResolver.CreateUInt32(DefaultTransferMultiple),
-                    wtmax = Nfs3MetadataResolver.CreateUInt32(DefaultTransferMaximum),
-                    wtpref = Nfs3MetadataResolver.CreateUInt32(DefaultTransferPreferred),
+                    wtmax = Nfs3MetadataResolver.CreateUInt32(transferMaximum),
+                    wtpref = Nfs3MetadataResolver.CreateUInt32(Math.Min(DefaultTransferPreferred, transferMaximum)),
                     wtmult = Nfs3MetadataResolver.CreateUInt32(DefaultTransferMultiple),
-                    dtpref = Nfs3MetadataResolver.CreateUInt32(DefaultDirectoryPreferred),
+                    dtpref = Nfs3MetadataResolver.CreateUInt32(Math.Min(DefaultDirectoryPreferred, transferMaximum)),
                     maxfilesize = Nfs3MetadataResolver.CreateSize(ulong.MaxValue),
                     time_delta = Nfs3MetadataResolver.CreateTime(0, 0),
                     properties = Nfs3MetadataResolver.CreateUInt32((uint)(
