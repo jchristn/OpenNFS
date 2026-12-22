@@ -176,7 +176,8 @@ namespace OpenNFS.Server.FileHandles
 
             if (components.Length != 5 || !string.Equals(components[0], Prefix, StringComparison.Ordinal))
             {
-                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
+                // Not a path handle or a digest handle of this provider: malformed, not stale.
+                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false) { IsMalformed = true }));
             }
 
             NfsFileHandleIdentity? stableIdentity = null;

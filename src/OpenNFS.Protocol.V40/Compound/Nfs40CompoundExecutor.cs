@@ -4515,6 +4515,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _server.ResolveFileHandleAsync(
                     new NfsResolveFileHandleRequest(new NfsFileHandle(fileHandleBytes), cancellationToken)).ConfigureAwait(false);
 
+            if (resolutionResponse.Resolution.IsMalformed && !resolutionResponse.Resolution.Found)
+            {
+                // RFC 7530 4.2.3 and 16.20.4: bytes that are not in the server's handle format are NFS4ERR_BADHANDLE.
+                throw new InvalidDataException("The supplied NFSv4 filehandle is not in the server's handle format.");
+            }
+
             if (!resolutionResponse.Resolution.Found || resolutionResponse.Resolution.Target is null)
             {
                 throw new FileNotFoundException("The supplied NFSv4 filehandle could not be resolved.");
