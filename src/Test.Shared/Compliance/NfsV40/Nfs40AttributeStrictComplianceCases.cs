@@ -232,6 +232,7 @@ namespace Test.Shared.Compliance
             // The export path is longer than sun_path on many hosts, so the socket is also made relative to its directory.
             string longName = "socket-" + new string('s', 120);
             await CheckSpecialFileAsync(server, client, nfs_ftype4.NF4SOCK, "socket", cancellationToken).ConfigureAwait(false);
+            // Each OPEN uses its own open-owner at seqid 0: the failed OPEN advances the owner seqid (RFC 7530 9.1.7).
             await CheckSpecialFileAsync(server, client, nfs_ftype4.NF4SOCK, longName, cancellationToken).ConfigureAwait(false);
         }
 
@@ -250,7 +251,7 @@ namespace Test.Shared.Compliance
             Nfs40Check.Ok(looked, "LOOKUP " + name);
             Nfs40Check.That(Nfs40AttributeValues.Decode(Nfs40Check.Last(looked).opgetattr!.resok4!.obj_attributes!).Number(Type) == (ulong)type, "LOOKUP reports type " + type + ".");
 
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), OpenUnchecked(client.ClientId, "special-" + type, name, Nfs40Ops.EmptyAttributes())).ConfigureAwait(false), nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_SYMLINK, "OPEN of " + name);
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), OpenUnchecked(client.ClientId, "special-" + name, name, Nfs40Ops.EmptyAttributes())).ConfigureAwait(false), nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_SYMLINK, "OPEN of " + name);
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Lookup(name), Nfs40Ops.Read(Nfs40Ops.AnonymousStateId, 0UL, 16U)).ConfigureAwait(false), nfs_opnum4.OP_READ, nfsstat4.NFS4ERR_INVAL, "READ of " + name);
 
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Remove(name)).ConfigureAwait(false), "REMOVE " + name);
