@@ -226,12 +226,23 @@ namespace Test.Shared
                 // The limit counts every listener of the server: a fourth connection to any listener is closed at once.
                 for (int index = 3; index < targets.Count; index++)
                 {
-                    await using HardeningRawSocket refused = await HardeningRawSocket.ConnectAsync(targets[index].Port, cancellationToken).ConfigureAwait(false);
-                    await refused.TryWriteAsync(HardeningRawSocket.Frame(HardeningRpcWire.Call(2, targets[index].Program, targets[index].Version, 0)), cancellationToken).ConfigureAwait(false);
-                    HardeningReadResult result = await refused.ReadReplyAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
-                    if (result.Outcome != HardeningReadOutcome.Closed)
+                    HardeningReadOutcome outcome;
+                    try
                     {
-                        throw new InvalidOperationException(targets[index] + ": a connection past MaximumConnections 3 must be closed, but it was " + result.Outcome + ".");
+                        await using HardeningRawSocket refused = await HardeningRawSocket.ConnectAsync(targets[index].Port, cancellationToken).ConfigureAwait(false);
+                        await refused.TryWriteAsync(HardeningRawSocket.Frame(HardeningRpcWire.Call(2, targets[index].Program, targets[index].Version, 0)), cancellationToken).ConfigureAwait(false);
+                        HardeningReadResult result = await refused.ReadReplyAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+                        outcome = result.Outcome;
+                    }
+                    catch (System.Net.Sockets.SocketException)
+                    {
+                        // The server's reset can reach the client while the connect itself is still completing.
+                        outcome = HardeningReadOutcome.Closed;
+                    }
+
+                    if (outcome != HardeningReadOutcome.Closed)
+                    {
+                        throw new InvalidOperationException(targets[index] + ": a connection past MaximumConnections 3 must be closed, but it was " + outcome + ".");
                     }
                 }
 
