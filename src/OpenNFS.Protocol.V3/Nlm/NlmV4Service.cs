@@ -27,6 +27,8 @@ namespace OpenNFS.Protocol.V3.Nlm
         private readonly List<PendingBlockedLock> _pendingBlockedLocks;
         private readonly NsmRecoveryCoordinator _recoveryCoordinator;
         private readonly OpenNfsServer _server;
+        private readonly NlmV4ShareSupport _shares;
+        private readonly NlmV4HeldLockRegistry _heldLocks;
         private readonly object _syncRoot;
 
         internal NlmV4Service(
@@ -39,6 +41,8 @@ namespace OpenNFS.Protocol.V3.Nlm
             _grantedCallbackDispatcher = new TelemetryNlmV4GrantedCallbackDispatcher(grantedCallbackDispatcher ?? NoOpNlmV4GrantedCallbackDispatcher.Instance);
             _recoveryCoordinator = recoveryCoordinator ?? new NsmRecoveryCoordinator();
             _pendingBlockedLocks = new List<PendingBlockedLock>();
+            _shares = new NlmV4ShareSupport(server);
+            _heldLocks = new NlmV4HeldLockRegistry();
             _syncRoot = new object();
         }
 
@@ -115,11 +119,11 @@ namespace OpenNFS.Protocol.V3.Nlm
                 case (uint)NLM_PROG_Program.Procedure_NLM4_VERS_NLMPROC4_GRANTED_RES:
                     return HandleResultAck(request, nlm4_res.ReadFrom);
                 case (uint)NLM_PROG_Program.Procedure_NLM4_VERS_NLMPROC4_SHARE:
+                    return await HandleShareAsync(request, unshare: false, cancellationToken).ConfigureAwait(false);
                 case (uint)NLM_PROG_Program.Procedure_NLM4_VERS_NLMPROC4_UNSHARE:
+                    return await HandleShareAsync(request, unshare: true, cancellationToken).ConfigureAwait(false);
                 case (uint)NLM_PROG_Program.Procedure_NLM4_VERS_NLMPROC4_FREE_ALL:
-                    return RpcMessageFactory.CreateAcceptedReply(
-                        xid: request.Header.xid,
-                        status: accept_stat.PROC_UNAVAIL);
+                    return await HandleFreeAllAsync(request, cancellationToken).ConfigureAwait(false);
                 default:
                     return RpcMessageFactory.CreateAcceptedReply(
                         xid: request.Header.xid,
@@ -142,6 +146,99 @@ namespace OpenNFS.Protocol.V3.Nlm
             NfsGracePeriod? clusterGrace =
                 await _server.Settings.State.ResolvedStore.GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
             return clusterGrace is not null && clusterGrace.IsActive(DateTimeOffset.UtcNow);
+        }
+
+        private async Task<RpcMessageEnvelope> HandleShareAsync(RpcMessageEnvelope request, bool unshare, CancellationToken cancellationToken)
+        {
+            if (!TryReadPayload(request, nlm4_shareargs.ReadFrom, out nlm4_shareargs arguments, out RpcMessageEnvelope? errorReply))
+            {
+                return errorReply!;
+            }
+
+            try
+            {
+                nlm4_shareres result = unshare
+                    ? await _shares.UnshareAsync(arguments, cancellationToken).ConfigureAwait(false)
+                    : await _shares.ShareAsync(
+                        arguments,
+                        await ShouldDenyDuringGracePeriodAsync(NfsLockOperation.Lock, arguments.reclaim, cancellationToken).ConfigureAwait(false),
+                        cancellationToken).ConfigureAwait(false);
+                return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
+                    request.Header.xid,
+                    result,
+                    static (value, writer) => value.WriteTo(writer));
+            }
+            catch (InvalidDataException)
+            {
+                return CreateGarbageArgumentsReply(request.Header.xid);
+            }
+        }
+
+        private async Task<RpcMessageEnvelope> HandleFreeAllAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
+        {
+            if (!TryReadPayload(request, nlm4_notify.ReadFrom, out nlm4_notify arguments, out RpcMessageEnvelope? errorReply))
+            {
+                return errorReply!;
+            }
+
+            if (string.IsNullOrEmpty(arguments.name))
+            {
+                return CreateGarbageArgumentsReply(request.Header.xid);
+            }
+
+            string callerName = arguments.name;
+            _shares.ReleaseAll(callerName);
+            List<PendingBlockedLock> abandoned = new List<PendingBlockedLock>();
+            lock (_syncRoot)
+            {
+                for (int index = _pendingBlockedLocks.Count - 1; index >= 0; index--)
+                {
+                    if (string.Equals(_pendingBlockedLocks[index].Request.Owner.CallerName, callerName, StringComparison.Ordinal))
+                    {
+                        abandoned.Add(_pendingBlockedLocks[index]);
+                        _pendingBlockedLocks.RemoveAt(index);
+                    }
+                }
+            }
+
+            INfsLocking? locking = _server.Capabilities.TrackedLocking;
+            if (locking is not null)
+            {
+                foreach (PendingBlockedLock pending in abandoned)
+                {
+                    await CancelPendingLockAsync(locking, pending, cancellationToken).ConfigureAwait(false);
+                }
+
+                IReadOnlyList<NfsLockRequest> unlocks = _heldLocks.TakeUnlocksFor(callerName, cancellationToken);
+                foreach (NfsLockRequest unlock in unlocks)
+                {
+                    _ = await locking.ProcessLockAsync(unlock).ConfigureAwait(false);
+                }
+
+                if (unlocks.Count > 0)
+                {
+                    await TryWakePendingLocksAsync(locking, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return CreateSuccessReply(request.Header.xid);
+        }
+
+        private void RecordLockOutcome(NfsLockOperation operation, NfsLockRequest? lockRequest, NfsLockResponse response)
+        {
+            if (lockRequest is null || response.Disposition != NfsLockDisposition.Granted)
+            {
+                return;
+            }
+
+            if (operation == NfsLockOperation.Lock)
+            {
+                _heldLocks.RecordGranted(lockRequest);
+            }
+            else if (operation == NfsLockOperation.Unlock)
+            {
+                _heldLocks.RecordUnlocked(lockRequest);
+            }
         }
 
         private static RpcMessageEnvelope CreateGarbageArgumentsReply(uint xid)
@@ -306,23 +403,25 @@ namespace OpenNFS.Protocol.V3.Nlm
                 cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<RpcMessageEnvelope> HandleGrantedAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
+        private static Task<RpcMessageEnvelope> HandleGrantedAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!TryReadPayload(request, nlm4_testargs.ReadFrom, out nlm4_testargs arguments, out RpcMessageEnvelope? errorReply))
             {
-                return errorReply!;
+                return Task.FromResult(errorReply!);
             }
 
-            return await HandleLockCoreAsync(
-                request,
-                arguments.cookie,
-                block: false,
-                arguments.exclusive,
-                arguments.alock,
-                reclaim: false,
-                state: 0,
-                NfsLockOperation.Lock,
-                cancellationToken).ConfigureAwait(false);
+            // NLMPROC4_GRANTED is the server-to-client callback for a blocked LOCK (RFC 1813 6.2). This service keeps no
+            // client-side blocked requests, so no call matches and the answer is NLM4_DENIED; it must not take a lock.
+            nlm4_res result = new nlm4_res
+            {
+                cookie = new netobj { Value = arguments.cookie?.Value ?? Array.Empty<byte>() },
+                stat = new nlm4_stat { stat = nlm4_stats.NLM4_DENIED },
+            };
+            return Task.FromResult(Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
+                request.Header.xid,
+                result,
+                static (value, writer) => value.WriteTo(writer)));
         }
 
         private async Task<RpcMessageEnvelope> HandleMessageTestAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
@@ -418,23 +517,17 @@ namespace OpenNFS.Protocol.V3.Nlm
                 cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<RpcMessageEnvelope> HandleMessageGrantedAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
+        private static Task<RpcMessageEnvelope> HandleMessageGrantedAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
         {
-            if (!TryReadPayload(request, nlm4_testargs.ReadFrom, out nlm4_testargs arguments, out RpcMessageEnvelope? errorReply))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryReadPayload(request, nlm4_testargs.ReadFrom, out _, out RpcMessageEnvelope? errorReply))
             {
-                return errorReply!;
+                return Task.FromResult(errorReply!);
             }
 
-            return await HandleMessageLockCoreAsync(
-                request,
-                arguments.cookie,
-                block: false,
-                arguments.exclusive,
-                arguments.alock,
-                reclaim: false,
-                state: 0,
-                NfsLockOperation.Lock,
-                cancellationToken).ConfigureAwait(false);
+            // GRANTED_MSG is the asynchronous form of the GRANTED callback; with no client-side blocked requests there
+            // is nothing to grant, and the procedure returns void.
+            return Task.FromResult(CreateSuccessReply(request.Header.xid));
         }
 
         private async Task<(NfsLockResponse Response, byte[] Cookie)> ProcessTestLikeRequestAsync(
@@ -500,6 +593,11 @@ namespace OpenNFS.Protocol.V3.Nlm
                     cancellationToken).ConfigureAwait(false);
                 NfsLockResponse response = preparedRequest.EarlyResponse
                     ?? await locking.ProcessLockAsync(preparedRequest.Request!).ConfigureAwait(false);
+                if (preparedRequest.EarlyResponse is null)
+                {
+                    RecordLockOutcome(operation, preparedRequest.Request, response);
+                }
+
                 if (operation == NfsLockOperation.Lock && block && response.Disposition == NfsLockDisposition.Blocked && preparedRequest.Request is not null)
                 {
                     TrackPendingBlockedLock(cookieBytes, preparedRequest.FileHandleBytes!, preparedRequest.Request);
@@ -572,6 +670,7 @@ namespace OpenNFS.Protocol.V3.Nlm
                 if (preparedRequest.EarlyResponse is null)
                 {
                     NfsLockResponse response = await locking.ProcessLockAsync(preparedRequest.Request!).ConfigureAwait(false);
+                    RecordLockOutcome(operation, preparedRequest.Request, response);
                     if (operation == NfsLockOperation.Lock && block && response.Disposition == NfsLockDisposition.Blocked)
                     {
                         TrackPendingBlockedLock(cookieBytes, preparedRequest.FileHandleBytes!, preparedRequest.Request!);
@@ -747,6 +846,7 @@ namespace OpenNFS.Protocol.V3.Nlm
 
                     if (grantResponse.Disposition == NfsLockDisposition.Granted)
                     {
+                        _heldLocks.RecordGranted(pendingBlockedLock.Request);
                         RemovePendingBlockedLock(pendingBlockedLock.Request);
                         madeProgress = true;
                         continue;
