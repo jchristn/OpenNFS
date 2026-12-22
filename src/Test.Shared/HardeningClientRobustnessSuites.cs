@@ -37,6 +37,10 @@ namespace Test.Shared
                 Case("InvalidReplyStatFailsFast", "A REPLY with an undefined reply_stat discriminant fails the call at once with a client exception", ExecuteInvalidReplyStatAsync),
                 Case("CallInsteadOfReplyTimesOut", "A CALL message carrying the request xid is not taken as the reply; the call times out", ExecuteCallInsteadOfReplyAsync),
                 Case("HugeFragment7FFFFFFFFailsWithoutAllocating", "A last-fragment header of length 0x7FFFFFFF followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentMaxAsync),
+                Case("HugeFragment7FFFFF00FailsWithoutAllocating", "A last-fragment header of length 0x7FFFFF00 followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentNearMaxAsync),
+                Case("HugeFragmentUnderRaisedLimitGrowsOnlyAsDataArrives", "With the reply limit raised to int.MaxValue a 0x7FFFFF00 header followed by 1 MiB and a stall times out with a small allocation", ExecuteHugeFragmentRaisedLimitAsync),
+                Case("FragmentFloodOverReplyLimitFailsFast", "One-byte non-last fragments past MaximumReplyRecordLength fail the call at once with OpenNfsClientIoException (RpcRecordLimitException)", ExecuteFragmentFloodOverLimitAsync),
+                Case("MaximumReplyRecordLengthSettingIsValidated", "MaximumReplyRecordLength defaults to 16842752, accepts 4096 through int.MaxValue, and rejects smaller values", ExecuteReplyLimitSettingAsync),
                 Case("ZeroLengthFragmentFloodTimesOut", "Many zero-length non-last fragments followed by nothing time out without unbounded memory", ExecuteZeroLengthFloodAsync),
                 Case("StallAfterAcceptTimesOut", "A server that accepts and never replies times out and the client closes the black-holed connection", ExecuteStallAfterAcceptAsync),
                 Case("StallAfterAcceptHonoursCancellation", "A call to a server that never replies returns OperationCanceledException soon after the caller cancels", ExecuteStallAfterAcceptCancellationAsync),
@@ -295,6 +299,90 @@ namespace Test.Shared
         private static Task ExecuteHugeFragmentNearMaxAsync(CancellationToken cancellationToken)
         {
             return HugeFragmentAsync("HugeFragment7FFFFF00", 0xFFFFFF00U, cancellationToken);
+        }
+
+        private static Task ExecuteHugeFragmentRaisedLimitAsync(CancellationToken cancellationToken)
+        {
+            return RunAsync(
+                "HugeFragmentRaisedLimit",
+                async (connection, call, token) =>
+                {
+                    await connection.SendFragmentHeaderAsync(0xFFFFFF00U, token).ConfigureAwait(false);
+                    await connection.SendRawAsync(new byte[1024 * 1024], token).ConfigureAwait(false);
+                },
+                ShortTimeout,
+                1,
+                async (client, server, token) =>
+                {
+                    long allocated = await MeasureAllocatedBytesAsync(async () =>
+                    {
+                        await ExpectTimeoutAsync("HugeFragmentRaisedLimit", () => NullV3Async(client, token), ShortTimeout).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    if (allocated > AllocationBudgetBytes)
+                    {
+                        throw new InvalidOperationException("HugeFragmentRaisedLimit: the client allocated " + allocated + " bytes for 1 MiB of a record declared as 0x7FFFFF00 bytes.");
+                    }
+
+                    await ExpectFreshCallSucceedsAsync("HugeFragmentRaisedLimit", client, token).ConfigureAwait(false);
+                },
+                cancellationToken,
+                builder => builder.WithMaximumReplyRecordLength(int.MaxValue));
+        }
+
+        private static Task ExecuteFragmentFloodOverLimitAsync(CancellationToken cancellationToken)
+        {
+            return RunAsync(
+                "FragmentFloodOverLimit",
+                (connection, call, token) =>
+                {
+                    byte[] flood = new byte[5 * 70000];
+                    for (int offset = 0; offset < flood.Length; offset += 5)
+                    {
+                        flood[offset + 3] = 1;
+                    }
+
+                    return connection.SendRawAsync(flood, token);
+                },
+                LongTimeout,
+                1,
+                async (client, server, token) =>
+                {
+                    OpenNfsClientIoException failure = await ExpectFailureAsync<OpenNfsClientIoException>("FragmentFloodOverLimit", () => NullV3Async(client, token), FailFast).ConfigureAwait(false);
+                    if (!HasInner<OpenNFS.Rpc.Transport.RpcRecordLimitException>(failure))
+                    {
+                        throw new InvalidOperationException("FragmentFloodOverLimit: expected an RpcRecordLimitException inside the failure: " + failure);
+                    }
+
+                    await ExpectFreshCallSucceedsAsync("FragmentFloodOverLimit", client, token).ConfigureAwait(false);
+                },
+                cancellationToken,
+                builder => builder.WithMaximumReplyRecordLength(65536));
+        }
+
+        private static Task ExecuteReplyLimitSettingAsync(CancellationToken cancellationToken)
+        {
+            OpenNfsClientSettings defaults = new OpenNfsClientBuilder().BuildSettings();
+            if (defaults.MaximumReplyRecordLength != 16842752 || OpenNfsClientSettings.DefaultMaximumReplyRecordLength != 16842752)
+            {
+                throw new InvalidOperationException("Expected the default maximum reply record length of 16842752 bytes, got " + defaults.MaximumReplyRecordLength + ".");
+            }
+
+            if (new OpenNfsClientBuilder().WithMaximumReplyRecordLength(4096).BuildSettings().MaximumReplyRecordLength != 4096
+                || new OpenNfsClientBuilder().WithMaximumReplyRecordLength(int.MaxValue).BuildSettings().MaximumReplyRecordLength != int.MaxValue)
+            {
+                throw new InvalidOperationException("Expected MaximumReplyRecordLength to accept 4096 and int.MaxValue.");
+            }
+
+            try
+            {
+                new OpenNfsClientBuilder().WithMaximumReplyRecordLength(4095);
+                throw new InvalidOperationException("Expected WithMaximumReplyRecordLength(4095) to be rejected.");
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
+
+            return Task.CompletedTask;
         }
 
         internal static Task HugeFragmentAsync(string scenario, uint rawHeader, CancellationToken cancellationToken, Func<OpenNfsClientBuilder, OpenNfsClientBuilder>? configure = null)

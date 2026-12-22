@@ -32,6 +32,7 @@ namespace OpenNFS.Client.Internal
         private const int StateOpen = 0;
         private const int StateRetiring = 1;
         private const int StateClosed = 2;
+        private const int ReadChunkLength = 64 * 1024;
 
         private readonly TcpClient _client;
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
@@ -46,9 +47,10 @@ namespace OpenNFS.Client.Internal
         private string _retireReason = OpenNfsTelemetryNames.ReasonRetired;
         private int _state;
 
-        private OpenNfsPooledRpcConnection(OpenNfsEndpoint endpoint, TcpClient client, Stream stream, RpcTransportSecurity security)
+        private OpenNfsPooledRpcConnection(OpenNfsEndpoint endpoint, TcpClient client, Stream stream, RpcTransportSecurity security, int maximumReplyRecordLength)
         {
             Endpoint = endpoint;
+            MaximumReplyRecordLength = maximumReplyRecordLength;
             _client = client;
             _stream = stream;
             Security = security;
@@ -57,6 +59,8 @@ namespace OpenNFS.Client.Internal
         }
 
         internal OpenNfsEndpoint Endpoint { get; }
+
+        internal int MaximumReplyRecordLength { get; }
 
         /// <summary>
         /// Gets the transport security negotiated for this connection (test hook).
@@ -77,7 +81,7 @@ namespace OpenNFS.Client.Internal
             string operationName,
             CancellationToken cancellationToken)
         {
-            return await ConnectAsync(endpoint, connectionTimeout, operationName, null, 0, 0, cancellationToken).ConfigureAwait(false);
+            return await ConnectAsync(endpoint, connectionTimeout, operationName, null, 0, 0, OpenNfsClientSettings.DefaultMaximumReplyRecordLength, cancellationToken).ConfigureAwait(false);
         }
 
         internal static async Task<OpenNfsPooledRpcConnection> ConnectAsync(
@@ -87,6 +91,7 @@ namespace OpenNFS.Client.Internal
             RpcTlsClientOptions? tls,
             uint probeProgram,
             uint probeVersion,
+            int maximumReplyRecordLength,
             CancellationToken cancellationToken)
         {
             TcpClient client = new TcpClient
@@ -119,7 +124,7 @@ namespace OpenNFS.Client.Internal
                 client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
                 if (tls is null)
                 {
-                    return new OpenNfsPooledRpcConnection(endpoint, client, client.GetStream(), RpcTransportSecurity.Cleartext);
+                    return new OpenNfsPooledRpcConnection(endpoint, client, client.GetStream(), RpcTransportSecurity.Cleartext, maximumReplyRecordLength);
                 }
 
                 // RFC 9289 Section 4.1: probe with AUTH_TLS on the new connection, then upgrade it in place.
@@ -129,7 +134,7 @@ namespace OpenNFS.Client.Internal
                     probeVersion,
                     tls,
                     cancellationToken).ConfigureAwait(false);
-                return new OpenNfsPooledRpcConnection(endpoint, client, upgraded.Stream, upgraded.Security);
+                return new OpenNfsPooledRpcConnection(endpoint, client, upgraded.Stream, upgraded.Security, maximumReplyRecordLength);
             }
             catch
             {
@@ -332,12 +337,14 @@ namespace OpenNFS.Client.Internal
             {
                 while (!token.IsCancellationRequested)
                 {
-                    using MemoryStream record = new MemoryStream();
+                    byte[] record = Array.Empty<byte>();
+                    int recordLength = 0;
+                    bool sawHeader = false;
                     while (true)
                     {
-                        if (!await ReadExactlyAsync(header, token).ConfigureAwait(false))
+                        if (!await ReadExactlyAsync(header, 0, header.Length, token).ConfigureAwait(false))
                         {
-                            if (record.Length == 0)
+                            if (!sawHeader)
                             {
                                 throw new OpenNfsConnectionClosedByPeerException("The server closed the TCP connection to " + DescribeEndpoint() + ".");
                             }
@@ -345,17 +352,36 @@ namespace OpenNFS.Client.Internal
                             throw new IOException("The TCP connection to " + DescribeEndpoint() + " closed in the middle of an RPC record.");
                         }
 
+                        sawHeader = true;
                         Volatile.Write(ref _inRecord, 1);
                         RecordMarkingFragmentHeader fragmentHeader = RecordMarkingCodec.ReadHeader(header);
-                        if (fragmentHeader.FragmentLength > 0)
+                        long declaredLength = (long)recordLength + fragmentHeader.FragmentLength;
+                        if (declaredLength > MaximumReplyRecordLength)
                         {
-                            byte[] fragment = new byte[fragmentHeader.FragmentLength];
-                            if (!await ReadExactlyAsync(fragment, token).ConfigureAwait(false))
+                            throw new RpcRecordLimitException(declaredLength, MaximumReplyRecordLength);
+                        }
+
+                        // RFC 5531 Section 11: the fragment length comes from the peer, so the buffer grows only as bytes
+                        // arrive (doubling, in chunks of at most ReadChunkLength) and a header alone never sizes an allocation.
+                        int target = (int)declaredLength;
+                        while (recordLength < target)
+                        {
+                            int chunk = Math.Min(ReadChunkLength, target - recordLength);
+                            int needed = recordLength + chunk;
+                            if (record.Length < needed)
+                            {
+                                int capacity = Math.Max(needed, (int)Math.Min(target, (long)record.Length * 2));
+                                byte[] grown = new byte[capacity];
+                                Buffer.BlockCopy(record, 0, grown, 0, recordLength);
+                                record = grown;
+                            }
+
+                            if (!await ReadExactlyAsync(record, recordLength, chunk, token).ConfigureAwait(false))
                             {
                                 throw new IOException("The TCP connection to " + DescribeEndpoint() + " closed in the middle of an RPC record.");
                             }
 
-                            record.Write(fragment, 0, fragment.Length);
+                            recordLength += chunk;
                         }
 
                         if (fragmentHeader.IsLastFragment)
@@ -364,7 +390,7 @@ namespace OpenNFS.Client.Internal
                         }
                     }
 
-                    RpcMessageEnvelope envelope = RpcMessageCodec.Decode(record.ToArray());
+                    RpcMessageEnvelope envelope = RpcMessageCodec.Decode(record.AsMemory(0, recordLength));
                     Volatile.Write(ref _inRecord, 0);
                     Interlocked.Increment(ref _recordsReceived);
                     Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
@@ -384,12 +410,13 @@ namespace OpenNFS.Client.Internal
             }
         }
 
-        private async Task<bool> ReadExactlyAsync(byte[] buffer, CancellationToken cancellationToken)
+        private async Task<bool> ReadExactlyAsync(byte[] buffer, int start, int count, CancellationToken cancellationToken)
         {
-            int offset = 0;
-            while (offset < buffer.Length)
+            int offset = start;
+            int end = start + count;
+            while (offset < end)
             {
-                int read = await _stream.ReadAsync(buffer.AsMemory(offset), cancellationToken).ConfigureAwait(false);
+                int read = await _stream.ReadAsync(buffer.AsMemory(offset, end - offset), cancellationToken).ConfigureAwait(false);
                 if (read == 0)
                 {
                     return false;
