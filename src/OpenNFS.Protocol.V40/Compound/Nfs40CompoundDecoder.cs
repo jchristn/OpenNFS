@@ -132,10 +132,9 @@ namespace OpenNFS.Protocol.V40.Compound
 
         internal static bool IsDefinedOperation(uint opnum)
         {
-            // RFC 7530 Section 16: operations 3 (ACCESS) to 39 (RELEASE_LOCKOWNER), and OP_ILLEGAL itself (10044), which
-            // decodes as an operation and is answered with NFS4ERR_OP_ILLEGAL by the executor.
-            return (opnum >= (uint)nfs_opnum4.OP_ACCESS && opnum <= (uint)nfs_opnum4.OP_RELEASE_LOCKOWNER)
-                || opnum == (uint)nfs_opnum4.OP_ILLEGAL;
+            // RFC 7530 Section 16: operations 3 (ACCESS) to 39 (RELEASE_LOCKOWNER). OP_ILLEGAL itself (10044) is not one: like any other number outside the range it gets an OP_ILLEGAL
+            // result with NFS4ERR_OP_ILLEGAL and ends decoding, as on the NFSv4.1 listener.
+            return opnum >= (uint)nfs_opnum4.OP_ACCESS && opnum <= (uint)nfs_opnum4.OP_RELEASE_LOCKOWNER;
         }
 
         private static bool IsOversizedFileHandle(uint opnum, ReadOnlyMemory<byte> operation)

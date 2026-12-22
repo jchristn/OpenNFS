@@ -78,6 +78,10 @@ namespace Test.Shared
                 : HardeningDecodeXdrGrammar.Load("nfs4/nfs4_" + minorVersion + ".x", "rpc/rpc_msg.x");
             _Grammar.Override = OverrideValue;
             _DefinedOperations = new HashSet<long>(_Grammar.GetUnionCaseValues("nfs_argop4"));
+
+            // OP_ILLEGAL (10044) is in the argument union, but every listener answers it like any undefined number: an
+            // OP_ILLEGAL result that ends decoding.
+            _DefinedOperations.Remove(OpIllegal);
             foreach (long operation in _DefinedOperations)
             {
                 if (minorVersion > 0 && SessionControlOperations.Contains((uint)operation))

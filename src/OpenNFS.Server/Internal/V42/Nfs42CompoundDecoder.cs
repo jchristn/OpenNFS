@@ -134,10 +134,9 @@ namespace OpenNFS.Server.Internal.V42
 
         internal static bool IsDefinedOperation(uint opnum)
         {
-            // RFC 7862 Section 15: operations 3 (ACCESS) to 71 (CLONE), and OP_ILLEGAL itself (10044), which decodes as an
-            // operation and is answered with NFS4ERR_OP_ILLEGAL.
-            return (opnum >= (uint)nfs_opnum4.OP_ACCESS && opnum <= (uint)nfs_opnum4.OP_CLONE)
-                || opnum == (uint)nfs_opnum4.OP_ILLEGAL;
+            // RFC 7862 Section 15: operations 3 (ACCESS) to 71 (CLONE). OP_ILLEGAL itself (10044) is not one: like any other number outside the range it gets an OP_ILLEGAL
+            // result with NFS4ERR_OP_ILLEGAL and ends decoding, as on the NFSv4.1 listener.
+            return opnum >= (uint)nfs_opnum4.OP_ACCESS && opnum <= (uint)nfs_opnum4.OP_CLONE;
         }
 
         private static bool IsOversizedFileHandle(uint opnum, ReadOnlyMemory<byte> operation)

@@ -61,7 +61,7 @@ namespace Test.Shared
         {
             return ForEachMinorVersionAsync(cancellationToken, async (session, harness, token) =>
             {
-                List<uint> illegal = new List<uint> { 0U, 1U, 2U, 9999U, 10043U, 10045U, 0xFFFFFFFFU };
+                List<uint> illegal = new List<uint> { 0U, 1U, 2U, 9999U, 10043U, 10044U, 10045U, 0xFFFFFFFFU };
                 illegal.Add(session.MinorVersion == 0U ? 53U : session.MinorVersion == 1U ? 59U : 72U);
                 foreach (uint opcode in illegal)
                 {
