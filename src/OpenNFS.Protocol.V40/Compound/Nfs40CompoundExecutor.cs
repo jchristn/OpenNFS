@@ -2073,12 +2073,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(nameStatus);
             }
 
-            NfsLookupPathResponse lookupResponse =
-                await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        refreshedHandle.Target.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            refreshedHandle.Target.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 7530 16.13.4: a directory that may not be searched (mode 000) is NFS4ERR_ACCESS.
+                return CreateLookupResult(nfsstat4.NFS4ERR_ACCESS);
+            }
 
             NfsPathInfo childPathInfo = lookupResponse.PathInfo;
             if (!childPathInfo.Exists)
@@ -4434,12 +4443,22 @@ namespace OpenNFS.Protocol.V40.Compound
             string entryName,
             CancellationToken cancellationToken)
         {
-            NfsLookupPathResponse lookupResponse =
-                await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        directoryTarget.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            directoryTarget.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The directory may not be searched; the operation that asked fails on the host call it makes next.
+                return new NfsPathInfo(OpenNFS.Server.Internal.NfsSourcePath.Combine(directoryTarget.SourcePath, entryName), NfsPathKind.Missing);
+            }
+
             return lookupResponse.PathInfo;
         }
 

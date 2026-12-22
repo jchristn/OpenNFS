@@ -48,6 +48,7 @@ namespace OpenNFS.Server.FileSystems
         /// </summary>
         /// <param name="request">Request context for the child-lookup operation.</param>
         /// <returns>Resolved path information for the requested child entry.</returns>
+        /// <exception cref="UnauthorizedAccessException">The host may not search the directory (for example mode 000).</exception>
         public Task<NfsLookupPathResponse> LookupPathAsync(NfsLookupPathRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
@@ -61,7 +62,14 @@ namespace OpenNFS.Server.FileSystems
                 return Task.FromResult(new NfsLookupPathResponse(new NfsPathInfo(resolvedSourcePath, NfsPathKind.Missing)));
             }
 
-            return Task.FromResult(new NfsLookupPathResponse(GetPathInfo(resolvedSourcePath)));
+            NfsPathInfo pathInfo = GetPathInfo(resolvedSourcePath);
+            if (!pathInfo.Exists && LocalNfsFileSystemHardLinks.IsSearchDenied(resolvedSourcePath))
+            {
+                // The directory may not be searched (for example mode 000): the entry is not known to be missing.
+                throw new UnauthorizedAccessException("The host denied searching the directory for the entry.");
+            }
+
+            return Task.FromResult(new NfsLookupPathResponse(pathInfo));
         }
 
         /// <summary>

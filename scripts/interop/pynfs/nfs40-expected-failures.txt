@@ -132,8 +132,5 @@ OPDG3    # filehandle and downgrade checks: OPENDOWNGRADE to never opened mode s
 OPDG8    # filehandle and downgrade checks: OPENDOWNGRADE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
 
 # Other: LINK of a symlink is NFS4ERR_INVAL and numlinks stays 1 (RFC 7530 5.8.2.21); long names get NFS4ERR_IO or NFS4ERR_NOENT instead of NFS4ERR_NAMETOOLONG (13.1.2.x); LOOKUP below a mode 000 directory is NFS4ERR_NOENT because the unprivileged host process cannot read it; OPEN2 sets attributes on an UNCHECKED4 recreate (16.16.5); PUTFH2 as in nfs41-expected-failures.txt; OPEN4 and LOCK23 are pynfs errors after EXCLUSIVE4 NOTSUPP and LOCK NOTSUPP.
-LOOK4    # see group comment: LOOKUP with very long component should return NFS4ERR_NAMETOOLONG, instead got NFS4ERR_NOENT
-LOOK6    # see group comment: LOOKUP object in a dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
-LOOK9    # see group comment: LOOKUP off of dir with mode=0o000 should return NFS4_OK or NFS4ERR_ACCESS, instead got NFS4ERR_NOENT
 OPEN4    # see group comment: AttributeError: 'NFS4Client' object has no attribute 'fail_support'
 PUTFH2   # see group comment: PUTFH with bad filehandle='abc' should return NFS4ERR_BADHANDLE, instead got NFS4ERR_STALE

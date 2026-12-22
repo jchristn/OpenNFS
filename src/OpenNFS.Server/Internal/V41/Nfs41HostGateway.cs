@@ -67,8 +67,19 @@ namespace OpenNFS.Server.Internal.V41
 
         internal async Task<NfsPathInfo> LookupPathAsync(string directorySourcePath, string entryName, CancellationToken cancellationToken)
         {
-            NfsLookupPathResponse response = await _Server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                new NfsLookupPathRequest(directorySourcePath, entryName, cancellationToken, Caller)).ConfigureAwait(false);
+            NfsLookupPathResponse response;
+            try
+            {
+                response = await _Server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                    new NfsLookupPathRequest(directorySourcePath, entryName, cancellationToken, Caller)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // A directory the host may not search (mode 000) is reported as a missing entry, as before the host
+                // distinguished the two.
+                return new NfsPathInfo(NfsSourcePath.Combine(directorySourcePath, entryName), NfsPathKind.Missing);
+            }
+
             return response.PathInfo;
         }
 

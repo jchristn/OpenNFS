@@ -90,12 +90,29 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
             else
             {
-                NfsLookupPathResponse lookupResponse =
-                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                        new NfsLookupPathRequest(
-                            directoryResolution.Target!.SourcePath,
-                            entryName,
-                            cancellationToken)).ConfigureAwait(false);
+                NfsLookupPathResponse lookupResponse;
+                try
+                {
+                    lookupResponse =
+                        await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                            new NfsLookupPathRequest(
+                                directoryResolution.Target!.SourcePath,
+                                entryName,
+                                cancellationToken)).ConfigureAwait(false);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // RFC 1813 3.3.3: a directory that may not be searched (mode 000) is NFS3ERR_ACCES.
+                    return new LOOKUP3res
+                    {
+                        status = nfsstat3.NFS3ERR_ACCES,
+                        resfail = new LOOKUP3resfail
+                        {
+                            dir_attributes = directoryResolution.PostOperationAttributes,
+                        },
+                    };
+                }
+
                 childPathInfo = lookupResponse.PathInfo;
             }
 

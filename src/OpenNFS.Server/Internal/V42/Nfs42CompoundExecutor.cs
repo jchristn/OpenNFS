@@ -449,9 +449,22 @@ namespace OpenNFS.Server.Internal.V42
                 };
             }
 
-            NfsLookupPathResponse lookupResponse =
-                await server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(currentHandle.Target.SourcePath, entryName, cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(currentHandle.Target.SourcePath, entryName, cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 8881 18.13.3: a directory the host may not search (mode 000) is NFS4ERR_ACCESS.
+                return new nfs_resop4
+                {
+                    resop = nfs_opnum4.OP_LOOKUP,
+                    oplookup = new LOOKUP4res { status = nfsstat4.NFS4ERR_ACCESS },
+                };
+            }
 
             if (!lookupResponse.PathInfo.Exists)
             {
