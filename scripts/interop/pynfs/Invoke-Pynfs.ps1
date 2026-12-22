@@ -83,7 +83,7 @@ if ($UsePynfsImage) {
     $ResultsDirectory = Ensure-InteropDirectory (Resolve-InteropPath -BasePath $RepositoryRoot -Path $ResultsDirectory)
     $imageCodes = if ($null -eq $TestCodes -or $TestCodes.Count -eq 0) { @("all") } else { @($TestCodes | ForEach-Object { $_ -split "," } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) }
     $image = "onfs-v41-pynfs:local"
-    $plannedCommand = "cd nfs4.1 && python3 testserver.py " + (ConvertTo-InteropShellArgument -Value "nfs://${ServerHost}:$ServerPort$ExportPath") + " --maketree --security=sys --jsonout=/results/pynfs-results.json " + (($imageCodes | ForEach-Object { ConvertTo-InteropShellArgument -Value $_ }) -join " ")
+    $plannedCommand = "cd nfs4.1 && python3 testserver.py " + (ConvertTo-InteropShellArgument -Value "nfs://${ServerHost}:$ServerPort$ExportPath") + " --maketree --minorversion=1 --security=sys --jsonout=/results/pynfs-results.json " + (($imageCodes | ForEach-Object { ConvertTo-InteropShellArgument -Value $_ }) -join " ")
     Write-Host "suite=pynfs"
     Write-Host "image=$image"
     Write-Host "command=$plannedCommand"

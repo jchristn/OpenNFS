@@ -7,8 +7,18 @@ namespace OpenNFS.Server
     /// </summary>
     public sealed class OpenNfsServerApplicationOptions
     {
-        private int _Nfs41LeaseTimeSeconds = 90;
-        private int _Nfs41GracePeriodSeconds;
+        /// <summary>
+        /// The default for <see cref="Nfs41LeaseTimeSeconds"/>: 90 seconds.
+        /// </summary>
+        public const int DefaultNfs41LeaseTimeSeconds = 90;
+
+        /// <summary>
+        /// The default for <see cref="Nfs41GracePeriodSeconds"/>: no grace period.
+        /// </summary>
+        public const int DefaultNfs41GracePeriodSeconds = 0;
+
+        private int _Nfs41LeaseTimeSeconds = DefaultNfs41LeaseTimeSeconds;
+        private int _Nfs41GracePeriodSeconds = DefaultNfs41GracePeriodSeconds;
         private int _Nfs41MaximumIoSize = 1024 * 1024;
         private string _Nfs41ImplementationDomain = "opennfs";
         private string _Nfs41ImplementationName = "OpenNFS NFSv4.1 server";

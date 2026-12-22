@@ -33,6 +33,10 @@ namespace OpenNFS.TestServer
 
         public int Nfs41Port { get; set; } = 4049;
 
+        public int Nfs41LeaseTimeSeconds { get; set; } = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41LeaseTimeSeconds;
+
+        public int Nfs41GracePeriodSeconds { get; set; } = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41GracePeriodSeconds;
+
         public int Nfs42Port { get; set; } = 5049;
 
         public int NfsPort { get; set; } = 2049;

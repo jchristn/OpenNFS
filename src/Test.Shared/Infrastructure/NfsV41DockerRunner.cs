@@ -74,6 +74,7 @@ namespace Test.Shared.Infrastructure
                 "cd", "nfs4.1", "&&", "python3", "testserver.py",
                 QuoteShell(target.ToPynfsUrl()),
                 "--maketree",
+                "--minorversion=1",
                 "--security=sys",
                 "--jsonout=" + ContainerResultsPath,
             };

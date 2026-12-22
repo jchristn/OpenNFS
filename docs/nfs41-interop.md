@@ -6,7 +6,7 @@ Two real peers exercise the OpenNFS NFSv4.1 server (RFC 8881) in Docker:
   `scripts/interop/linux/nfs41-client-workload.sh` (create, write, read, rename, hard link, symlink,
   chmod, truncate, `flock`, `fcntl` byte-range locks, `O_EXCL` create, and a tar extract and verify of
   3000 files), and
-- pynfs `nfs4.1/testserver.py ... all`, from the image built by `scripts/interop/pynfs/Dockerfile`
+- pynfs `nfs4.1/testserver.py ... --minorversion=1 all` (pynfs defaults to minor version 2, so the flag is required), from the image built by `scripts/interop/pynfs/Dockerfile`
   (pynfs cloned at a pinned commit).
 
 ## Touchstone cases

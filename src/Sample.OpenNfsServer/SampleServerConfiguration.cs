@@ -17,6 +17,10 @@ namespace Sample.OpenNfsServer
             int mountPort,
             int nfsPort,
             int nfs40Port,
+            bool enableNfs41,
+            int nfs41Port,
+            int nfs41LeaseTimeSeconds,
+            int nfs41GracePeriodSeconds,
             string mappingPath,
             bool denyMounts,
             string? kerberosTargetSpn,
@@ -33,6 +37,10 @@ namespace Sample.OpenNfsServer
             MountPort = mountPort;
             NfsPort = nfsPort;
             Nfs40Port = nfs40Port;
+            EnableNfs41 = enableNfs41;
+            Nfs41Port = nfs41Port;
+            Nfs41LeaseTimeSeconds = nfs41LeaseTimeSeconds;
+            Nfs41GracePeriodSeconds = nfs41GracePeriodSeconds;
             MappingPath = mappingPath;
             DenyMounts = denyMounts;
             KerberosTargetSpn = kerberosTargetSpn;
@@ -53,6 +61,14 @@ namespace Sample.OpenNfsServer
         internal int NfsPort { get; }
 
         internal int Nfs40Port { get; }
+
+        internal bool EnableNfs41 { get; }
+
+        internal int Nfs41Port { get; }
+
+        internal int Nfs41LeaseTimeSeconds { get; }
+
+        internal int Nfs41GracePeriodSeconds { get; }
 
         internal string Owner { get; }
 
@@ -86,6 +102,10 @@ namespace Sample.OpenNfsServer
             int mountPort = 20048;
             int nfsPort = 2049;
             int nfs40Port = 3049;
+            bool enableNfs41 = false;
+            int nfs41Port = 4049;
+            int nfs41LeaseTimeSeconds = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41LeaseTimeSeconds;
+            int nfs41GracePeriodSeconds = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41GracePeriodSeconds;
             string? mappingPath = null;
             string? configPath = null;
             string? kerberosTargetSpn = null;
@@ -115,6 +135,10 @@ namespace Sample.OpenNfsServer
                 mountPort = ReadConfiguredPort(fileConfiguration.MountPort, mountPort, "mountPort");
                 nfsPort = ReadConfiguredPort(fileConfiguration.NfsPort, nfsPort, "nfsPort");
                 nfs40Port = ReadConfiguredPort(fileConfiguration.Nfs40Port, nfs40Port, "nfs40Port");
+                enableNfs41 = fileConfiguration.EnableNfs41 ?? enableNfs41;
+                nfs41Port = ReadConfiguredPort(fileConfiguration.Nfs41Port, nfs41Port, "nfs41Port");
+                nfs41LeaseTimeSeconds = fileConfiguration.Nfs41LeaseTimeSeconds ?? nfs41LeaseTimeSeconds;
+                nfs41GracePeriodSeconds = fileConfiguration.Nfs41GracePeriodSeconds ?? nfs41GracePeriodSeconds;
                 mappingPath = ResolveConfiguredPath(fileConfiguration.MappingPath, configDirectory) ?? mappingPath;
                 denyMounts = fileConfiguration.DenyMounts ?? denyMounts;
                 kerberosTargetSpn = fileConfiguration.KerberosTargetSpn ?? kerberosTargetSpn;
@@ -176,6 +200,22 @@ namespace Sample.OpenNfsServer
                         nfs40Port = ParsePort(ReadRequiredValue(args, ref index, "--nfs40-port"), "--nfs40-port");
                         break;
 
+                    case "--enable-nfs41":
+                        enableNfs41 = true;
+                        break;
+
+                    case "--nfs41-port":
+                        nfs41Port = ParsePort(ReadRequiredValue(args, ref index, "--nfs41-port"), "--nfs41-port");
+                        break;
+
+                    case "--nfs41-lease-seconds":
+                        nfs41LeaseTimeSeconds = ParseSeconds(ReadRequiredValue(args, ref index, "--nfs41-lease-seconds"), "--nfs41-lease-seconds");
+                        break;
+
+                    case "--nfs41-grace-seconds":
+                        nfs41GracePeriodSeconds = ParseSeconds(ReadRequiredValue(args, ref index, "--nfs41-grace-seconds"), "--nfs41-grace-seconds");
+                        break;
+
                     case "--mapping-path":
                         mappingPath = ReadRequiredValue(args, ref index, "--mapping-path");
                         break;
@@ -228,6 +268,10 @@ namespace Sample.OpenNfsServer
                 mountPort,
                 nfsPort,
                 nfs40Port,
+                enableNfs41,
+                nfs41Port,
+                nfs41LeaseTimeSeconds,
+                nfs41GracePeriodSeconds,
                 normalizedMappingPath,
                 denyMounts,
                 kerberosTargetSpn,
@@ -250,6 +294,10 @@ namespace Sample.OpenNfsServer
                 "  --mount-port <port>        MOUNT v3 TCP port. Use 0 for an ephemeral port. Default: 20048",
                 "  --nfs-port <port>          NFSv3 TCP port. Use 0 for an ephemeral port. Default: 2049",
                 "  --nfs40-port <port>        NFSv4.0 TCP port. Use 0 for an ephemeral port. Default: 3049",
+                "  --enable-nfs41             Also start the NFSv4.1 (RFC 8881) listener. Default: off",
+                "  --nfs41-port <port>        NFSv4.1 TCP port. Use 0 for an ephemeral port. Default: 4049",
+                "  --nfs41-lease-seconds <n>  NFSv4.1 lease time in seconds (10 to 3600). Default: 90",
+                "  --nfs41-grace-seconds <n>  NFSv4.1 grace period after start, in seconds (0 to 3600). Default: 0",
                 "  --mapping-path <path>      Persistent filehandle mapping path. Default: <source-path>.handles.json",
                 "  --deny-mounts              Deny all mount requests while still starting the sample host.",
                 "  --kerberos-spn <spn>       Optional RPCSEC_GSS Kerberos target SPN (e.g. nfs/sample.example.test@EXAMPLE.TEST).",
@@ -291,6 +339,16 @@ namespace Sample.OpenNfsServer
             }
 
             return parsedPort;
+        }
+
+        private static int ParseSeconds(string value, string argumentName)
+        {
+            if (!int.TryParse(value, out int seconds) || seconds < 0)
+            {
+                throw new ArgumentOutOfRangeException(argumentName, value, "The value must be a non-negative number of seconds.");
+            }
+
+            return seconds;
         }
 
         private static string ReadRequiredValue(string[] args, ref int index, string argumentName)
