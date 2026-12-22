@@ -27,6 +27,7 @@ namespace OpenNFS.Client
         private uint _DefaultFileCreateMode = 420U;
         private uint _DefaultDirectoryCreateMode = 493U;
         private TimeSpan _IdleConnectionTimeout = TimeSpan.FromSeconds(30);
+        private int _MaximumReplyRecordLength = OpenNfsClientSettings.DefaultMaximumReplyRecordLength;
         private bool _EnablePortmapperDiscovery;
         private int _ServerPort = 2049;
         private bool _ServerPortExplicit;
@@ -201,6 +202,32 @@ namespace OpenNFS.Client
             }
 
             _MaxConnectionsPerEndpoint = maxConnectionsPerEndpoint;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the largest RPC reply record, in bytes, the client accepts on a TCP connection. A reply whose record-marking
+        /// fragment headers would take it past this length closes the connection and fails its calls with
+        /// <see cref="OpenNfsClientIoException"/>. Default value: <see cref="OpenNfsClientSettings.DefaultMaximumReplyRecordLength"/>
+        /// (16842752 bytes).
+        /// </summary>
+        /// <param name="maximumReplyRecordLength">
+        /// Limit in bytes. Minimum value: <see cref="OpenNfsClientSettings.MinimumReplyRecordLength"/> (4096).
+        /// Maximum value: <see cref="int.MaxValue"/>.
+        /// </param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maximumReplyRecordLength"/> is below the minimum.</exception>
+        public OpenNfsClientBuilder WithMaximumReplyRecordLength(int maximumReplyRecordLength)
+        {
+            if (maximumReplyRecordLength < OpenNfsClientSettings.MinimumReplyRecordLength)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(maximumReplyRecordLength),
+                    maximumReplyRecordLength,
+                    "The maximum reply record length must be at least " + OpenNfsClientSettings.MinimumReplyRecordLength + " bytes.");
+            }
+
+            _MaximumReplyRecordLength = maximumReplyRecordLength;
             return this;
         }
 
@@ -503,7 +530,8 @@ namespace OpenNFS.Client
                 .ApplyPortmapperOptions(_EnablePortmapperDiscovery, _PortmapperPort, _ServerPortExplicit)
                 .ApplyConnectionPoolOptions(_MaxConnectionsPerEndpoint, _IdleConnectionTimeout)
                 .ApplyCreateModeOptions(_DefaultFileCreateMode, _DefaultDirectoryCreateMode)
-                .ApplyTlsOptions(_Tls);
+                .ApplyTlsOptions(_Tls)
+                .ApplyReplyRecordLimit(_MaximumReplyRecordLength);
         }
 
         /// <summary>

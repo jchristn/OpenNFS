@@ -22,6 +22,7 @@ namespace OpenNFS.Client.Internal
         private readonly SemaphoreSlim sendLock;
         private uint nextXid;
         private bool isDisposed;
+        private Exception? faultCause;
 
         private OpenNfsV42GroupedSessionConnection(
             OpenNfsClientSettings settings,
@@ -66,10 +67,7 @@ namespace OpenNFS.Client.Internal
                         NetworkStream stream = candidateClient.GetStream();
                         RpcTcpTransport transport = new RpcTcpTransport(
                             stream,
-                            new RpcTransportOptions(
-                                timeouts: new RpcTransportTimeouts(
-                                    readTimeout: settings.ResponseTimeout,
-                                    writeTimeout: settings.ResponseTimeout)));
+                            OpenNfsSingleCallRpcExchange.CreateTransportOptions(settings.ResponseTimeout, settings.MaximumReplyRecordLength));
                         return new OpenNfsV42GroupedSessionConnection(settings, candidateClient, stream, transport);
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -110,6 +108,7 @@ namespace OpenNFS.Client.Internal
             await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                ThrowIfFaulted();
                 uint xid = unchecked(nextXid++);
                 RpcMessageEnvelope callEnvelope = RpcMessageFactory.CreateCall(
                     xid: xid,
@@ -120,8 +119,24 @@ namespace OpenNFS.Client.Internal
                     verifier: RpcAuthenticationCodec.CreateNone(),
                     procedurePayload: OpenNfsCompoundPayloadCodec.Encode(request));
 
-                await transport.SendAsync(callEnvelope, cancellationToken).ConfigureAwait(false);
-                RpcMessageEnvelope replyEnvelope = await transport.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                RpcMessageEnvelope replyEnvelope;
+                try
+                {
+                    replyEnvelope = await OpenNfsSingleCallRpcExchange.ExchangeAsync(
+                        transport,
+                        callEnvelope,
+                        settings.ResponseTimeout,
+                        operationName,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    // A failed or abandoned exchange can leave part of a record unread; close the connection so the next
+                    // call reconnects instead of reading the remains as its reply.
+                    Fault(exception);
+                    throw;
+                }
+
                 OpenNfsRpcReplyDecoder.ValidateReplyEnvelope(replyEnvelope, xid, operationName);
                 return RpcMessageCodec.Encode(replyEnvelope);
             }
@@ -191,6 +206,41 @@ namespace OpenNFS.Client.Internal
             {
                 throw new ObjectDisposedException(nameof(OpenNfsV42GroupedSessionConnection));
             }
+        }
+
+        private void ThrowIfFaulted()
+        {
+            Exception? cause = Volatile.Read(ref faultCause);
+            if (cause is not null)
+            {
+                throw new IOException("The grouped NFSv4.2 session connection was closed after an earlier call failed: " + cause.Message, cause);
+            }
+        }
+
+        private void Fault(Exception cause)
+        {
+            if (Interlocked.CompareExchange(ref faultCause, cause, null) is not null)
+            {
+                return;
+            }
+
+            try
+            {
+                tcpClient.Client.Shutdown(SocketShutdown.Both);
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                stream.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            tcpClient.Dispose();
         }
     }
 }

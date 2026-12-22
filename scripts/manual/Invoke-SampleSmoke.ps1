@@ -223,7 +223,8 @@ finally
 {
     if ($serverProcess -and -not $serverProcess.HasExited)
     {
-        Stop-Process -Id $serverProcess.Id -Force
+        # Kill the whole tree: "dotnet run" hosts the server in a child process.
+        $serverProcess.Kill($true)
         $serverProcess.WaitForExit()
     }
 }

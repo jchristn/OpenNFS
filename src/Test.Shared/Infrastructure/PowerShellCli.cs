@@ -97,6 +97,8 @@ namespace Test.Shared.Infrastructure
                 throw new InvalidOperationException("The PowerShell process could not be started.");
             }
 
+            TestProcessRegistry.Register(process);
+
             Task<string> standardOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
             Task<string> standardErrorTask = process.StandardError.ReadToEndAsync(cancellationToken);
 
@@ -109,9 +111,19 @@ namespace Test.Shared.Infrastructure
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                TryKill(process);
+                await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 throw new TimeoutException(
                     "The PowerShell command '" + executableName + " " + FormatArguments(scriptPath, scriptArguments) + "' did not complete within " + timeout + ".");
+            }
+            catch (OperationCanceledException)
+            {
+                // The caller cancelled: the child must not outlive the call.
+                await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                TestProcessRegistry.Unregister(process);
             }
 
             string standardOutput = await standardOutputTask.ConfigureAwait(false);
@@ -129,20 +141,6 @@ namespace Test.Shared.Infrastructure
             }
 
             return builder.ToString();
-        }
-
-        private static void TryKill(Process process)
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException)
-            {
-            }
         }
     }
 }
