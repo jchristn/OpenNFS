@@ -14,7 +14,7 @@ namespace Test.Shared.Compliance
     /// NFSv4.0 attribute and namespace requests the pynfs nfs4.0 suite checks strictly: write-only attributes in GETATTR
     /// and READDIR, the READDIR maxcount of an empty directory, the ACCESS bits per object type, read-only and unsupported
     /// attributes in SETATTR, CREATE and OPEN, the change attribute after SETATTR, LINK of a symbolic link, LOOKUP in a
-    /// directory that may not be searched and PUTFH of a malformed handle (RFC 7530 4.2.3, 5.5, 5.8.1.4, 16.1.4, 16.4.4,
+    /// directory that may not be searched PUTFH of a malformed handle and CREATE of special files (RFC 7530 4.2.3, 5.5, 5.8.1.2, 5.8.1.4, 13.1.4.1, 16.1.4, 16.4.4,
     /// 16.7.4, 16.9, 16.13.4, 16.16.5, 16.20.4, 16.24.4 and 16.32.4).
     /// </summary>
     internal static class Nfs40AttributeStrictComplianceCases
@@ -58,6 +58,8 @@ namespace Test.Shared.Compliance
                 Server("OpenUncheckedRecreateIgnoresAttributes", "RFC 7530 16.16.5: an UNCHECKED4 OPEN that finds the file does not use createattrs, except that size 0 truncates; a read-only createattr is NFS4ERR_INVAL", Names("OPEN"), Names("OPEN:NFS4ERR_INVAL"), OpenUncheckedRecreateAsync),
                 Server("LinkSymbolicLink", "RFC 7530 16.9: LINK gives a symbolic link a second name, and numlinks counts both names", Names("LINK"), Names(), LinkSymbolicLinkAsync),
                 Server("LookupUnsearchableDirectory", "RFC 7530 16.13.4: LOOKUP in a directory with mode 000 is NFS4ERR_ACCESS for a server that is not privileged, not NFS4ERR_NOENT", Names("LOOKUP"), Names("LOOKUP:NFS4ERR_ACCESS"), LookupUnsearchableDirectoryAsync),
+                Server("CreateSpecialFiles", "RFC 7530 16.4.4 and 5.8.1.2: CREATE makes a named pipe and a socket that GETATTR and LOOKUP report as NF4FIFO and NF4SOCK; a second CREATE is NFS4ERR_EXIST, OPEN of one is NFS4ERR_SYMLINK, READ NFS4ERR_INVAL, and REMOVE removes it", Names("CREATE", "OPEN", "READ", "REMOVE"), Names("CREATE:NFS4ERR_EXIST", "OPEN:NFS4ERR_SYMLINK", "READ:NFS4ERR_INVAL"), CreateSpecialFilesAsync),
+                Server("CreateDeviceWithoutPrivilege", "RFC 7530 13.1.4.1 and 16.4.4: a server that may not create devices answers CREATE of NF4CHR and NF4BLK with NFS4ERR_BADTYPE and creates nothing", Names("CREATE"), Names("CREATE:NFS4ERR_BADTYPE"), CreateDeviceWithoutPrivilegeAsync),
                 Server("PutFhMalformedHandle", "RFC 7530 4.2.3 and 16.20.4: PUTFH of bytes that are not in the server's handle format is NFS4ERR_BADHANDLE, not NFS4ERR_STALE", Names("PUTFH"), Names("PUTFH:NFS4ERR_BADHANDLE"), PutFhMalformedHandleAsync),
             };
         }
@@ -216,6 +218,57 @@ namespace Test.Shared.Compliance
             }
 
             Nfs40Check.Fails(await client.SendAtAsync("sub", cancellationToken, Nfs40Ops.Lookup("missing")).ConfigureAwait(false), nfs_opnum4.OP_LOOKUP, nfsstat4.NFS4ERR_NOENT, "LOOKUP of a missing name in a searchable directory");
+        }
+
+        private static async Task CreateSpecialFilesAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            await CheckSpecialFileAsync(server, client, nfs_ftype4.NF4FIFO, "pipe", cancellationToken).ConfigureAwait(false);
+
+            // The export path is longer than sun_path on many hosts, so the socket is also made relative to its directory.
+            string longName = "socket-" + new string('s', 120);
+            await CheckSpecialFileAsync(server, client, nfs_ftype4.NF4SOCK, "socket", cancellationToken).ConfigureAwait(false);
+            await CheckSpecialFileAsync(server, client, nfs_ftype4.NF4SOCK, longName, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task CheckSpecialFileAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, nfs_ftype4 type, string name, CancellationToken cancellationToken)
+        {
+            fattr4 mode = Nfs40Ops.ModeAttribute(Convert.ToUInt32("640", 8));
+            COMPOUND4res created = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), CreateWith(type, name, mode), Nfs40Ops.GetAttr(Type, Mode)).ConfigureAwait(false);
+            Nfs40Check.Ok(created, "CREATE " + type + " " + name);
+            Nfs40AttributeValues values = Nfs40AttributeValues.Decode(created.resarray![2].opgetattr!.resok4!.obj_attributes!);
+            Nfs40Check.That(values.Number(Type) == (ulong)type, "The new object has type " + type + ", got " + values.Number(Type) + ".");
+            Nfs40Check.That((values.Number(Mode) & 0xFFFUL) == Convert.ToUInt64("640", 8), "The createattrs mode 0640 is set.");
+
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Create(type, name, null)).ConfigureAwait(false), nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_EXIST, "a second CREATE of " + name);
+
+            COMPOUND4res looked = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Lookup(name), Nfs40Ops.GetAttr(Type)).ConfigureAwait(false);
+            Nfs40Check.Ok(looked, "LOOKUP " + name);
+            Nfs40Check.That(Nfs40AttributeValues.Decode(Nfs40Check.Last(looked).opgetattr!.resok4!.obj_attributes!).Number(Type) == (ulong)type, "LOOKUP reports type " + type + ".");
+
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), OpenUnchecked(client.ClientId, "special-" + type, name, Nfs40Ops.EmptyAttributes())).ConfigureAwait(false), nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_SYMLINK, "OPEN of " + name);
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Lookup(name), Nfs40Ops.Read(Nfs40Ops.AnonymousStateId, 0UL, 16U)).ConfigureAwait(false), nfs_opnum4.OP_READ, nfsstat4.NFS4ERR_INVAL, "READ of " + name);
+
+            Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Remove(name)).ConfigureAwait(false), "REMOVE " + name);
+            Nfs40Check.That(!File.Exists(server.HostPath(name)), name + " is gone after REMOVE.");
+        }
+
+        private static async Task CreateDeviceWithoutPrivilegeAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
+        {
+            if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+            {
+                return;
+            }
+
+            foreach (nfs_ftype4 type in new[] { nfs_ftype4.NF4CHR, nfs_ftype4.NF4BLK })
+            {
+                Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Create(type, "device", null)).ConfigureAwait(false), nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_BADTYPE, "CREATE " + type + " without privilege");
+                Nfs40Check.That(!File.Exists(server.HostPath("device")), "The refused CREATE made nothing.");
+            }
         }
 
         private static async Task PutFhMalformedHandleAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)

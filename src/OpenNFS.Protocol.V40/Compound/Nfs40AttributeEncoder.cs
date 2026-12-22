@@ -722,9 +722,21 @@ namespace OpenNFS.Protocol.V40.Compound
             return false;
         }
 
-        private static nfs_ftype4 MapPathKind(NfsPathKind pathKind)
+        private static nfs_ftype4 MapPathKind(NfsPathInfo pathInfo)
         {
-            return pathKind switch
+            if (pathInfo.Kind == NfsPathKind.Other && pathInfo.SpecialFileKind.HasValue)
+            {
+                // RFC 7530 5.8.1.2: the type attribute of a named pipe, a socket or a device.
+                return pathInfo.SpecialFileKind.Value switch
+                {
+                    NfsSpecialFileKind.Fifo => nfs_ftype4.NF4FIFO,
+                    NfsSpecialFileKind.Socket => nfs_ftype4.NF4SOCK,
+                    NfsSpecialFileKind.CharacterDevice => nfs_ftype4.NF4CHR,
+                    _ => nfs_ftype4.NF4BLK,
+                };
+            }
+
+            return pathInfo.Kind switch
             {
                 NfsPathKind.Directory => nfs_ftype4.NF4DIR,
                 NfsPathKind.File => nfs_ftype4.NF4REG,
@@ -940,7 +952,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_TYPE:
                     new fattr4_type
                     {
-                        Value = MapPathKind(resolvedHandle.PathInfo.Kind),
+                        Value = MapPathKind(resolvedHandle.PathInfo),
                     }.WriteTo(writer);
                     break;
 

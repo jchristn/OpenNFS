@@ -61,17 +61,21 @@ RPLY6    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not a
 RPLY7    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'RPLY7-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 RPLY8    # LOCK is NFS4ERR_NOTSUPP without INfsLocking (RFC 7530 13.2 does not allow it): Locking file b'RPLY8-1' should return NFS4_OK, instead got NFS4ERR_NOTSUPP
 
-# The test needs block or character devices, FIFOs or sockets, which the host cannot create (CREATE answers NFS4ERR_NOTSUPP, the tree has no such objects).
-LOOKBLK  # special file types cannot be created on the host: LOOKUP of /b'tree/block' should return NFS4_OK, instead got NFS4ERR_NOENT
-LOOKCHAR # special file types cannot be created on the host: LOOKUP of /b'tree/char' should return NFS4_OK, instead got NFS4ERR_NOENT
-LOOKFIFO # special file types cannot be created on the host: LOOKUP of /b'tree/fifo' should return NFS4_OK, instead got NFS4ERR_NOENT
-LOOKSOCK # special file types cannot be created on the host: LOOKUP of /b'tree/socket' should return NFS4_OK, instead got NFS4ERR_NOENT
-MKBLK    # special file types cannot be created on the host: CREATE in empty dir should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-MKCHAR   # special file types cannot be created on the host: CREATE in empty dir should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-MKFIFO   # special file types cannot be created on the host: CREATE in empty dir should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-MKSOCK   # special file types cannot be created on the host: CREATE in empty dir should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-SATT16   # special file types cannot be created on the host: OP_CREATE should return NFS4_OK, instead got NFS4ERR_NOTSUPP
-SATT17   # special file types cannot be created on the host: OP_CREATE should return NFS4_OK, instead got NFS4ERR_NOTSUPP
+# Host limitation: LocalNfsFileSystem creates devices with mknod, which needs root on macOS (and outside a user
+# namespace on Linux). Unprivileged, CREATE of NF4BLK and NF4CHR is NFS4ERR_BADTYPE, which RFC 7530 13.1.4.1 allows for
+# "a type not supported by the server" (pynfs counts MKBLK and MKCHAR as unsupported), so the maketree tree has no
+# block or char object and the LOOKUP of it fails. Named pipes and sockets are created (NF4FIFO, NF4SOCK).
+LOOKBLK  # host cannot mknod a block device unprivileged (RFC 7530 13.1.4.1 BADTYPE): LOOKUP of /b'tree/block' should return NFS4_OK, instead got NFS4ERR_NOENT
+LOOKCHAR # host cannot mknod a char device unprivileged (RFC 7530 13.1.4.1 BADTYPE): LOOKUP of /b'tree/char' should return NFS4_OK, instead got NFS4ERR_NOENT
+
+# Permitted: owner and owner_group are RECOMMENDED attributes (RFC 7530 5.2, 5.7) and LocalNfsFileSystem has no
+# INfsIdMapper, so the server does not support them: they are not in supported_attrs and SETATTR of them is
+# NFS4ERR_ATTRNOTSUPP ("an attribute specified is not supported by the server", 13.1.11.1; 16.32.4). pynfs expects the
+# value checks of a server that supports them (an empty owner is NFS4ERR_INVAL; SATT18 also chowns to 65534, which an
+# unprivileged host could not do either).
+SATT16   # owner not supported without INfsIdMapper (RFC 7530 5.2, 13.1.11.1): Setting empty owner should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
+SATT17   # owner_group not supported without INfsIdMapper (RFC 7530 5.2, 13.1.11.1): Setting empty owner_group should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
+SATT18   # owner not supported without INfsIdMapper (RFC 7530 5.2, 13.1.11.1): Changing size from 0 to 10 and owner to b'65534' using stateid=0 should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
 
 # Stateid checks: stale, old and special stateids are all NFS4ERR_BAD_STATEID or accepted where RFC 7530 9.1.4 and 9.1.4.3 to 9.1.4.5 want NFS4ERR_STALE_STATEID, NFS4ERR_OLD_STATEID, NFS4ERR_EXPIRED, or NFS4_OK for the anonymous and READ-bypass stateids; READ does not check the stateid at all.
 CLOSE5   # stateid validation (RFC 7530 9.1.4): CLOSE with an old stateid should return NFS4ERR_OLD_STATEID, instead got NFS4ERR_BAD_STATEID
@@ -121,9 +125,6 @@ CID4c    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for diff
 CID4d    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 CID4e    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 
-# Attribute handling: unknown, write-only and read-only attributes in GETATTR, CREATE, OPEN and SETATTR get the wrong error (RFC 7530 5.2, 16.7.5, 16.16.5, 16.32.5); ACCESS reports bits that were not requested (16.1.5); change does not move on SETATTR (5.8.1.4); READDIR with write-only attributes or maxcount 16 fails.
-SATT18   # attribute validation: Changing size from 0 to 10 and owner to b'65534' using stateid=0 should return NFS4_OK, instead got NFS4ERR...
-
 # Missing current filehandle checks: OPEN_CONFIRM, OPEN_DOWNGRADE and CLOSE without a filehandle succeed (RFC 7530 15.2, NFS4ERR_NOFILEHANDLE), and OPEN_DOWNGRADE to a mode never opened is accepted (16.19.4).
 CLOSE7   # filehandle and downgrade checks: CLOSE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
 OPCF2    # filehandle and downgrade checks: OPEN_CONFIRM with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
@@ -131,5 +132,5 @@ OPDG2    # filehandle and downgrade checks: OPENDOWNGRADE to never opened mode s
 OPDG3    # filehandle and downgrade checks: OPENDOWNGRADE to never opened mode should return NFS4ERR_INVAL, instead got NFS4_OK
 OPDG8    # filehandle and downgrade checks: OPENDOWNGRADE with no <cfh> should return NFS4ERR_NOFILEHANDLE, instead got NFS4_OK
 
-# Other: LINK of a symlink is NFS4ERR_INVAL and numlinks stays 1 (RFC 7530 5.8.2.21); long names get NFS4ERR_IO or NFS4ERR_NOENT instead of NFS4ERR_NAMETOOLONG (13.1.2.x); LOOKUP below a mode 000 directory is NFS4ERR_NOENT because the unprivileged host process cannot read it; OPEN2 sets attributes on an UNCHECKED4 recreate (16.16.5); PUTFH2 as in nfs41-expected-failures.txt; OPEN4 and LOCK23 are pynfs errors after EXCLUSIVE4 NOTSUPP and LOCK NOTSUPP.
+# Other: OPEN4 is a pynfs error after EXCLUSIVE4 NOTSUPP.
 OPEN4    # see group comment: AttributeError: 'NFS4Client' object has no attribute 'fail_support'

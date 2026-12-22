@@ -13,6 +13,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Protocol.V40.State;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
@@ -307,6 +308,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     | Nfs40Constants.ACCESS4_EXTEND
                     | Nfs40Constants.ACCESS4_EXECUTE),
                 NfsPathKind.SymbolicLink => (uint)Nfs40Constants.ACCESS4_READ,
+                // A special file (the only Other objects that get this far) is read and written like a file, not executed.
+                NfsPathKind.Other => (uint)(
+                    Nfs40Constants.ACCESS4_READ
+                    | Nfs40Constants.ACCESS4_MODIFY
+                    | Nfs40Constants.ACCESS4_EXTEND),
                 _ => 0U,
             };
         }
@@ -1109,7 +1115,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateAccessResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateAccessResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1151,7 +1157,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCreateResult(refreshStatus);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1208,7 +1214,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
                         }
 
-                        if (createDirectoryResponse.PathInfo.Kind == NfsPathKind.Other)
+                        if (IsUnsupportedObject(createDirectoryResponse.PathInfo))
                         {
                             return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
                         }
@@ -1266,7 +1272,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
                         }
 
-                        if (createLinkResponse.PathInfo.Kind == NfsPathKind.Other)
+                        if (IsUnsupportedObject(createLinkResponse.PathInfo))
                         {
                             return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
                         }
@@ -1297,13 +1303,73 @@ namespace OpenNFS.Protocol.V40.Compound
 
                     break;
 
+                case nfs_ftype4.NF4FIFO:
+                case nfs_ftype4.NF4SOCK:
+                case nfs_ftype4.NF4CHR:
+                case nfs_ftype4.NF4BLK:
+                    NfsSpecialFileKind specialFileKind = MapSpecialFileKind(requestedType.Value);
+                    INfsSpecialFiles? specialFiles = _server.Settings.SpecialFiles;
+                    if (specialFiles is null)
+                    {
+                        // RFC 7530 13.1.4.1 and 16.4.4: a type the server does not support is NFS4ERR_BADTYPE.
+                        return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
+                    }
+
+                    try
+                    {
+                        NfsCreatePathResponse createSpecialResponse =
+                            await specialFiles.CreateSpecialFileAsync(
+                                new NfsCreateSpecialFileRequest(
+                                    refreshedDirectory.Target.SourcePath,
+                                    entryName,
+                                    specialFileKind,
+                                    objectType.devdata?.specdata1 ?? 0U,
+                                    objectType.devdata?.specdata2 ?? 0U,
+                                    cancellationToken)).ConfigureAwait(false);
+
+                        if (!createSpecialResponse.CreatedNew)
+                        {
+                            return CreateCreateResult(nfsstat4.NFS4ERR_EXIST);
+                        }
+
+                        if (createSpecialResponse.PathInfo.SpecialFileKind != specialFileKind)
+                        {
+                            return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
+                        }
+
+                        createdHandle = await CreateResolvedHandleAsync(
+                            new NfsFileHandleTarget(
+                                refreshedDirectory.Target.ExportPath,
+                                createSpecialResponse.PathInfo.Path,
+                                createSpecialResponse.PathInfo.Identity),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        // The host cannot create this type, for example a device without the privilege to do so.
+                        return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
+                    }
+                    catch (Exception exception) when (
+                        exception is UnauthorizedAccessException
+                        || exception is IOException
+                        || exception is DirectoryNotFoundException
+                        || exception is FileNotFoundException
+                        || exception is PathTooLongException
+                        || exception is ArgumentException)
+                    {
+                        return CreateCreateResult(Nfs40MutationSupport.MapCreateException(exception));
+                    }
+
+                    break;
+
                 case nfs_ftype4.NF4REG:
                 case nfs_ftype4.NF4ATTRDIR:
                 case nfs_ftype4.NF4NAMEDATTR:
                     return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
 
                 default:
-                    return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
+                    // RFC 7530 13.1.4.1: an undefined type is NFS4ERR_BADTYPE.
+                    return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
             }
 
             if (createdHandle is null)
@@ -1373,7 +1439,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateGetAttrResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateGetAttrResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1463,7 +1529,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1499,7 +1565,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSetAttrResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateSetAttrResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1670,15 +1736,17 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             // RFC 7530 16.9: LINK gives any object but a directory another name, a symbolic link included.
-            if (refreshedSource.PathInfo.Kind != NfsPathKind.File && refreshedSource.PathInfo.Kind != NfsPathKind.SymbolicLink)
+            if (refreshedSource.PathInfo.Kind != NfsPathKind.File
+                && refreshedSource.PathInfo.Kind != NfsPathKind.SymbolicLink
+                && !refreshedSource.PathInfo.SpecialFileKind.HasValue)
             {
                 return CreateLinkResult(
-                    refreshedSource.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedSource.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateLinkResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1706,7 +1774,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (existingChildPathInfo.Exists)
             {
                 return CreateLinkResult(
-                    existingChildPathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(existingChildPathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_EXIST);
             }
@@ -1731,8 +1799,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 if (createResponse.LinkPathInfo.Kind != refreshedSource.PathInfo.Kind)
                 {
                     return CreateLinkResult(
-                        createResponse.SourcePathInfo.Kind == NfsPathKind.Other
-                        || createResponse.LinkPathInfo.Kind == NfsPathKind.Other
+                        IsUnsupportedObject(createResponse.SourcePathInfo)
+                        || IsUnsupportedObject(createResponse.LinkPathInfo)
                             ? nfsstat4.NFS4ERR_NOTSUPP
                             : nfsstat4.NFS4ERR_SERVERFAULT);
                 }
@@ -1792,7 +1860,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockResult(handleStatus);
@@ -1917,7 +1985,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockTestResult(handleStatus);
@@ -1987,7 +2055,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockUnlockResult(handleStatus);
@@ -2063,7 +2131,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(
                     refreshedHandle.PathInfo.Kind == NfsPathKind.SymbolicLink
                         ? nfsstat4.NFS4ERR_SYMLINK
-                        : refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                        : IsUnsupportedObject(refreshedHandle.PathInfo)
                             ? nfsstat4.NFS4ERR_NOTSUPP
                             : nfsstat4.NFS4ERR_NOTDIR);
             }
@@ -2095,7 +2163,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateLookupResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2126,7 +2194,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupParentResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateLookupParentResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2191,7 +2259,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateCommitResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -2233,7 +2301,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (commitResponse.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateCommitResult(
-                    commitResponse.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(commitResponse.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -2324,7 +2392,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2455,7 +2523,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_NOENT);
                             }
 
-                            if (childPathInfo.Kind == NfsPathKind.Other)
+                            if (IsUnsupportedObject(childPathInfo))
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                             }
@@ -2465,7 +2533,8 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_ISDIR);
                             }
 
-                            if (childPathInfo.Kind == NfsPathKind.SymbolicLink)
+                            // RFC 7530 16.16.5: a symbolic link or a special file is NFS4ERR_SYMLINK.
+                            if (childPathInfo.Kind == NfsPathKind.SymbolicLink || childPathInfo.Kind == NfsPathKind.Other)
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
                             }
@@ -2514,7 +2583,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                 await LookupChildPathInfoAsync(refreshedHandle.Target, entryName, cancellationToken).ConfigureAwait(false);
                             if (childPathInfo.Exists)
                             {
-                                if (childPathInfo.Kind == NfsPathKind.Other)
+                                if (IsUnsupportedObject(childPathInfo))
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                                 }
@@ -2529,7 +2598,8 @@ namespace OpenNFS.Protocol.V40.Compound
                                     return CreateOpenResult(nfsstat4.NFS4ERR_ISDIR);
                                 }
 
-                                if (childPathInfo.Kind == NfsPathKind.SymbolicLink)
+                                // RFC 7530 16.16.5: a symbolic link or a special file is NFS4ERR_SYMLINK.
+                                if (childPathInfo.Kind == NfsPathKind.SymbolicLink || childPathInfo.Kind == NfsPathKind.Other)
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
                                 }
@@ -2574,7 +2644,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                     return CreateOpenResult(nfsstat4.NFS4ERR_SERVERFAULT);
                                 }
 
-                                if (createResponse.PathInfo.Kind == NfsPathKind.Other)
+                                if (IsUnsupportedObject(createResponse.PathInfo))
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                                 }
@@ -3030,7 +3100,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateWriteResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3091,7 +3161,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (writeResponse.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateWriteResult(
-                    writeResponse.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(writeResponse.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3140,7 +3210,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateReadResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3201,7 +3271,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.Directory)
             {
                 return CreateReadDirectoryResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_NOTDIR);
             }
@@ -3444,7 +3514,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.SymbolicLink)
             {
                 return CreateReadLinkResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3519,7 +3589,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(refreshStatus);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3541,7 +3611,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3622,8 +3692,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(targetRefreshStatus);
             }
 
-            if (refreshedSourceDirectory.PathInfo.Kind == NfsPathKind.Other
-                || refreshedTargetDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedSourceDirectory.PathInfo)
+                || IsUnsupportedObject(refreshedTargetDirectory.PathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3659,7 +3729,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (sourceChildPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(sourceChildPathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3702,7 +3772,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             NfsPathInfo destinationChildPathInfo =
                 await LookupChildPathInfoAsync(refreshedTargetDirectory.Target, newName, cancellationToken).ConfigureAwait(false);
-            if (destinationChildPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(destinationChildPathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3814,13 +3884,35 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateSaveFileHandleResult(nfsstat4.NFS4_OK);
         }
 
-        private static nfsstat4 ValidateLockableFile(NfsPathKind pathKind)
+        private static NfsSpecialFileKind MapSpecialFileKind(nfs_ftype4 type)
         {
-            return pathKind switch
+            return type switch
+            {
+                nfs_ftype4.NF4FIFO => NfsSpecialFileKind.Fifo,
+                nfs_ftype4.NF4SOCK => NfsSpecialFileKind.Socket,
+                nfs_ftype4.NF4CHR => NfsSpecialFileKind.CharacterDevice,
+                _ => NfsSpecialFileKind.BlockDevice,
+            };
+        }
+
+        private static bool IsUnsupportedObject(NfsPathInfo pathInfo)
+        {
+            // A host object of another kind is refused unless the host reports it as a special file, which the server
+            // serves as a non-directory, non-regular object (RFC 7530 5.8.1.2).
+            return pathInfo.Kind == NfsPathKind.Other && !pathInfo.SpecialFileKind.HasValue;
+        }
+
+        private static nfsstat4 ValidateLockableFile(NfsPathInfo pathInfo)
+        {
+            if (IsUnsupportedObject(pathInfo))
+            {
+                return nfsstat4.NFS4ERR_NOTSUPP;
+            }
+
+            return pathInfo.Kind switch
             {
                 NfsPathKind.File => nfsstat4.NFS4_OK,
                 NfsPathKind.Directory => nfsstat4.NFS4ERR_ISDIR,
-                NfsPathKind.Other => nfsstat4.NFS4ERR_NOTSUPP,
                 _ => nfsstat4.NFS4ERR_INVAL,
             };
         }
