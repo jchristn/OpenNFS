@@ -1871,7 +1871,7 @@ namespace Test.Shared
                     new TestCaseDescriptor(
                         suiteId: "ClientV40Suites",
                         caseId: "GroupedLeaseExpiryRecoveryNegative",
-                        displayName: "Grouped NFSv4.0 APIs surface BAD_STATEID and STALE_CLIENTID results before lease-expiry recovery",
+                        displayName: "Grouped NFSv4.0 APIs surface NFS4ERR_EXPIRED for an expired lease (RFC 7530 9.6.3, 16.29.4)",
                         tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                         executeAsync: async cancellationToken =>
                         {
@@ -1962,11 +1962,12 @@ namespace Test.Shared
                                         || !stateClientLock.IsSuccess
                                         || !renewClientSet.IsSuccess
                                         || !renewClientConfirm.IsSuccess
-                                        || expiredUnlock.Status != OpenNfsV40Status.BadStateId
-                                        || expiredRenew.Status != OpenNfsV40Status.StaleClientId
-                                        || staleOpen.Status != OpenNfsV40Status.StaleClientId)
+                                        || expiredUnlock.Status != OpenNfsV40Status.Expired
+                                        || expiredRenew.Status != OpenNfsV40Status.Expired
+                                        || staleOpen.Status != OpenNfsV40Status.Expired)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 clients to surface BAD_STATEID and STALE_CLIENTID after lease-expired state has been purged.");
+                                        // RFC 7530 9.6.3 and 16.29.4: an expired lease's stateids and client ID are NFS4ERR_EXPIRED.
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 clients to surface NFS4ERR_EXPIRED after lease-expired state has been purged.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
