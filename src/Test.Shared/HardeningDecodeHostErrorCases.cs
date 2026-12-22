@@ -12,7 +12,7 @@ namespace Test.Shared
 
     /// <summary>
     /// Decode-hardening regression cases over a <see cref="OpenNFS.Server.FileSystems.LocalNfsFileSystem"/> export: names
-    /// a host path cannot hold are NFS statuses, never an exception the connection
+    /// a host path cannot hold, attributes a READDIR entry cannot encode are NFS statuses, never an exception the connection
     /// loop turns into SYSTEM_ERR.
     /// </summary>
     internal static class HardeningDecodeHostErrorCases
@@ -22,10 +22,12 @@ namespace Test.Shared
         private const uint Nfs4OpLookup = 15U;
         private const uint Nfs4OpOpen = 18U;
         private const uint Nfs4OpPutRootFh = 24U;
+        private const uint Nfs4OpReadDir = 26U;
         private const uint Nfs4OpRemove = 28U;
         private const int Nfs4ErrBadName = 10041;
         private const int Nfs4ErrInval = 22;
         private const int Nfs4ErrNoEnt = 2;
+        private const int Nfs4ErrAttrNotSupp = 10032;
 
         internal static async Task NamesTheHostCannotHoldAreBadNameAsync(CancellationToken cancellationToken)
         {
@@ -90,6 +92,30 @@ namespace Test.Shared
             {
                 throw new InvalidOperationException("No entry may be created for a refused name; the export holds " + created.Length + " entries.");
             }
+        }
+
+        internal static async Task ReadDirAttributesItCannotEncodeAreAStatusAsync(CancellationToken cancellationToken)
+        {
+            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(true, cancellationToken).ConfigureAwait(false);
+
+            // Every bit of three bitmap words: attributes past the ones this server encodes for each entry.
+            int status = await RunSecondOperationAsync(
+                harness,
+                HardeningDecodeCompoundFuzz.EncodeOperation(Nfs4OpReadDir, writer =>
+                {
+                    writer.WriteUInt64(0UL);
+                    writer.WriteFixedOpaque(new byte[8]);
+                    writer.WriteUInt32(65536U);
+                    writer.WriteUInt32(65536U);
+                    writer.WriteUInt32(3U);
+                    writer.WriteUInt32(0xFFFFFFFFU);
+                    writer.WriteUInt32(0xFFFFFFFFU);
+                    writer.WriteUInt32(0xFFFFFFFFU);
+                }),
+                Nfs4OpReadDir,
+                "NFSv4.0 READDIR asking for every attribute",
+                cancellationToken).ConfigureAwait(false);
+            ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp);
         }
 
         private static async Task<int> RunSecondOperationAsync(

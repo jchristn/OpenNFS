@@ -1018,7 +1018,16 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleReadAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_READDIR:
-                    return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Nfs40AttributeEncodingException exception)
+                    {
+                        // An entry's requested attributes could not be encoded: the operation fails with that status
+                        // instead of the exception escaping as SYSTEM_ERR.
+                        return CreateReadDirectoryResult(exception.Status);
+                    }
 
                 case nfs_opnum4.OP_READLINK:
                     return await HandleReadLinkAsync(state, cancellationToken).ConfigureAwait(false);
@@ -4175,8 +4184,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     cancellationToken).ConfigureAwait(false);
             if (attributeResult.Attributes is null)
             {
-                throw new InvalidDataException(
-                    "Unable to encode requested READDIR attributes due to status " + attributeResult.ErrorStatus.ToString() + ".");
+                throw new Nfs40AttributeEncodingException(attributeResult.ErrorStatus);
             }
 
             fattr4 attributes = attributeResult.Attributes;
