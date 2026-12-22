@@ -139,7 +139,7 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             Nfs40DelegationTransitionResult delegationTransition =
-                _stateManager.TryGrantDelegation(transition.StateId, delegationDecision.DelegationKind);
+                await _stateManager.TryGrantDelegationAsync(transition.StateId, delegationDecision.DelegationKind, cancellationToken).ConfigureAwait(false);
             if (delegationTransition.Status != nfsstat4.NFS4_OK)
             {
                 return new Nfs40OpenDelegationOutcome(delegationTransition.Status, CreateNoDelegation());

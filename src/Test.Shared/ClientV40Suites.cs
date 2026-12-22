@@ -2050,7 +2050,7 @@ namespace Test.Shared
                                         "notes.txt",
                                         OpenNfsV40ShareAccess.Both,
                                         OpenNfsV40ShareDeny.None,
-                                        1U,
+                                        2U,
                                         cancellationToken).ConfigureAwait(false);
 
                                     if (!clientA.IsSuccess

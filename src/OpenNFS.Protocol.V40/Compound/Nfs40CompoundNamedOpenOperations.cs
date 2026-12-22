@@ -52,13 +52,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 refreshedHandle.Target.ExportPath,
                 targetSourcePath);
 
-            nfsstat4 validationStatus = _stateManager.ValidateOpen(
+            nfsstat4 validationStatus = await _stateManager.ValidateOpenAsync(
                 arguments.owner?.clientid,
                 arguments.owner?.owner ?? Array.Empty<byte>(),
                 arguments.seqid,
                 fileKey,
                 arguments.share_access,
-                arguments.share_deny);
+                arguments.share_deny, cancellationToken).ConfigureAwait(false);
             if (validationStatus != nfsstat4.NFS4_OK)
             {
                 if (validationStatus == nfsstat4.NFS4ERR_DELAY
@@ -99,13 +99,13 @@ namespace OpenNFS.Protocol.V40.Compound
             Nfs40CompoundResolvedHandle openedHandle = targetResolution.OpenedHandle;
             afterChangePathInfo = targetResolution.AfterChangePathInfo ?? afterChangePathInfo;
 
-            Nfs40OpenStateTransitionResult transition = _stateManager.Open(
+            Nfs40OpenStateTransitionResult transition = await _stateManager.OpenAsync(
                 arguments.owner?.clientid,
                 arguments.owner?.owner ?? Array.Empty<byte>(),
                 arguments.seqid,
                 fileKey,
                 arguments.share_access,
-                arguments.share_deny);
+                arguments.share_deny, cancellationToken).ConfigureAwait(false);
             if (transition.Status != nfsstat4.NFS4_OK)
             {
                 if (transition.Status == nfsstat4.NFS4ERR_DELAY

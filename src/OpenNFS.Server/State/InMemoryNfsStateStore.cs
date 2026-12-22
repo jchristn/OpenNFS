@@ -1,0 +1,740 @@
+namespace OpenNFS.Server.State
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Server.Delegations;
+
+    /// <summary>
+    /// In-process <see cref="INfsStateStore"/>. Each server uses its own instance by default, which keeps
+    /// single-instance behavior identical to a server without a store. Several servers in one process can share one
+    /// instance to form a cluster (useful for tests and for hosts that run every instance in one process).
+    /// </summary>
+    /// <remarks>
+    /// All members are thread safe; every operation runs under one lock, so conflict checks and inserts are atomic.
+    /// State is lost when the process exits.
+    /// </remarks>
+    public sealed class InMemoryNfsStateStore : INfsStateStore
+    {
+        private readonly object _SyncRoot = new object();
+        private readonly Dictionary<string, NfsStateClient> _Clients = new Dictionary<string, NfsStateClient>(StringComparer.Ordinal);
+        private readonly Dictionary<string, NfsStateOpen> _Opens = new Dictionary<string, NfsStateOpen>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<NfsStateLock>> _LocksByFile = new Dictionary<string, List<NfsStateLock>>(NfsStateFileKeys.Comparer);
+        private readonly Dictionary<string, NfsStateLockOwner> _LockOwners = new Dictionary<string, NfsStateLockOwner>(StringComparer.Ordinal);
+        private readonly Dictionary<string, NfsStateDelegation> _Delegations = new Dictionary<string, NfsStateDelegation>(StringComparer.Ordinal);
+        private readonly HashSet<string> _RecallRequested = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<NfsStateReclaimOpen> _ReclaimOpens = new List<NfsStateReclaimOpen>();
+        private readonly HashSet<string> _ReclaimLocks = new HashSet<string>(StringComparer.Ordinal);
+        private NfsGracePeriod? _Grace;
+        private long _Generation;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="InMemoryNfsStateStore"/> class with no state.
+        /// </summary>
+        public InMemoryNfsStateStore()
+        {
+        }
+
+        /// <summary>
+        /// Gets the number of recorded client registrations.
+        /// </summary>
+        public int ClientCount
+        {
+            get
+            {
+                lock (_SyncRoot)
+                {
+                    return _Clients.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the number of recorded opens.
+        /// </summary>
+        public int OpenCount
+        {
+            get
+            {
+                lock (_SyncRoot)
+                {
+                    return _Opens.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the number of recorded byte-range lock segments.
+        /// </summary>
+        public int LockCount
+        {
+            get
+            {
+                lock (_SyncRoot)
+                {
+                    int count = 0;
+                    foreach (List<NfsStateLock> locks in _LocksByFile.Values)
+                    {
+                        count += locks.Count;
+                    }
+
+                    return count;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public Task UpsertClientAsync(NfsStateClient client, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _Clients[client.ClientKey] = client;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClient>> FindClientsAsync(string identity, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(identity, nameof(identity));
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateClient> matches = new List<NfsStateClient>();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateClient client in _Clients.Values)
+                {
+                    if (string.Equals(client.Identity, identity, StringComparison.Ordinal))
+                    {
+                        matches.Add(client);
+                    }
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateClient>>(matches);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveClientAsync(string clientKey, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(clientKey, nameof(clientKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                RemoveClientStateUnlocked(clientKey);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClient>> RemoveExpiredClientsAsync(DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateClient> removed = new List<NfsStateClient>();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateClient client in _Clients.Values)
+                {
+                    if (client.IsExpired(now))
+                    {
+                        removed.Add(client);
+                    }
+                }
+
+                for (int index = 0; index < removed.Count; index++)
+                {
+                    RemoveClientStateUnlocked(removed[index].ClientKey);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateClient>>(removed);
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                NfsStateOpenResult result = CheckOpenUnlocked(open, scope, now, markRecall: true);
+                if (result.Succeeded)
+                {
+                    _Opens[open.OpenKey] = open;
+                }
+
+                return Task.FromResult(result);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                return Task.FromResult(CheckOpenUnlocked(open, scope, now, markRecall: false));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(openKey, nameof(openKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                if (_Opens.TryGetValue(openKey, out NfsStateOpen? existing))
+                {
+                    _Opens[openKey] = existing.WithShare(shareAccess, shareDeny);
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(openKey, nameof(openKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _Opens.Remove(openKey);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                NfsStateLock? conflict = FindLockConflictUnlocked(lockRequest, scope, now);
+                if (conflict is not null)
+                {
+                    return Task.FromResult(NfsStateLockResult.Denied(conflict));
+                }
+
+                List<NfsStateLock> locks = GetOrCreateLocksUnlocked(lockRequest.FileKey);
+                SubtractOwnerRangeUnlocked(locks, lockRequest);
+                locks.Add(lockRequest);
+                return Task.FromResult(NfsStateLockResult.GrantedResult);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                NfsStateLock? conflict = FindLockConflictUnlocked(lockRequest, scope, now);
+                return Task.FromResult(conflict is null ? NfsStateLockResult.GrantedResult : NfsStateLockResult.Denied(conflict));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                if (_LocksByFile.TryGetValue(lockRequest.FileKey, out List<NfsStateLock>? locks))
+                {
+                    SubtractOwnerRangeUnlocked(locks, lockRequest);
+                    if (locks.Count == 0)
+                    {
+                        _LocksByFile.Remove(lockRequest.FileKey);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task UpsertLockOwnerAsync(NfsStateLockOwner lockOwner, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockOwner);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _LockOwners[CreateLockOwnerKey(lockOwner.ClientKey, lockOwner.OwnerKey, lockOwner.FileKey)] = lockOwner;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task RemoveLockOwnerAsync(NfsStateLockOwner lockOwner, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockOwner);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _LockOwners.Remove(CreateLockOwnerKey(lockOwner.ClientKey, lockOwner.OwnerKey, lockOwner.FileKey));
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> TryAddDelegationAsync(NfsStateDelegation delegation, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(delegation);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                if (DelegationConflictsUnlocked(delegation, now))
+                {
+                    return Task.FromResult(false);
+                }
+
+                _Delegations[delegation.DelegationKey] = delegation;
+                _RecallRequested.Remove(delegation.DelegationKey);
+                return Task.FromResult(true);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task RemoveDelegationAsync(string delegationKey, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(delegationKey, nameof(delegationKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _Delegations.Remove(delegationKey);
+                _RecallRequested.Remove(delegationKey);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateDelegation>> GetRecallRequestsAsync(string instanceId, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(instanceId, nameof(instanceId));
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateDelegation> requests = new List<NfsStateDelegation>();
+            lock (_SyncRoot)
+            {
+                foreach (string key in _RecallRequested)
+                {
+                    if (_Delegations.TryGetValue(key, out NfsStateDelegation? delegation)
+                        && string.Equals(delegation.InstanceId, instanceId, StringComparison.Ordinal))
+                    {
+                        requests.Add(delegation);
+                    }
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(requests);
+        }
+
+        /// <inheritdoc />
+        public Task<NfsGracePeriod?> GetGracePeriodAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                return Task.FromResult(_Grace);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<NfsGracePeriod> BeginGraceAsync(NfsGraceRequest request, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                DateTimeOffset startsUtc = request.StartsUtc;
+                DateTimeOffset endsUtc = request.EndsUtc;
+                List<string> instanceIds = new List<string>();
+                if (_Grace is not null && _Grace.IsActive(request.StartsUtc))
+                {
+                    startsUtc = _Grace.StartsUtc < startsUtc ? _Grace.StartsUtc : startsUtc;
+                    endsUtc = _Grace.EndsUtc > endsUtc ? _Grace.EndsUtc : endsUtc;
+                    instanceIds.AddRange(_Grace.InstanceIds);
+                }
+                else
+                {
+                    _ReclaimOpens.Clear();
+                    _ReclaimLocks.Clear();
+                }
+
+                HashSet<string> captured = new HashSet<string>(request.InstanceIds, StringComparer.Ordinal);
+                CaptureInstancesUnlocked(captured, request.StartsUtc);
+                foreach (string instanceId in captured)
+                {
+                    if (!instanceIds.Contains(instanceId))
+                    {
+                        instanceIds.Add(instanceId);
+                    }
+                }
+
+                _Generation++;
+                _Grace = new NfsGracePeriod(_Generation, startsUtc, endsUtc, request.Reason, instanceIds);
+                return Task.FromResult(_Grace);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<bool> EndGraceAsync(long generation, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                if (_Grace is null || _Grace.Generation != generation)
+                {
+                    return Task.FromResult(false);
+                }
+
+                _Grace = null;
+                _ReclaimOpens.Clear();
+                _ReclaimLocks.Clear();
+                return Task.FromResult(true);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<bool> HasReclaimableOpenAsync(string identity, string ownerKey, string fileKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(identity, nameof(identity));
+            NfsStateGuard.RequireText(ownerKey, nameof(ownerKey));
+            NfsStateGuard.RequireText(fileKey, nameof(fileKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                for (int index = 0; index < _ReclaimOpens.Count; index++)
+                {
+                    NfsStateReclaimOpen candidate = _ReclaimOpens[index];
+                    if (string.Equals(candidate.Identity, identity, StringComparison.Ordinal)
+                        && string.Equals(candidate.OwnerKey, ownerKey, StringComparison.Ordinal)
+                        && NfsStateFileKeys.AreSame(candidate.FileKey, fileKey)
+                        && candidate.ShareAccess == shareAccess
+                        && candidate.ShareDeny == shareDeny)
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+
+                return Task.FromResult(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<bool> HasReclaimableLockAsync(string identity, string ownerKey, string fileKey, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(identity, nameof(identity));
+            NfsStateGuard.RequireText(ownerKey, nameof(ownerKey));
+            NfsStateGuard.RequireText(fileKey, nameof(fileKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                return Task.FromResult(_ReclaimLocks.Contains(CreateReclaimLockKey(identity, ownerKey, fileKey)));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(identity, nameof(identity));
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _ReclaimOpens.RemoveAll(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
+                string prefix = identity + "\n";
+                _ReclaimLocks.RemoveWhere(candidate => candidate.StartsWith(prefix, StringComparison.Ordinal));
+
+                HashSet<string> remaining = new HashSet<string>(StringComparer.Ordinal);
+                for (int index = 0; index < _ReclaimOpens.Count; index++)
+                {
+                    remaining.Add(_ReclaimOpens[index].Identity);
+                }
+
+                foreach (string key in _ReclaimLocks)
+                {
+                    remaining.Add(key.Substring(0, key.IndexOf('\n', StringComparison.Ordinal)));
+                }
+
+                return Task.FromResult(remaining.Count);
+            }
+        }
+
+        private static string CreateLockOwnerKey(string clientKey, string ownerKey, string fileKey)
+        {
+            return clientKey + "\n" + ownerKey + "\n" + fileKey.ToUpperInvariant();
+        }
+
+        private static string CreateReclaimLockKey(string identity, string ownerKey, string fileKey)
+        {
+            return identity + "\n" + ownerKey + "\n" + fileKey.ToUpperInvariant();
+        }
+
+        private static bool InScope(string candidateInstanceId, string requestInstanceId, NfsStateConflictScope scope)
+        {
+            return scope == NfsStateConflictScope.AllInstances
+                || !string.Equals(candidateInstanceId, requestInstanceId, StringComparison.Ordinal);
+        }
+
+        private bool IsLiveUnlocked(string clientKey, DateTimeOffset now)
+        {
+            return !_Clients.TryGetValue(clientKey, out NfsStateClient? client) || !client.IsExpired(now);
+        }
+
+        private NfsStateOpenResult CheckOpenUnlocked(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, bool markRecall)
+        {
+            foreach (NfsStateDelegation delegation in _Delegations.Values)
+            {
+                if (string.Equals(delegation.ClientKey, open.ClientKey, StringComparison.Ordinal)
+                    || !NfsStateFileKeys.AreSame(delegation.FileKey, open.FileKey)
+                    || !InScope(delegation.InstanceId, open.InstanceId, scope)
+                    || !IsLiveUnlocked(delegation.ClientKey, now)
+                    || !delegation.ConflictsWithOpen(open.ShareAccess, open.ShareDeny))
+                {
+                    continue;
+                }
+
+                if (markRecall)
+                {
+                    _RecallRequested.Add(delegation.DelegationKey);
+                }
+
+                return NfsStateOpenResult.DelegationConflict(delegation);
+            }
+
+            foreach (NfsStateOpen existing in _Opens.Values)
+            {
+                if ((string.Equals(existing.ClientKey, open.ClientKey, StringComparison.Ordinal)
+                        && string.Equals(existing.OwnerKey, open.OwnerKey, StringComparison.Ordinal))
+                    || !NfsStateFileKeys.AreSame(existing.FileKey, open.FileKey)
+                    || !InScope(existing.InstanceId, open.InstanceId, scope)
+                    || !IsLiveUnlocked(existing.ClientKey, now))
+                {
+                    continue;
+                }
+
+                if (existing.ConflictsWith(open.ShareAccess, open.ShareDeny))
+                {
+                    return NfsStateOpenResult.ShareConflict(existing);
+                }
+            }
+
+            return NfsStateOpenResult.Allowed;
+        }
+
+        private NfsStateLock? FindLockConflictUnlocked(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now)
+        {
+            if (!_LocksByFile.TryGetValue(lockRequest.FileKey, out List<NfsStateLock>? locks))
+            {
+                return null;
+            }
+
+            for (int index = 0; index < locks.Count; index++)
+            {
+                NfsStateLock held = locks[index];
+                if (InScope(held.InstanceId, lockRequest.InstanceId, scope)
+                    && IsLiveUnlocked(held.ClientKey, now)
+                    && held.ConflictsWith(lockRequest))
+                {
+                    return held;
+                }
+            }
+
+            return null;
+        }
+
+        private List<NfsStateLock> GetOrCreateLocksUnlocked(string fileKey)
+        {
+            if (!_LocksByFile.TryGetValue(fileKey, out List<NfsStateLock>? locks))
+            {
+                locks = new List<NfsStateLock>();
+                _LocksByFile.Add(fileKey, locks);
+            }
+
+            return locks;
+        }
+
+        private static void SubtractOwnerRangeUnlocked(List<NfsStateLock> locks, NfsStateLock range)
+        {
+            for (int index = locks.Count - 1; index >= 0; index--)
+            {
+                NfsStateLock held = locks[index];
+                if (!held.IsSameOwner(range) || !held.Overlaps(range))
+                {
+                    continue;
+                }
+
+                locks.RemoveAt(index);
+                if (held.FirstByte < range.FirstByte)
+                {
+                    locks.Add(held.WithSpan(held.FirstByte, range.FirstByte - 1UL));
+                }
+
+                if (held.LastByte > range.LastByte)
+                {
+                    locks.Add(held.WithSpan(range.LastByte + 1UL, held.LastByte));
+                }
+            }
+        }
+
+        private bool DelegationConflictsUnlocked(NfsStateDelegation delegation, DateTimeOffset now)
+        {
+            bool writeDelegation = delegation.Kind == NfsDelegationKind.Write;
+            foreach (NfsStateOpen open in _Opens.Values)
+            {
+                if (!IsForeign(open.InstanceId, open.ClientKey, open.FileKey, delegation, now))
+                {
+                    continue;
+                }
+
+                if (writeDelegation || (open.ShareAccess & 2U) != 0U || (open.ShareDeny & 1U) != 0U)
+                {
+                    return true;
+                }
+            }
+
+            if (_LocksByFile.TryGetValue(delegation.FileKey, out List<NfsStateLock>? locks))
+            {
+                for (int index = 0; index < locks.Count; index++)
+                {
+                    NfsStateLock held = locks[index];
+                    if (IsForeign(held.InstanceId, held.ClientKey, held.FileKey, delegation, now)
+                        && (writeDelegation || held.Exclusive))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            foreach (NfsStateDelegation existing in _Delegations.Values)
+            {
+                if (IsForeign(existing.InstanceId, existing.ClientKey, existing.FileKey, delegation, now)
+                    && (writeDelegation || existing.Kind == NfsDelegationKind.Write))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool IsForeign(string instanceId, string clientKey, string fileKey, NfsStateDelegation delegation, DateTimeOffset now)
+        {
+            return !string.Equals(instanceId, delegation.InstanceId, StringComparison.Ordinal)
+                && !string.Equals(clientKey, delegation.ClientKey, StringComparison.Ordinal)
+                && NfsStateFileKeys.AreSame(fileKey, delegation.FileKey)
+                && IsLiveUnlocked(clientKey, now);
+        }
+
+        private void CaptureInstancesUnlocked(HashSet<string> instanceIds, DateTimeOffset now)
+        {
+            if (instanceIds.Count == 0)
+            {
+                return;
+            }
+
+            Dictionary<string, string> identityByClient = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<string> capturedClients = new List<string>();
+            foreach (NfsStateClient client in _Clients.Values)
+            {
+                if (!instanceIds.Contains(client.InstanceId))
+                {
+                    continue;
+                }
+
+                capturedClients.Add(client.ClientKey);
+                if (!client.IsExpired(now))
+                {
+                    identityByClient[client.ClientKey] = client.Identity;
+                }
+            }
+
+            foreach (NfsStateOpen open in _Opens.Values)
+            {
+                if (instanceIds.Contains(open.InstanceId)
+                    && identityByClient.TryGetValue(open.ClientKey, out string? identity))
+                {
+                    _ReclaimOpens.Add(new NfsStateReclaimOpen(identity, open.OwnerKey, open.FileKey, open.ShareAccess, open.ShareDeny));
+                }
+            }
+
+            foreach (NfsStateLockOwner lockOwner in _LockOwners.Values)
+            {
+                if (instanceIds.Contains(lockOwner.InstanceId)
+                    && identityByClient.TryGetValue(lockOwner.ClientKey, out string? identity))
+                {
+                    _ReclaimLocks.Add(CreateReclaimLockKey(identity, lockOwner.OwnerKey, lockOwner.FileKey));
+                }
+            }
+
+            for (int index = 0; index < capturedClients.Count; index++)
+            {
+                _Clients.Remove(capturedClients[index]);
+            }
+
+            RemoveWhereUnlocked(_Opens, open => instanceIds.Contains(open.InstanceId));
+            RemoveWhereUnlocked(_LockOwners, owner => instanceIds.Contains(owner.InstanceId));
+            RemoveWhereUnlocked(_Delegations, delegation => instanceIds.Contains(delegation.InstanceId));
+            RemoveLocksWhereUnlocked(held => instanceIds.Contains(held.InstanceId));
+            _RecallRequested.RemoveWhere(key => !_Delegations.ContainsKey(key));
+        }
+
+        private void RemoveClientStateUnlocked(string clientKey)
+        {
+            _Clients.Remove(clientKey);
+            RemoveWhereUnlocked(_Opens, open => string.Equals(open.ClientKey, clientKey, StringComparison.Ordinal));
+            RemoveWhereUnlocked(_LockOwners, owner => string.Equals(owner.ClientKey, clientKey, StringComparison.Ordinal));
+            RemoveWhereUnlocked(_Delegations, delegation => string.Equals(delegation.ClientKey, clientKey, StringComparison.Ordinal));
+            RemoveLocksWhereUnlocked(held => string.Equals(held.ClientKey, clientKey, StringComparison.Ordinal));
+            _RecallRequested.RemoveWhere(key => !_Delegations.ContainsKey(key));
+        }
+
+        private void RemoveLocksWhereUnlocked(Predicate<NfsStateLock> predicate)
+        {
+            List<string> emptyFiles = new List<string>();
+            foreach (KeyValuePair<string, List<NfsStateLock>> pair in _LocksByFile)
+            {
+                pair.Value.RemoveAll(predicate);
+                if (pair.Value.Count == 0)
+                {
+                    emptyFiles.Add(pair.Key);
+                }
+            }
+
+            for (int index = 0; index < emptyFiles.Count; index++)
+            {
+                _LocksByFile.Remove(emptyFiles[index]);
+            }
+        }
+
+        private static void RemoveWhereUnlocked<TValue>(Dictionary<string, TValue> dictionary, Predicate<TValue> predicate)
+        {
+            List<string> keys = new List<string>();
+            foreach (KeyValuePair<string, TValue> pair in dictionary)
+            {
+                if (predicate(pair.Value))
+                {
+                    keys.Add(pair.Key);
+                }
+            }
+
+            for (int index = 0; index < keys.Count; index++)
+            {
+                dictionary.Remove(keys[index]);
+            }
+        }
+    }
+}

@@ -50,7 +50,9 @@ namespace Test.Shared
                     MountSessionSuites.Create(),
                     InteropMountSessionSuites.Create(),
                     TelemetrySuites.Create(),
-                    NfsSeamSuites.Create()
+                    NfsSeamSuites.Create(),
+                    ClusterStateSuites.Create(),
+                    NfsV40SeqidSuites.Create()
                 };
             }
         }

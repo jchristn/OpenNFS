@@ -6,12 +6,15 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.Telemetry;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// Immutable settings for configuring an OpenNFS server host surface.
     /// </summary>
     public sealed class OpenNfsServerSettings
     {
+        private NfsStateSettings _State = new NfsStateSettings();
+
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServerSettings"/> class.
         /// </summary>
@@ -133,6 +136,8 @@ namespace OpenNFS.Server
                 sparse,
                 idMapper,
                 fileSystem as INfsAttributeMutation);
+            Capabilities.StateSettings = _State;
+            Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
             RpcSecGssMechanism = rpcSecGssMechanism;
             RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
                 contextStore: new RpcSecGssInMemoryContextStore(),
@@ -183,6 +188,25 @@ namespace OpenNFS.Server
                 sparse,
                 idMapper,
                 attributeMutation);
+            Capabilities.StateSettings = _State;
+            Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
+        }
+
+        /// <summary>
+        /// Gets the state-sharing and grace settings of this server instance: the <see cref="INfsStateStore"/> its lock
+        /// and open state is recorded in, its instance id, and the grace period duration. See <c>docs/clustering.md</c>.
+        /// Default value: a new <see cref="NfsStateSettings"/> (a private in-memory store and a 5 minute grace period).
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public NfsStateSettings State
+        {
+            get => _State;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _State = value;
+                Capabilities.StateSettings = value;
+            }
         }
 
         /// <summary>

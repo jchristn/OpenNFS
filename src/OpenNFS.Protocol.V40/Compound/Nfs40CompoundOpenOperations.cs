@@ -149,13 +149,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     string fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(
                         refreshedHandle.Target.ExportPath,
                         refreshedHandle.Target.SourcePath);
-                    Nfs40OpenStateTransitionResult transition = _stateManager.ReclaimOpen(
+                    Nfs40OpenStateTransitionResult transition = await _stateManager.ReclaimOpenAsync(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
                         arguments.seqid,
                         fileKey,
                         arguments.share_access,
-                        arguments.share_deny);
+                        arguments.share_deny, cancellationToken).ConfigureAwait(false);
                     if (transition.Status != nfsstat4.NFS4_OK)
                     {
                         return CreateOpenResult(transition.Status);

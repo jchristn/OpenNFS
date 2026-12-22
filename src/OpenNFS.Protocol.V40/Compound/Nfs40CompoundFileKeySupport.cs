@@ -36,5 +36,20 @@ namespace OpenNFS.Protocol.V40.Compound
 
             return NfsObjectIdentitySupport.BuildStateKey(NfsObjectIdentitySupport.ResolveIdentity(target, pathInfo));
         }
+
+        internal static bool TrySplitOpenFileKey(string fileKey, out string exportPath, out string sourcePath)
+        {
+            int separator = fileKey.IndexOf('|', System.StringComparison.Ordinal);
+            if (separator <= 0 || separator == fileKey.Length - 1)
+            {
+                exportPath = string.Empty;
+                sourcePath = string.Empty;
+                return false;
+            }
+
+            exportPath = fileKey.Substring(0, separator);
+            sourcePath = fileKey.Substring(separator + 1);
+            return true;
+        }
     }
 }

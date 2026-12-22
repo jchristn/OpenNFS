@@ -4384,7 +4384,7 @@ namespace Test.Shared
                                                 opopen = CreateOpenExistingArguments(
                                                     clientBId,
                                                     "delegation-owner-b",
-                                                    1U,
+                                                    2U,
                                                     (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_BOTH,
                                                     (uint)Nfs40Constants.OPEN4_SHARE_DENY_NONE,
                                                     "notes.txt"),
