@@ -53,7 +53,7 @@ namespace Test.Shared.Compliance
         {
             Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "no-delegation-owner", 0U, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.DelegReturn(opened.StateId)).ConfigureAwait(false), nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_BAD_STATEID, "DELEGRETURN of an open stateid");
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.DelegReturn(Nfs40OpenComplianceCases.Bogus(2))).ConfigureAwait(false), nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_BAD_STATEID, "DELEGRETURN of a stateid the server never issued");
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.DelegReturn(Nfs40OpenComplianceCases.Unissued(opened.StateId, 2))).ConfigureAwait(false), nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_BAD_STATEID, "DELEGRETURN of a stateid the server never issued");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.DelegReturn(opened.StateId)).ConfigureAwait(false), nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_NOFILEHANDLE, "DELEGRETURN without a filehandle");
         }
 

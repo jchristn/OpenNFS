@@ -27,9 +27,9 @@ namespace Test.Shared.Compliance
                 ServerRaw("OpenSeqidRules", "RFC 7530 9.1.7: errors advance the open-owner seqid, a seqid that is neither the next one nor a replay is NFS4ERR_BAD_SEQID, and a replay of the last request returns its reply", Names("OPEN"), Names("OPEN:NFS4ERR_BAD_SEQID"), cancellationToken => WithServerAsync(OpenSeqidRulesAsync, cancellationToken)),
                 Server("OpenConfirmErrors", "RFC 7530 16.18: OPEN_CONFIRM errors BAD_SEQID and BAD_STATEID", Names("OPEN_CONFIRM"), Names("OPEN_CONFIRM:NFS4ERR_BAD_SEQID", "OPEN_CONFIRM:NFS4ERR_BAD_STATEID"), OpenConfirmErrorsAsync),
                 Server("OpenDowngradePositiveAndErrors", "RFC 7530 16.19: OPEN_DOWNGRADE to a subset returns a newer stateid; INVAL for access not held, BAD_STATEID and BAD_SEQID", Names("OPEN_DOWNGRADE"), Names("OPEN_DOWNGRADE:NFS4ERR_INVAL", "OPEN_DOWNGRADE:NFS4ERR_BAD_STATEID", "OPEN_DOWNGRADE:NFS4ERR_BAD_SEQID"), OpenDowngradeAsync),
-                ServerRaw("OpenConfirmIsDir", "RFC 7530 16.18: OPEN_CONFIRM with a directory as the current filehandle is NFS4ERR_ISDIR", Names("OPEN_CONFIRM"), Names("OPEN_CONFIRM:NFS4ERR_ISDIR"), cancellationToken => WithServerAsync(OpenConfirmIsDirAsync, cancellationToken), KnownViolations.OpenConfirmFileHandle),
-                ServerRaw("OpenDowngradeOldStateId", "RFC 7530 9.1.4.2: OPEN_DOWNGRADE with an older stateid seqid is NFS4ERR_OLD_STATEID", Names("OPEN_DOWNGRADE"), Names("OPEN_DOWNGRADE:NFS4ERR_OLD_STATEID"), cancellationToken => WithServerAsync(OpenDowngradeOldStateIdAsync, cancellationToken), KnownViolations.DowngradeOldStateId),
-                ServerRaw("StateOperationsNeedFileHandle", "RFC 7530 16.2, 16.18 and 16.19: CLOSE, OPEN_CONFIRM and OPEN_DOWNGRADE without a current filehandle are NFS4ERR_NOFILEHANDLE, and a closed stateid is no longer valid", Names("CLOSE", "OPEN_CONFIRM", "OPEN_DOWNGRADE"), Names("CLOSE:NFS4ERR_NOFILEHANDLE", "OPEN_CONFIRM:NFS4ERR_NOFILEHANDLE", "OPEN_DOWNGRADE:NFS4ERR_NOFILEHANDLE"), cancellationToken => WithServerAsync(StateOperationsNeedFileHandleAsync, cancellationToken), KnownViolations.StateOperationsFileHandle),
+                ServerRaw("OpenConfirmIsDir", "RFC 7530 16.18: OPEN_CONFIRM with a directory as the current filehandle is NFS4ERR_ISDIR", Names("OPEN_CONFIRM"), Names("OPEN_CONFIRM:NFS4ERR_ISDIR"), cancellationToken => WithServerAsync(OpenConfirmIsDirAsync, cancellationToken)),
+                ServerRaw("OpenDowngradeOldStateId", "RFC 7530 9.1.4.2: OPEN_DOWNGRADE with an older stateid seqid is NFS4ERR_OLD_STATEID", Names("OPEN_DOWNGRADE"), Names("OPEN_DOWNGRADE:NFS4ERR_OLD_STATEID"), cancellationToken => WithServerAsync(OpenDowngradeOldStateIdAsync, cancellationToken)),
+                ServerRaw("StateOperationsNeedFileHandle", "RFC 7530 16.2, 16.18 and 16.19: CLOSE, OPEN_CONFIRM and OPEN_DOWNGRADE without a current filehandle are NFS4ERR_NOFILEHANDLE, and a closed stateid is no longer valid", Names("CLOSE", "OPEN_CONFIRM", "OPEN_DOWNGRADE"), Names("CLOSE:NFS4ERR_NOFILEHANDLE", "OPEN_CONFIRM:NFS4ERR_NOFILEHANDLE", "OPEN_DOWNGRADE:NFS4ERR_NOFILEHANDLE"), cancellationToken => WithServerAsync(StateOperationsNeedFileHandleAsync, cancellationToken)),
                 Server("ClosePositiveAndErrors", "RFC 7530 16.2: CLOSE releases the share reservation; BAD_STATEID, BAD_SEQID and LOCKS_HELD", Names("CLOSE"), Names("CLOSE:NFS4ERR_BAD_STATEID", "CLOSE:NFS4ERR_BAD_SEQID", "CLOSE:NFS4ERR_LOCKS_HELD"), CloseAsync),
             };
         }
@@ -37,6 +37,17 @@ namespace Test.Shared.Compliance
         internal static stateid4 Bogus(byte fill)
         {
             return new stateid4 { seqid = 1U, other = new byte[] { fill, fill, fill, fill, fill, fill, fill, fill, fill, fill, fill, fill } };
+        }
+
+        /// <summary>
+        /// A stateid of the current server instance that designates no state (RFC 7530 13.1.5.2, NFS4ERR_BAD_STATEID): the
+        /// first four bytes of "other" are copied from <paramref name="issued"/>, because OpenNFS keeps the instance epoch
+        /// there and a stateid with an earlier epoch is NFS4ERR_STALE_STATEID (13.1.5.6).
+        /// </summary>
+        internal static stateid4 Unissued(stateid4 issued, byte fill)
+        {
+            byte[] other = new byte[] { issued.other![0], issued.other[1], issued.other[2], issued.other[3], fill, fill, fill, fill, fill, fill, fill, fill };
+            return new stateid4 { seqid = 1U, other = other };
         }
 
         private static async Task OpenCreatePositiveAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
@@ -148,12 +159,13 @@ namespace Test.Shared.Compliance
             stateid4 stateId = opened.resarray![1].opopen!.resok4!.stateid!;
             byte[] handle = opened.resarray[2].opgetfh!.resok4!.@object!.Value!;
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.OpenConfirm(stateId, 7U)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_CONFIRM, nfsstat4.NFS4ERR_BAD_SEQID, "OPEN_CONFIRM with a wrong seqid");
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.OpenConfirm(Bogus(3), 1U)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_CONFIRM, nfsstat4.NFS4ERR_BAD_STATEID, "OPEN_CONFIRM of a stateid the server never issued");
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.OpenConfirm(Unissued(stateId, 3), 1U)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_CONFIRM, nfsstat4.NFS4ERR_BAD_STATEID, "OPEN_CONFIRM of a stateid the server never issued");
         }
 
         private static async Task OpenDowngradeAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
         {
             Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "downgrade-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyWrite, false, cancellationToken).ConfigureAwait(false);
+            await client.ReopenAsync(opened, string.Empty, "file.txt", "downgrade-owner", Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, cancellationToken).ConfigureAwait(false);
             COMPOUND4res downgraded = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(opened.StateId, opened.NextSeqid++, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false);
             Nfs40Check.Ok(downgraded, "OPEN_DOWNGRADE to READ, DENY_NONE");
             stateid4 newer = downgraded.resarray![1].opopen_downgrade!.resok4!.open_stateid!;
@@ -161,7 +173,7 @@ namespace Test.Shared.Compliance
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Open(client.ClientId, "other-writer", 0U, Nfs40Ops.AccessWrite, Nfs40Ops.DenyNone, "file.txt", false)).ConfigureAwait(false), "Another owner may write once DENY_WRITE is gone");
 
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(newer, opened.NextSeqid++, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_INVAL, "OPEN_DOWNGRADE to access the open does not hold");
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(Bogus(4), opened.NextSeqid, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_BAD_STATEID, "OPEN_DOWNGRADE of a stateid the server never issued");
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(Unissued(newer, 4), opened.NextSeqid, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_BAD_STATEID, "OPEN_DOWNGRADE of a stateid the server never issued");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(newer, opened.NextSeqid + 9U, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_BAD_SEQID, "OPEN_DOWNGRADE with a wrong seqid");
         }
 
@@ -176,34 +188,41 @@ namespace Test.Shared.Compliance
         private static async Task OpenDowngradeOldStateIdAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
         {
             Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "old-downgrade-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
+            await client.ReopenAsync(opened, string.Empty, "file.txt", "old-downgrade-owner", Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, cancellationToken).ConfigureAwait(false);
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(opened.StateId, opened.NextSeqid++, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), "OPEN_DOWNGRADE");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(opened.StateId, opened.NextSeqid++, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_OLD_STATEID, "OPEN_DOWNGRADE with the stateid before the last downgrade");
         }
 
         private static async Task StateOperationsNeedFileHandleAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
         {
-            COMPOUND4res opened = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Open(client.ClientId, "no-handle-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, "file.txt", false)).ConfigureAwait(false);
+            COMPOUND4res opened = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Open(client.ClientId, "no-handle-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, "file.txt", false), Nfs40Ops.GetFh()).ConfigureAwait(false);
             Nfs40Check.Ok(opened, "OPEN");
             stateid4 stateId = opened.resarray![1].opopen!.resok4!.stateid!;
+            byte[] handle = opened.resarray[2].opgetfh!.resok4!.@object!.Value!;
+
+            // RFC 7530 9.1.7: NFS4ERR_NOFILEHANDLE is one of the errors after which the open-owner seqid stays where it is.
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.OpenConfirm(stateId, 1U)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_CONFIRM, nfsstat4.NFS4ERR_NOFILEHANDLE, "OPEN_CONFIRM without a filehandle");
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.OpenDowngrade(stateId, 2U, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_NOFILEHANDLE, "OPEN_DOWNGRADE without a filehandle");
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.Close(stateId, 3U)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_NOFILEHANDLE, "CLOSE without a filehandle");
-            byte[] handle = (await client.GetHandleAsync("file.txt", cancellationToken).ConfigureAwait(false));
-            Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.Close(stateId, 4U)).ConfigureAwait(false), "CLOSE");
-            nfsstat4 afterStatus = Nfs40Ops.StatusOf(Nfs40Check.Last(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.Read(stateId, 0UL, 4U)).ConfigureAwait(false)));
+            COMPOUND4res confirmed = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.OpenConfirm(stateId, 1U)).ConfigureAwait(false);
+            Nfs40Check.Ok(confirmed, "OPEN_CONFIRM with the file as the current filehandle");
+            stateid4 confirmedState = confirmed.resarray![1].opopen_confirm!.resok4!.open_stateid!;
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.OpenDowngrade(confirmedState, 2U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone)).ConfigureAwait(false), nfs_opnum4.OP_OPEN_DOWNGRADE, nfsstat4.NFS4ERR_NOFILEHANDLE, "OPEN_DOWNGRADE without a filehandle");
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.Close(confirmedState, 2U)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_NOFILEHANDLE, "CLOSE without a filehandle");
+            Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.Close(confirmedState, 2U)).ConfigureAwait(false), "CLOSE");
+            nfsstat4 afterStatus = Nfs40Ops.StatusOf(Nfs40Check.Last(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(handle), Nfs40Ops.Read(confirmedState, 0UL, 4U)).ConfigureAwait(false)));
             Nfs40Check.That(afterStatus == nfsstat4.NFS4ERR_BAD_STATEID || afterStatus == nfsstat4.NFS4ERR_OLD_STATEID, "The closed stateid is no longer valid, got " + afterStatus + ".");
         }
 
         private static async Task CloseAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
         {
             Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "close-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyWrite, false, cancellationToken).ConfigureAwait(false);
+            await client.ReopenAsync(opened, string.Empty, "file.txt", "close-owner", Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, cancellationToken).ConfigureAwait(false);
             COMPOUND4res locked = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockNew(nfs_lock_type4.WRITE_LT, 0UL, 10UL, opened.StateId, opened.NextSeqid++, client.ClientId, "close-lock-owner", 0U)).ConfigureAwait(false);
             Nfs40Check.Ok(locked, "LOCK");
             stateid4 lockState = locked.resarray![1].oplock!.resok4!.lock_stateid!;
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Close(opened.StateId, opened.NextSeqid++)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_LOCKS_HELD, "CLOSE while the open's lock-owner holds a lock");
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Unlock(nfs_lock_type4.WRITE_LT, 0UL, 10UL, lockState, 1U)).ConfigureAwait(false), "LOCKU");
 
-            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Close(Bogus(6), opened.NextSeqid)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_BAD_STATEID, "CLOSE of a stateid the server never issued");
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Close(Unissued(opened.StateId, 6), opened.NextSeqid)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_BAD_STATEID, "CLOSE of a stateid the server never issued");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Close(opened.StateId, opened.NextSeqid + 9U)).ConfigureAwait(false), nfs_opnum4.OP_CLOSE, nfsstat4.NFS4ERR_BAD_SEQID, "CLOSE with a wrong seqid");
 
             COMPOUND4res downgrade = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(opened.StateId, opened.NextSeqid++, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false);

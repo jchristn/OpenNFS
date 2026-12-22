@@ -2227,6 +2227,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -2241,7 +2242,7 @@ namespace Test.Shared
                                             },
                                         }),
                                     cancellationToken).ConfigureAwait(false));
-                            stateid4 confirmedStateId = openConfirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+                            stateid4 confirmedStateId = openConfirmResult.resarray?[1].opopen_confirm?.resok4?.open_stateid
                                 ?? throw new InvalidOperationException("Expected OPEN_CONFIRM to return the updated stateid.");
                             if (openConfirmResult.status != nfsstat4.NFS4_OK || confirmedStateId.seqid != 2U)
                             {
@@ -2282,6 +2283,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_OPEN_DOWNGRADE,
@@ -2293,12 +2295,12 @@ namespace Test.Shared
                                                         Value = 3U,
                                                     },
                                                     share_access = (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_READ,
-                                                    share_deny = (uint)Nfs40Constants.OPEN4_SHARE_DENY_NONE,
+                                                    share_deny = (uint)Nfs40Constants.OPEN4_SHARE_DENY_WRITE,
                                                 },
                                             },
                                         }),
                                     cancellationToken).ConfigureAwait(false));
-                            stateid4 downgradedStateId = downgradeResult.resarray?[0].opopen_downgrade?.resok4?.open_stateid
+                            stateid4 downgradedStateId = downgradeResult.resarray?[1].opopen_downgrade?.resok4?.open_stateid
                                 ?? throw new InvalidOperationException("Expected OPEN_DOWNGRADE to return the updated stateid.");
                             if (downgradeResult.status != nfsstat4.NFS4_OK || downgradedStateId.seqid != 3U)
                             {
@@ -2313,6 +2315,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -2328,7 +2331,7 @@ namespace Test.Shared
                                         }),
                                     cancellationToken).ConfigureAwait(false));
                             if (closeResult.status != nfsstat4.NFS4_OK
-                                || closeResult.resarray?[0].opclose?.open_stateid?.seqid != 4U)
+                                || closeResult.resarray?[1].opclose?.open_stateid?.seqid != 4U)
                             {
                                 throw new InvalidOperationException("Expected CLOSE to advance and return the terminal stateid.");
                             }
@@ -2516,6 +2519,12 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(docsHandle),
+                                            new nfs_argop4
+                                            {
+                                                argop = nfs_opnum4.OP_LOOKUP,
+                                                oplookup = CreateLookupArguments("notes.txt"),
+                                            },
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -2530,7 +2539,7 @@ namespace Test.Shared
                                             },
                                         }),
                                     cancellationToken).ConfigureAwait(false));
-                            stateid4 confirmedStateIdA = confirmOpenAResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+                            stateid4 confirmedStateIdA = confirmOpenAResult.resarray?[2].opopen_confirm?.resok4?.open_stateid
                                 ?? throw new InvalidOperationException("Expected the first client's OPEN_CONFIRM to succeed before testing share denial.");
 
                             COMPOUND4res setClientIdBResult = ReadCompoundReply(
@@ -2619,6 +2628,12 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(docsHandle),
+                                            new nfs_argop4
+                                            {
+                                                argop = nfs_opnum4.OP_LOOKUP,
+                                                oplookup = CreateLookupArguments("notes.txt"),
+                                            },
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -2745,6 +2760,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -2881,6 +2897,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -3140,6 +3157,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -3199,6 +3217,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -3212,13 +3231,13 @@ namespace Test.Shared
                                     cancellationToken).ConfigureAwait(false));
 
                             if (closeResult.status != nfsstat4.NFS4_OK
-                                || closeResult.resarray?[0].opclose?.open_stateid?.seqid != 3U
+                                || closeResult.resarray?[1].opclose?.open_stateid?.seqid != 3U
                                 || reopenResult.status != nfsstat4.NFS4_OK
                                 || (reopenResok.rflags & (uint)Nfs40Constants.OPEN4_RESULT_CONFIRM) == 0U
                                 || reopenGetFileHandle.@object?.Value is null
                                 || !reopenGetFileHandle.@object.Value.AsSpan().SequenceEqual(notesHandle.ToArray())
                                 || reopenConfirmResult.status != nfsstat4.NFS4_OK
-                                || reopenConfirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid?.seqid != 2U)
+                                || reopenConfirmResult.resarray?[1].opopen_confirm?.resok4?.open_stateid?.seqid != 2U)
                             {
                                 throw new InvalidOperationException("Expected CLOSE followed by reopen to preserve the open-owner seqid stream and return a fresh confirm-required stateid.");
                             }
@@ -3251,6 +3270,12 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(docsHandle),
+                                            new nfs_argop4
+                                            {
+                                                argop = nfs_opnum4.OP_LOOKUP,
+                                                oplookup = CreateLookupArguments("notes.txt"),
+                                            },
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -3294,6 +3319,12 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(docsHandle),
+                                            new nfs_argop4
+                                            {
+                                                argop = nfs_opnum4.OP_LOOKUP,
+                                                oplookup = CreateLookupArguments("notes.txt"),
+                                            },
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -3716,6 +3747,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -3733,7 +3765,7 @@ namespace Test.Shared
                                 || reclaimLockResult.status != nfsstat4.NFS4_OK
                                 || unlockResult.status != nfsstat4.NFS4_OK
                                 || closeResult.status != nfsstat4.NFS4_OK
-                                || closeResult.resarray?[0].opclose?.open_stateid?.seqid != 2U)
+                                || closeResult.resarray?[1].opclose?.open_stateid?.seqid != 2U)
                             {
                                 throw new InvalidOperationException("Expected reclaim OPEN and LOCK to succeed during grace without requiring OPEN_CONFIRM, and to allow subsequent unlock and close.");
                             }
@@ -4061,6 +4093,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -4078,7 +4111,7 @@ namespace Test.Shared
                                 || recoveredLockResult.status != nfsstat4.NFS4_OK
                                 || recoveredUnlockResult.status != nfsstat4.NFS4_OK
                                 || recoveredCloseResult.status != nfsstat4.NFS4_OK
-                                || recoveredCloseResult.resarray?[0].opclose?.open_stateid?.seqid != 3U)
+                                || recoveredCloseResult.resarray?[1].opclose?.open_stateid?.seqid != 3U)
                             {
                                 throw new InvalidOperationException("Expected lease-expired NFSv4.0 clients to recover by re-registering, reopening, and completing fresh lock and close flows.");
                             }
@@ -4311,6 +4344,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -4745,6 +4779,12 @@ namespace Test.Shared
                         0U,
                         new[]
                         {
+                            CreatePutFileHandleArgop(docsHandle),
+                            new nfs_argop4
+                            {
+                                argop = nfs_opnum4.OP_LOOKUP,
+                                oplookup = CreateLookupArguments("notes.txt"),
+                            },
                             new nfs_argop4
                             {
                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -4756,7 +4796,7 @@ namespace Test.Shared
                             },
                         }),
                     cancellationToken).ConfigureAwait(false));
-            stateid4 confirmedStateId = openConfirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+            stateid4 confirmedStateId = openConfirmResult.resarray?[2].opopen_confirm?.resok4?.open_stateid
                 ?? throw new InvalidOperationException("Expected OPEN_CONFIRM to return the confirmed stateid for the lock setup flow.");
 
             if (openConfirmResult.status != nfsstat4.NFS4_OK || confirmedStateId.seqid != 2U)

@@ -105,7 +105,11 @@ namespace Test.Shared.Compliance
             Nfs40Check.That(committed.Verifier.Span.SequenceEqual(written.Verifier.Span), "COMMIT decodes the same verifier as WRITE.");
             Nfs40Check.That(File.ReadAllText(server.HostPath("file.txt")).StartsWith("HELLO", StringComparison.Ordinal), "The write reached the host file.");
 
-            OpenNfsV40StateIdResult downgraded = await client.Files.DowngradeOpenV40Async(openState, seqid++, OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, cancellationToken).ConfigureAwait(false);
+            // RFC 7530 16.19.4: OPEN_DOWNGRADE returns to the bits of OPENs in effect, so the open-owner opens READ, DENY_NONE too.
+            OpenNfsV40OpenResult reopened = await client.Files.OpenExistingV40Async(rootHandle, clientId, "client-owner", "file.txt", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, seqid++, cancellationToken).ConfigureAwait(false);
+            Expect(reopened.Status, OpenNfsV40Status.Ok, "OPEN again by the same open-owner");
+            openState = reopened.StateId!;
+            OpenNfsV40StateIdResult downgraded = await client.Files.DowngradeOpenV40Async(fileHandle, openState, seqid++, OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, cancellationToken).ConfigureAwait(false);
             Expect(downgraded.Status, OpenNfsV40Status.Ok, "OPEN_DOWNGRADE");
             OpenNfsV40StateIdResult closed = await client.Files.CloseV40Async(fileHandle, downgraded.StateId!, seqid++, cancellationToken).ConfigureAwait(false);
             Expect(closed.Status, OpenNfsV40Status.Ok, "CLOSE");

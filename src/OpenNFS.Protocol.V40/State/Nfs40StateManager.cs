@@ -53,6 +53,7 @@ namespace OpenNFS.Protocol.V40.State
         private ulong _nextConfirmToken = 1UL;
         private ulong _nextStateToken = 1UL;
         private long _openStateRemovalGeneration;
+        private uint _stateEpoch;
 
         internal Nfs40StateManager(
             TimeSpan? leaseWindow = null,
@@ -93,6 +94,7 @@ namespace OpenNFS.Protocol.V40.State
             }
 
             _nextClientId = ((ulong)epoch << 32) | 1UL;
+            _stateEpoch = CreateStateEpoch(0U);
             OpenNfsServerInstrumentation.StateSources.Register(this);
         }
 
@@ -551,6 +553,10 @@ namespace OpenNFS.Protocol.V40.State
                 _lockStatesByToken.Clear();
                 _delegationStatesByToken.Clear();
 
+                // RFC 7530 9.1.4.4 and 13.1.5.6: stateids issued before the restart are now from an earlier server
+                // instance, so a new epoch makes them NFS4ERR_STALE_STATEID.
+                _stateEpoch = CreateStateEpoch(_stateEpoch);
+
                 foreach (ClientRecord client in _clientsById.Values)
                 {
                     client.DelegationStateKeys.Clear();
@@ -800,6 +806,7 @@ namespace OpenNFS.Protocol.V40.State
                     uint unionDeny = existingRecord.ShareDeny | shareDeny;
                     existingRecord.ShareAccess = unionAccess;
                     existingRecord.ShareDeny = unionDeny;
+                    existingRecord.OpenModes |= CreateOpenModeBit(shareAccess, shareDeny);
                     existingRecord.StateSequenceId++;
                     ownerRecord.NextExpectedSequenceId++;
                     clientRecord.LastRenewUtc = now;
@@ -991,7 +998,7 @@ namespace OpenNFS.Protocol.V40.State
                 stateRecord.CreateStateId());
         }
 
-        internal Nfs40OpenStateTransitionResult ConfirmOpen(stateid4? stateId, seqid4? sequenceId)
+        internal Nfs40OpenStateTransitionResult ConfirmOpen(stateid4? stateId, seqid4? sequenceId, string? fileKey = null)
         {
             if (sequenceId is null)
             {
@@ -1004,7 +1011,12 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
-                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord);
+                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord, fileKey);
+                if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+                {
+                    return new Nfs40OpenStateTransitionResult(ConsumeSequenceForOldStateIdUnlocked(stateId, sequenceId.Value));
+                }
+
                 if (lookupStatus != nfsstat4.NFS4_OK || stateRecord is null)
                 {
                     return new Nfs40OpenStateTransitionResult(lookupStatus);
@@ -1035,7 +1047,8 @@ namespace OpenNFS.Protocol.V40.State
             stateid4? stateId,
             seqid4? sequenceId,
             uint shareAccess,
-            uint shareDeny)
+            uint shareDeny,
+            string? fileKey = null)
         {
             if (sequenceId is null)
             {
@@ -1048,7 +1061,12 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
-                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord);
+                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord, fileKey);
+                if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+                {
+                    return new Nfs40OpenStateTransitionResult(ConsumeSequenceForOldStateIdUnlocked(stateId, sequenceId.Value));
+                }
+
                 if (lookupStatus != nfsstat4.NFS4_OK || stateRecord is null)
                 {
                     return new Nfs40OpenStateTransitionResult(lookupStatus);
@@ -1065,11 +1083,12 @@ namespace OpenNFS.Protocol.V40.State
                 }
 
                 // RFC 7530 section 9.1.7: NFS4ERR_INVAL is not one of the errors that leave the seqid unchanged, so the
-                // open-owner seqid advances with the client's.
+                // open-owner seqid advances with the client's. RFC 7530 16.19.4: the new bits must be exactly the union of
+                // the bits of some subset of the OPENs in effect, so a mode no OPEN asked for is NFS4ERR_INVAL.
+                uint remainingModes = SelectOpenModesWithin(stateRecord.OpenModes, shareAccess, shareDeny);
                 if (!IsValidShareAccess(shareAccess)
                     || !IsValidShareDeny(shareDeny)
-                    || (shareAccess & ~stateRecord.ShareAccess) != 0U
-                    || (shareDeny & ~stateRecord.ShareDeny) != 0U)
+                    || !UnionEquals(remainingModes, shareAccess, shareDeny))
                 {
                     stateRecord.Owner.NextExpectedSequenceId++;
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_INVAL);
@@ -1077,6 +1096,7 @@ namespace OpenNFS.Protocol.V40.State
 
                 stateRecord.ShareAccess = shareAccess;
                 stateRecord.ShareDeny = shareDeny;
+                stateRecord.OpenModes = remainingModes;
                 stateRecord.StateSequenceId++;
                 stateRecord.Owner.NextExpectedSequenceId++;
                 stateRecord.Owner.Client.LastRenewUtc = now;
@@ -1089,7 +1109,7 @@ namespace OpenNFS.Protocol.V40.State
             }
         }
 
-        internal Nfs40OpenStateTransitionResult CloseOpen(stateid4? stateId, seqid4? sequenceId)
+        internal Nfs40OpenStateTransitionResult CloseOpen(stateid4? stateId, seqid4? sequenceId, string? fileKey = null)
         {
             if (sequenceId is null)
             {
@@ -1102,7 +1122,12 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
-                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord);
+                nfsstat4 lookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? stateRecord, fileKey);
+                if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+                {
+                    return new Nfs40OpenStateTransitionResult(ConsumeSequenceForOldStateIdUnlocked(stateId, sequenceId.Value));
+                }
+
                 if (lookupStatus != nfsstat4.NFS4_OK || stateRecord is null)
                 {
                     return new Nfs40OpenStateTransitionResult(lookupStatus);
@@ -1373,7 +1398,30 @@ namespace OpenNFS.Protocol.V40.State
             return conflict ? nfsstat4.NFS4ERR_GRACE : nfsstat4.NFS4_OK;
         }
 
+        /// <summary>
+        /// Validates the stateid of a WRITE; see <see cref="ValidateIoState"/>.
+        /// </summary>
+        /// <param name="stateId">The stateid from the request.</param>
+        /// <param name="fileKey">The state key of the current file.</param>
+        /// <returns>NFS4_OK or the error for the request.</returns>
         internal nfsstat4 ValidateWriteState(stateid4? stateId, string fileKey)
+        {
+            return ValidateIoState(stateId, fileKey, write: true);
+        }
+
+        /// <summary>
+        /// Validates the stateid of a READ, a WRITE, or a SETATTR that sets the size (RFC 7530 9.1.4.4 to 9.1.4.6 and
+        /// 9.1.6). The anonymous stateid is refused with NFS4ERR_LOCKED when an open denies the access; the READ bypass
+        /// stateid is treated as anonymous for writes and lets a READ through. A stateid the server issued is checked for
+        /// staleness, existence, the current file, expiry and seqid, then for the access mode of its open (a WRITE needs
+        /// write access, NFS4ERR_OPENMODE otherwise; a READ on an open for write only is allowed, as 9.1.6 permits) and for
+        /// a share reservation of another open that denies the access (NFS4ERR_LOCKED).
+        /// </summary>
+        /// <param name="stateId">The stateid from the request.</param>
+        /// <param name="fileKey">The state key of the current file.</param>
+        /// <param name="write">True for WRITE and SETATTR of size, false for READ.</param>
+        /// <returns>NFS4_OK or the error for the request.</returns>
+        internal nfsstat4 ValidateIoState(stateid4? stateId, string fileKey, bool write)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
 
@@ -1383,40 +1431,90 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
-                nfsstat4 openLookupStatus = LookupOpenStateUnlocked(stateId, now, out OpenStateRecord? openState);
-                if (openLookupStatus == nfsstat4.NFS4_OK && openState is not null)
+                if (stateId?.other is { Length: 12 } other && IsSpecialOther(other))
                 {
-                    if (openState.RequiresConfirmation)
+                    bool anonymous = stateId.seqid == 0U && other[0] == 0;
+                    bool readBypass = stateId.seqid == uint.MaxValue && other[0] == byte.MaxValue;
+                    if (!anonymous && !readBypass)
                     {
                         return nfsstat4.NFS4ERR_BAD_STATEID;
                     }
 
-                    if (!NfsStateFileKeys.AreSame(openState.FileKey, fileKey))
+                    if (readBypass && !write)
                     {
-                        return nfsstat4.NFS4ERR_BAD_STATEID;
+                        return nfsstat4.NFS4_OK;
                     }
 
-                    return Writes(openState.ShareAccess)
-                        ? nfsstat4.NFS4_OK
-                        : nfsstat4.NFS4ERR_OPENMODE;
+                    return DeniedByShareReservationUnlocked(fileKey, null, write)
+                        ? nfsstat4.NFS4ERR_LOCKED
+                        : nfsstat4.NFS4_OK;
                 }
 
-                nfsstat4 lockLookupStatus = LookupLockStateUnlocked(stateId, now, out LockStateRecord? lockState);
-                if (lockLookupStatus != nfsstat4.NFS4_OK || lockState is null)
+                OpenStateRecord? openState = null;
+                nfsstat4 status = CheckStateIdOtherUnlocked(stateId, out string tokenKey);
+                if (status == nfsstat4.NFS4_OK)
                 {
-                    return openLookupStatus;
+                    if (_statesByToken.ContainsKey(tokenKey))
+                    {
+                        status = LookupOpenStateUnlocked(stateId, now, out openState, fileKey);
+                    }
+                    else if (_lockStatesByToken.ContainsKey(tokenKey))
+                    {
+                        status = LookupLockStateUnlocked(stateId, now, out LockStateRecord? lockState, fileKey);
+                        openState = lockState?.OpenState;
+                    }
+                    else if (_delegationStatesByToken.ContainsKey(tokenKey))
+                    {
+                        status = LookupDelegationStateUnlocked(stateId, now, out DelegationStateRecord? delegationState, fileKey);
+                        openState = delegationState?.OpenState;
+                    }
+                    else
+                    {
+                        status = nfsstat4.NFS4ERR_BAD_STATEID;
+                    }
                 }
 
-                if (!lockState.HasActiveLocks
-                    || !NfsStateFileKeys.AreSame(lockState.FileKey, fileKey))
+                if (status != nfsstat4.NFS4_OK || openState is null)
+                {
+                    return status == nfsstat4.NFS4_OK ? nfsstat4.NFS4ERR_BAD_STATEID : status;
+                }
+
+                if (openState.RequiresConfirmation)
                 {
                     return nfsstat4.NFS4ERR_BAD_STATEID;
                 }
 
-                return Writes(lockState.OpenState.ShareAccess)
-                    ? nfsstat4.NFS4_OK
-                    : nfsstat4.NFS4ERR_OPENMODE;
+                if (write && !Writes(openState.ShareAccess))
+                {
+                    return nfsstat4.NFS4ERR_OPENMODE;
+                }
+
+                return DeniedByShareReservationUnlocked(fileKey, openState, write)
+                    ? nfsstat4.NFS4ERR_LOCKED
+                    : nfsstat4.NFS4_OK;
             }
+        }
+
+        /// <summary>
+        /// RFC 7530 9.1.6: whether an open of the file other than <paramref name="requestingOpen"/> denies the access.
+        /// </summary>
+        private bool DeniedByShareReservationUnlocked(string fileKey, OpenStateRecord? requestingOpen, bool write)
+        {
+            foreach (OpenStateRecord existingState in _statesByToken.Values)
+            {
+                if (ReferenceEquals(existingState, requestingOpen)
+                    || !NfsStateFileKeys.AreSame(existingState.FileKey, fileKey))
+                {
+                    continue;
+                }
+
+                if (write ? DeniesWrite(existingState.ShareDeny) : DeniesRead(existingState.ShareDeny))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal async Task<nfsstat4> ValidateLockTestAsync(clientid4? clientId, byte[] ownerBytes, CancellationToken cancellationToken)
@@ -1552,6 +1650,11 @@ namespace OpenNFS.Protocol.V40.State
                 CleanupExpiredClientsUnlocked(now);
                 bool graceActive = IsGracePeriodActiveUnlocked(now);
                 nfsstat4 lookupStatus = LookupLockStateUnlocked(lockStateId, now, out LockStateRecord? lockState);
+                if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+                {
+                    return new Nfs40LockPreparationResult(ConsumeSequenceForOldStateIdUnlocked(lockStateId, lockSequenceId.Value));
+                }
+
                 if (lookupStatus != nfsstat4.NFS4_OK || lockState is null)
                 {
                     return new Nfs40LockPreparationResult(lookupStatus);
@@ -1609,6 +1712,11 @@ namespace OpenNFS.Protocol.V40.State
                 CleanupExpiredClientsUnlocked(now);
 
                 nfsstat4 lookupStatus = LookupLockStateUnlocked(lockStateId, now, out LockStateRecord? lockState);
+                if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+                {
+                    return new Nfs40LockPreparationResult(ConsumeSequenceForOldStateIdUnlocked(lockStateId, lockSequenceId.Value));
+                }
+
                 if (lookupStatus != nfsstat4.NFS4_OK || lockState is null)
                 {
                     return new Nfs40LockPreparationResult(lookupStatus);
@@ -1811,6 +1919,51 @@ namespace OpenNFS.Protocol.V40.State
             }
         }
 
+        /// <summary>
+        /// The bit that stands for one OPEN's share_access and share_deny pair in <see cref="OpenStateRecord.OpenModes"/>.
+        /// </summary>
+        /// <param name="shareAccess">The share_access bits.</param>
+        /// <param name="shareDeny">The share_deny bits.</param>
+        /// <returns>The bit.</returns>
+        internal static uint CreateOpenModeBit(uint shareAccess, uint shareDeny)
+        {
+            return 1U << (int)((shareAccess & 3U) | ((shareDeny & 3U) << 2));
+        }
+
+        private static uint SelectOpenModesWithin(uint openModes, uint shareAccess, uint shareDeny)
+        {
+            uint selected = 0U;
+            for (int bit = 0; bit < 16; bit++)
+            {
+                uint modeAccess = (uint)bit & 3U;
+                uint modeDeny = ((uint)bit >> 2) & 3U;
+                if ((openModes & (1U << bit)) != 0U
+                    && (modeAccess & ~shareAccess) == 0U
+                    && (modeDeny & ~shareDeny) == 0U)
+                {
+                    selected |= 1U << bit;
+                }
+            }
+
+            return selected;
+        }
+
+        private static bool UnionEquals(uint openModes, uint shareAccess, uint shareDeny)
+        {
+            uint unionAccess = 0U;
+            uint unionDeny = 0U;
+            for (int bit = 0; bit < 16; bit++)
+            {
+                if ((openModes & (1U << bit)) != 0U)
+                {
+                    unionAccess |= (uint)bit & 3U;
+                    unionDeny |= ((uint)bit >> 2) & 3U;
+                }
+            }
+
+            return openModes != 0U && unionAccess == shareAccess && unionDeny == shareDeny;
+        }
+
         internal static bool IsValidShareAccess(uint shareAccess)
         {
             return shareAccess is 1U or 2U or 3U;
@@ -1870,12 +2023,29 @@ namespace OpenNFS.Protocol.V40.State
             return verifier;
         }
 
-        private static byte[] CreateStateTokenUnlocked(ulong token)
+        /// <summary>
+        /// RFC 7530 9.1.4.4 and 13.1.5.6: the first four bytes of every stateid "other" field carry the epoch of the
+        /// server instance that issued it, so a stateid from an earlier instance is recognised as NFS4ERR_STALE_STATEID.
+        /// The rest is a counter and random bytes.
+        /// </summary>
+        private byte[] CreateStateTokenUnlocked(ulong token)
         {
             byte[] stateToken = new byte[12];
-            BinaryPrimitives.WriteUInt64BigEndian(stateToken.AsSpan(0, 8), token);
+            BinaryPrimitives.WriteUInt32BigEndian(stateToken.AsSpan(0, 4), _stateEpoch);
+            BinaryPrimitives.WriteUInt32BigEndian(stateToken.AsSpan(4, 4), unchecked((uint)token));
             RandomNumberGenerator.Fill(stateToken.AsSpan(8, 4));
             return stateToken;
+        }
+
+        /// <summary>
+        /// Picks the stateid epoch of a server instance: its start time in seconds since 1970, and always later than the
+        /// epoch before it, so a stateid carrying an earlier epoch comes from an earlier instance (RFC 7530 13.1.5.6).
+        /// </summary>
+        private static uint CreateStateEpoch(uint previous)
+        {
+            long seconds = Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 2L, (long)uint.MaxValue - 1L);
+            uint epoch = Math.Max((uint)seconds, previous + 1U);
+            return epoch == uint.MaxValue ? uint.MaxValue - 1U : epoch;
         }
 
         private string CreateOpenStoreKey(string tokenKey)
@@ -2181,13 +2351,10 @@ namespace OpenNFS.Protocol.V40.State
             uint requestedAccess,
             uint requestedDeny)
         {
+            // RFC 7530 9.9: share reservations are checked "with no exception for an existing OPEN for the same
+            // open-owner", so an upgrade that asks for access its own open denies is refused too.
             foreach (OpenStateRecord existingState in _statesByToken.Values)
             {
-                if (ReferenceEquals(existingState.Owner, requestingOwner))
-                {
-                    continue;
-                }
-
                 if (!NfsStateFileKeys.AreSame(existingState.FileKey, fileKey))
                 {
                     continue;
@@ -2403,6 +2570,11 @@ namespace OpenNFS.Protocol.V40.State
         {
             clientRecord = null;
             nfsstat4 lookupStatus = LookupOpenStateUnlocked(openStateId, now, out openState);
+            if (lookupStatus == nfsstat4.NFS4ERR_OLD_STATEID)
+            {
+                return ConsumeSequenceForOldStateIdUnlocked(openStateId, openSequenceId);
+            }
+
             if (lookupStatus != nfsstat4.NFS4_OK || openState is null)
             {
                 return lookupStatus;
@@ -2518,25 +2690,110 @@ namespace OpenNFS.Protocol.V40.State
             return nfsstat4.NFS4_OK;
         }
 
-        private nfsstat4 LookupOpenStateUnlocked(
-            stateid4? stateId,
-            DateTimeOffset now,
-            out OpenStateRecord? stateRecord)
+        /// <summary>
+        /// RFC 7530 9.1.4.3 and 9.1.4.4: checks the "other" field of a stateid an operation needs to be one this server
+        /// issued. A special stateid (all zeros or all ones) is NFS4ERR_BAD_STATEID where a real stateid is required, and
+        /// a stateid whose epoch is not this instance's is NFS4ERR_STALE_STATEID.
+        /// </summary>
+        private nfsstat4 CheckStateIdOtherUnlocked(stateid4? stateId, out string tokenKey)
         {
-            stateRecord = null;
-
-            if (stateId?.other is not { Length: 12 } tokenBytes)
+            tokenKey = string.Empty;
+            if (stateId?.other is not { Length: 12 } tokenBytes || IsSpecialOther(tokenBytes))
             {
                 return nfsstat4.NFS4ERR_BAD_STATEID;
             }
 
-            string tokenKey = Convert.ToHexString(tokenBytes);
+            uint epoch = BinaryPrimitives.ReadUInt32BigEndian(tokenBytes);
+            if (epoch != _stateEpoch)
+            {
+                // RFC 7530 13.1.5.6 and 13.1.5.2: an earlier epoch is an earlier server instance; a later one was never
+                // issued by any instance.
+                return epoch < _stateEpoch ? nfsstat4.NFS4ERR_STALE_STATEID : nfsstat4.NFS4ERR_BAD_STATEID;
+            }
+
+            tokenKey = Convert.ToHexString(tokenBytes);
+            return nfsstat4.NFS4_OK;
+        }
+
+        /// <summary>
+        /// RFC 7530 9.1.4.4 with the wraparound comparison of 9.1.3: a seqid later than the current one is
+        /// NFS4ERR_BAD_STATEID, an earlier one NFS4ERR_OLD_STATEID.
+        /// </summary>
+        /// <summary>
+        /// RFC 7530 9.1.7: NFS4ERR_OLD_STATEID is not one of the errors after which the client keeps its seqid, so a
+        /// seqid-bearing request whose stateid is older than the current one still consumes the open-owner or lock-owner
+        /// seqid. A wrong seqid is NFS4ERR_BAD_SEQID first.
+        /// </summary>
+        private nfsstat4 ConsumeSequenceForOldStateIdUnlocked(stateid4? stateId, uint sequenceId)
+        {
+            string tokenKey = Convert.ToHexString(stateId!.other!);
+            if (_statesByToken.TryGetValue(tokenKey, out OpenStateRecord? openState))
+            {
+                if (sequenceId != openState.Owner.NextExpectedSequenceId)
+                {
+                    return nfsstat4.NFS4ERR_BAD_SEQID;
+                }
+
+                openState.Owner.NextExpectedSequenceId++;
+            }
+            else if (_lockStatesByToken.TryGetValue(tokenKey, out LockStateRecord? lockState))
+            {
+                if (sequenceId != lockState.Owner.NextExpectedSequenceId)
+                {
+                    return nfsstat4.NFS4ERR_BAD_SEQID;
+                }
+
+                lockState.Owner.NextExpectedSequenceId++;
+            }
+
+            return nfsstat4.NFS4ERR_OLD_STATEID;
+        }
+
+        private static nfsstat4 CompareStateSequenceId(uint presented, uint current)
+        {
+            int distance = unchecked((int)(presented - current));
+            if (distance == 0)
+            {
+                return nfsstat4.NFS4_OK;
+            }
+
+            return distance < 0 ? nfsstat4.NFS4ERR_OLD_STATEID : nfsstat4.NFS4ERR_BAD_STATEID;
+        }
+
+        private static bool IsSpecialOther(byte[] other)
+        {
+            bool allZeros = true;
+            bool allOnes = true;
+            for (int index = 0; index < other.Length; index++)
+            {
+                allZeros &= other[index] == 0;
+                allOnes &= other[index] == byte.MaxValue;
+            }
+
+            return allZeros || allOnes;
+        }
+
+        private nfsstat4 LookupOpenStateUnlocked(
+            stateid4? stateId,
+            DateTimeOffset now,
+            out OpenStateRecord? stateRecord,
+            string? fileKey = null)
+        {
+            stateRecord = null;
+
+            nfsstat4 otherStatus = CheckStateIdOtherUnlocked(stateId, out string tokenKey);
+            if (otherStatus != nfsstat4.NFS4_OK)
+            {
+                return otherStatus;
+            }
+
             if (!_statesByToken.TryGetValue(tokenKey, out stateRecord))
             {
                 return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
-            if (!BytesEqual(stateRecord.Token, tokenBytes))
+            if (!BytesEqual(stateRecord.Token, stateId!.other!)
+                || (fileKey is not null && !NfsStateFileKeys.AreSame(stateRecord.FileKey, fileKey)))
             {
                 stateRecord = null;
                 return nfsstat4.NFS4ERR_BAD_STATEID;
@@ -2556,10 +2813,11 @@ namespace OpenNFS.Protocol.V40.State
                 return nfsstat4.NFS4ERR_STALE_CLIENTID;
             }
 
-            if (stateId.seqid != stateRecord.StateSequenceId)
+            nfsstat4 sequenceStatus = CompareStateSequenceId(stateId.seqid, stateRecord.StateSequenceId);
+            if (sequenceStatus != nfsstat4.NFS4_OK)
             {
                 stateRecord = null;
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return sequenceStatus;
             }
 
             return nfsstat4.NFS4_OK;
@@ -2568,22 +2826,24 @@ namespace OpenNFS.Protocol.V40.State
         private nfsstat4 LookupLockStateUnlocked(
             stateid4? stateId,
             DateTimeOffset now,
-            out LockStateRecord? stateRecord)
+            out LockStateRecord? stateRecord,
+            string? fileKey = null)
         {
             stateRecord = null;
 
-            if (stateId?.other is not { Length: 12 } tokenBytes)
+            nfsstat4 otherStatus = CheckStateIdOtherUnlocked(stateId, out string tokenKey);
+            if (otherStatus != nfsstat4.NFS4_OK)
             {
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return otherStatus;
             }
 
-            string tokenKey = Convert.ToHexString(tokenBytes);
             if (!_lockStatesByToken.TryGetValue(tokenKey, out stateRecord))
             {
                 return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
-            if (!BytesEqual(stateRecord.Token, tokenBytes))
+            if (!BytesEqual(stateRecord.Token, stateId!.other!)
+                || (fileKey is not null && !NfsStateFileKeys.AreSame(stateRecord.FileKey, fileKey)))
             {
                 stateRecord = null;
                 return nfsstat4.NFS4ERR_BAD_STATEID;
@@ -2603,10 +2863,11 @@ namespace OpenNFS.Protocol.V40.State
                 return nfsstat4.NFS4ERR_STALE_CLIENTID;
             }
 
-            if (stateId.seqid != stateRecord.StateSequenceId)
+            nfsstat4 sequenceStatus = CompareStateSequenceId(stateId.seqid, stateRecord.StateSequenceId);
+            if (sequenceStatus != nfsstat4.NFS4_OK)
             {
                 stateRecord = null;
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return sequenceStatus;
             }
 
             return nfsstat4.NFS4_OK;
@@ -2615,22 +2876,24 @@ namespace OpenNFS.Protocol.V40.State
         private nfsstat4 LookupDelegationStateUnlocked(
             stateid4? stateId,
             DateTimeOffset now,
-            out DelegationStateRecord? stateRecord)
+            out DelegationStateRecord? stateRecord,
+            string? fileKey = null)
         {
             stateRecord = null;
 
-            if (stateId?.other is not { Length: 12 } tokenBytes)
+            nfsstat4 otherStatus = CheckStateIdOtherUnlocked(stateId, out string tokenKey);
+            if (otherStatus != nfsstat4.NFS4_OK)
             {
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return otherStatus;
             }
 
-            string tokenKey = Convert.ToHexString(tokenBytes);
             if (!_delegationStatesByToken.TryGetValue(tokenKey, out stateRecord))
             {
                 return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
-            if (!BytesEqual(stateRecord.Token, tokenBytes))
+            if (!BytesEqual(stateRecord.Token, stateId!.other!)
+                || (fileKey is not null && !NfsStateFileKeys.AreSame(stateRecord.FileKey, fileKey)))
             {
                 stateRecord = null;
                 return nfsstat4.NFS4ERR_BAD_STATEID;
@@ -2650,10 +2913,11 @@ namespace OpenNFS.Protocol.V40.State
                 return nfsstat4.NFS4ERR_STALE_CLIENTID;
             }
 
-            if (stateId.seqid != stateRecord.StateSequenceId)
+            nfsstat4 sequenceStatus = CompareStateSequenceId(stateId.seqid, stateRecord.StateSequenceId);
+            if (sequenceStatus != nfsstat4.NFS4_OK)
             {
                 stateRecord = null;
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return sequenceStatus;
             }
 
             return nfsstat4.NFS4_OK;

@@ -743,7 +743,7 @@ namespace OpenNFS.Client.Apis
                 CreateOpenConfirmV40Request(openStateId, sequenceId),
                 "NFSv4.0 OPEN_CONFIRM",
                 OpenNfsTransportPipelineIdempotency.NonIdempotent,
-                ReadConfirmOpenV40Result,
+                reply => WithFileHandle(ReadConfirmOpenV40Result(reply), openStateId.FileHandle),
                 cancellationToken);
         }
 
@@ -761,7 +761,7 @@ namespace OpenNFS.Client.Apis
                 CreateOpenConfirmV40Request(fileHandle, openStateId, sequenceId),
                 "NFSv4.0 OPEN_CONFIRM",
                 OpenNfsTransportPipelineIdempotency.NonIdempotent,
-                ReadConfirmOpenV40Result,
+                reply => WithFileHandle(ReadConfirmOpenV40Result(reply), fileHandle),
                 cancellationToken);
         }
 
@@ -813,7 +813,34 @@ namespace OpenNFS.Client.Apis
                 CreateOpenDowngradeV40Request(openStateId, sequenceId, shareAccess, shareDeny),
                 "NFSv4.0 OPEN_DOWNGRADE",
                 OpenNfsTransportPipelineIdempotency.NonIdempotent,
-                ReadDowngradeOpenV40Result,
+                reply => WithFileHandle(ReadDowngradeOpenV40Result(reply), openStateId.FileHandle),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Executes an NFSv4.0 <c>PUTFH</c> + <c>OPEN_DOWNGRADE</c> request and decodes the typed result.
+        /// RFC 7530 16.19.4 requires the current filehandle to be the file of the open.
+        /// </summary>
+        /// <param name="fileHandle">The filehandle of the opened file.</param>
+        /// <param name="openStateId">The open stateid.</param>
+        /// <param name="sequenceId">The open-owner seqid.</param>
+        /// <param name="shareAccess">The new share_access bits.</param>
+        /// <param name="shareDeny">The new share_deny bits.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The typed result.</returns>
+        public Task<OpenNfsV40StateIdResult> DowngradeOpenV40Async(
+            byte[] fileHandle,
+            OpenNfsV40StateId openStateId,
+            uint sequenceId,
+            OpenNfsV40ShareAccess shareAccess,
+            OpenNfsV40ShareDeny shareDeny,
+            CancellationToken cancellationToken)
+        {
+            return _client.ExecuteCompoundAsync(
+                CreateOpenDowngradeV40Request(fileHandle, openStateId, sequenceId, shareAccess, shareDeny),
+                "NFSv4.0 OPEN_DOWNGRADE",
+                OpenNfsTransportPipelineIdempotency.NonIdempotent,
+                reply => WithFileHandle(ReadDowngradeOpenV40Result(reply), fileHandle),
                 cancellationToken);
         }
 
@@ -829,6 +856,29 @@ namespace OpenNFS.Client.Apis
         {
             return _client.PrepareCompoundAsync(
                 CreateOpenDowngradeV40Request(openStateId, sequenceId, shareAccess, shareDeny),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Prepares an NFSv4.0 grouped <c>PUTFH</c> + <c>OPEN_DOWNGRADE</c> COMPOUND plan.
+        /// </summary>
+        /// <param name="fileHandle">The filehandle of the opened file.</param>
+        /// <param name="openStateId">The open stateid.</param>
+        /// <param name="sequenceId">The open-owner seqid.</param>
+        /// <param name="shareAccess">The new share_access bits.</param>
+        /// <param name="shareDeny">The new share_deny bits.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The plan.</returns>
+        public Task<OpenNfsCompoundPlan> PrepareDowngradeOpenV40Async(
+            byte[] fileHandle,
+            OpenNfsV40StateId openStateId,
+            uint sequenceId,
+            OpenNfsV40ShareAccess shareAccess,
+            OpenNfsV40ShareDeny shareDeny,
+            CancellationToken cancellationToken)
+        {
+            return _client.PrepareCompoundAsync(
+                CreateOpenDowngradeV40Request(fileHandle, openStateId, sequenceId, shareAccess, shareDeny),
                 cancellationToken);
         }
 
@@ -852,7 +902,7 @@ namespace OpenNFS.Client.Apis
                 CreateCloseV40Request(openStateId, sequenceId),
                 "NFSv4.0 CLOSE",
                 OpenNfsTransportPipelineIdempotency.NonIdempotent,
-                ReadCloseV40Result,
+                reply => WithFileHandle(ReadCloseV40Result(reply), openStateId.FileHandle),
                 cancellationToken);
         }
 
@@ -870,7 +920,7 @@ namespace OpenNFS.Client.Apis
                 CreateCloseV40Request(fileHandle, openStateId, sequenceId),
                 "NFSv4.0 CLOSE",
                 OpenNfsTransportPipelineIdempotency.NonIdempotent,
-                ReadCloseV40Result,
+                reply => WithFileHandle(ReadCloseV40Result(reply), fileHandle),
                 cancellationToken);
         }
 
@@ -1508,6 +1558,12 @@ namespace OpenNFS.Client.Apis
 
         private static OpenNfsCompoundRequest CreateOpenConfirmV40Request(OpenNfsV40StateId openStateId, uint sequenceId)
         {
+            ArgumentNullException.ThrowIfNull(openStateId);
+            if (openStateId.FileHandle.Length > 0)
+            {
+                return CreateOpenConfirmV40Request(openStateId.FileHandle.ToArray(), openStateId, sequenceId);
+            }
+
             return new OpenNfsCompoundRequest(
                 OpenNfsProtocolVersion.Nfs40,
                 "open-confirm",
@@ -1552,6 +1608,12 @@ namespace OpenNFS.Client.Apis
             OpenNfsV40ShareAccess shareAccess,
             OpenNfsV40ShareDeny shareDeny)
         {
+            ArgumentNullException.ThrowIfNull(openStateId);
+            if (openStateId.FileHandle.Length > 0)
+            {
+                return CreateOpenDowngradeV40Request(openStateId.FileHandle.ToArray(), openStateId, sequenceId, shareAccess, shareDeny);
+            }
+
             return new OpenNfsCompoundRequest(
                 OpenNfsProtocolVersion.Nfs40,
                 "open-downgrade",
@@ -1570,8 +1632,56 @@ namespace OpenNFS.Client.Apis
                 });
         }
 
+        private static OpenNfsCompoundRequest CreateOpenDowngradeV40Request(
+            byte[] fileHandle,
+            OpenNfsV40StateId openStateId,
+            uint sequenceId,
+            OpenNfsV40ShareAccess shareAccess,
+            OpenNfsV40ShareDeny shareDeny)
+        {
+            return new OpenNfsCompoundRequest(
+                OpenNfsProtocolVersion.Nfs40,
+                "open-downgrade",
+                new OpenNfsCompoundOperation[]
+                {
+                    CreatePutFileHandleOperation(fileHandle, nameof(fileHandle)),
+                    new OpenNfsCompoundOperation(
+                        (uint)nfs_opnum4.OP_OPEN_DOWNGRADE,
+                        EncodeV40Payload(
+                            new OPEN_DOWNGRADE4args
+                            {
+                                open_stateid = CreateStateId(openStateId, nameof(openStateId)),
+                                seqid = CreateSequenceId(sequenceId, nameof(sequenceId)),
+                                share_access = (uint)shareAccess,
+                                share_deny = (uint)shareDeny,
+                            }.WriteTo)),
+                });
+        }
+
+        /// <summary>
+        /// Carries the filehandle a state operation was sent for into the stateid it returned, so later calls without a
+        /// filehandle can still send <c>PUTFH</c>.
+        /// </summary>
+        private static OpenNfsV40StateIdResult WithFileHandle(OpenNfsV40StateIdResult result, ReadOnlyMemory<byte> fileHandle)
+        {
+            if (result.StateId is null || fileHandle.Length == 0 || result.StateId.FileHandle.Length != 0)
+            {
+                return result;
+            }
+
+            return new OpenNfsV40StateIdResult(
+                result.Status,
+                new OpenNfsV40StateId(result.StateId.SequenceId, result.StateId.Other, fileHandle));
+        }
+
         private static OpenNfsCompoundRequest CreateCloseV40Request(OpenNfsV40StateId openStateId, uint sequenceId)
         {
+            ArgumentNullException.ThrowIfNull(openStateId);
+            if (openStateId.FileHandle.Length > 0)
+            {
+                return CreateCloseV40Request(openStateId.FileHandle.ToArray(), openStateId, sequenceId);
+            }
+
             return new OpenNfsCompoundRequest(
                 OpenNfsProtocolVersion.Nfs40,
                 "close",

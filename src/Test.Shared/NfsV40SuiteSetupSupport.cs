@@ -214,6 +214,12 @@ namespace Test.Shared
                         0U,
                         new[]
                         {
+                            CreatePutFileHandleArgop(docsHandle),
+                            new nfs_argop4
+                            {
+                                argop = nfs_opnum4.OP_LOOKUP,
+                                oplookup = CreateLookupArguments("notes.txt"),
+                            },
                             new nfs_argop4
                             {
                                 argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -225,7 +231,7 @@ namespace Test.Shared
                             },
                         }),
                     cancellationToken).ConfigureAwait(false));
-            stateid4 confirmedStateId = openConfirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+            stateid4 confirmedStateId = openConfirmResult.resarray?[2].opopen_confirm?.resok4?.open_stateid
                 ?? throw new InvalidOperationException("Expected OPEN_CONFIRM to return the confirmed stateid for the lock setup flow.");
 
             if (openConfirmResult.status != nfsstat4.NFS4_OK || confirmedStateId.seqid != 2U)

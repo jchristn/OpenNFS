@@ -22,8 +22,8 @@ namespace Test.Shared.Compliance
                 Server("ReadPositive", "RFC 7530 16.23: READ returns the data and eof, with an open stateid, the anonymous stateid and the READ bypass stateid; a read at or past the end returns no data and eof", Names("READ"), Names(), ReadPositiveAsync),
                 Server("ReadErrors", "RFC 7530 16.23: READ errors ISDIR on a directory, INVAL on another non-file, OPENMODE (write-only open) and NOFILEHANDLE", Names("READ"), Names("READ:NFS4ERR_ISDIR", "READ:NFS4ERR_INVAL", "READ:NFS4ERR_OPENMODE", "READ:NFS4ERR_NOFILEHANDLE"), ReadErrorsAsync),
                 Server("WritePositive", "RFC 7530 16.36: WRITE stores the data, returns count, committed at least as stable as asked and a verifier that COMMIT repeats", Names("WRITE", "COMMIT"), Names(), WritePositiveAsync),
-                ServerRaw("ReadUnknownStateId", "RFC 7530 9.1.4 and 16.23: READ with a stateid the server never issued is NFS4ERR_BAD_STATEID, and with an older seqid NFS4ERR_OLD_STATEID; SETATTR of size likewise", Names("READ", "SETATTR"), Names("READ:NFS4ERR_BAD_STATEID", "READ:NFS4ERR_OLD_STATEID", "SETATTR:NFS4ERR_BAD_STATEID"), cancellationToken => WithServerAsync(ReadUnknownStateIdAsync, cancellationToken), KnownViolations.ReadUnknownStateId),
-                ServerRaw("WriteAnonymousStateId", "RFC 7530 9.1.4.3: WRITE with the anonymous stateid succeeds when no share reservation or lock conflicts", Names("WRITE"), Names(), cancellationToken => WithServerAsync(WriteAnonymousStateIdAsync, cancellationToken), KnownViolations.WriteAnonymousStateId),
+                ServerRaw("ReadUnknownStateId", "RFC 7530 9.1.4 and 16.23: READ with a stateid the server never issued is NFS4ERR_BAD_STATEID, and with an older seqid NFS4ERR_OLD_STATEID; SETATTR of size likewise", Names("READ", "SETATTR"), Names("READ:NFS4ERR_BAD_STATEID", "READ:NFS4ERR_OLD_STATEID", "SETATTR:NFS4ERR_BAD_STATEID"), cancellationToken => WithServerAsync(ReadUnknownStateIdAsync, cancellationToken)),
+                ServerRaw("WriteAnonymousStateId", "RFC 7530 9.1.4.3: WRITE with the anonymous stateid succeeds when no share reservation or lock conflicts", Names("WRITE"), Names(), cancellationToken => WithServerAsync(WriteAnonymousStateIdAsync, cancellationToken)),
                 Server("WriteErrors", "RFC 7530 16.36: WRITE errors ISDIR, BAD_STATEID, OPENMODE (read-only open), ROFS and NOFILEHANDLE", Names("WRITE"), Names("WRITE:NFS4ERR_ISDIR", "WRITE:NFS4ERR_BAD_STATEID", "WRITE:NFS4ERR_OPENMODE", "WRITE:NFS4ERR_ROFS", "WRITE:NFS4ERR_NOFILEHANDLE"), WriteErrorsAsync),
                 Server("CommitErrors", "RFC 7530 16.3: COMMIT errors ISDIR on a directory, SYMLINK or INVAL on a symbolic link, and NOFILEHANDLE", Names("COMMIT"), Names("COMMIT:NFS4ERR_ISDIR", "COMMIT:NFS4ERR_NOFILEHANDLE"), CommitErrorsAsync),
             };
@@ -102,10 +102,13 @@ namespace Test.Shared.Compliance
 
         private static async Task ReadUnknownStateIdAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
         {
-            stateid4 bogus = new stateid4 { seqid = 1U, other = new byte[] { 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7 } };
+            Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "old-read-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
+            stateid4 bogus = Nfs40OpenComplianceCases.Unissued(opened.StateId, 7);
             Nfs40Check.Fails(await client.SendAtAsync("file.txt", cancellationToken, Nfs40Ops.Read(bogus, 0UL, 10U)).ConfigureAwait(false), nfs_opnum4.OP_READ, nfsstat4.NFS4ERR_BAD_STATEID, "READ with a stateid the server never issued");
             Nfs40Check.Fails(await client.SendAtAsync("file.txt", cancellationToken, Nfs40Ops.SetAttr(bogus, Nfs40Ops.SizeAttribute(1UL))).ConfigureAwait(false), nfs_opnum4.OP_SETATTR, nfsstat4.NFS4ERR_BAD_STATEID, "SETATTR size with a stateid the server never issued");
-            Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "old-read-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
+            stateid4 earlierInstance = new stateid4 { seqid = 1U, other = new byte[] { 0, 0, 0, 1, 7, 7, 7, 7, 7, 7, 7, 7 } };
+            Nfs40Check.Fails(await client.SendAtAsync("file.txt", cancellationToken, Nfs40Ops.Read(earlierInstance, 0UL, 10U)).ConfigureAwait(false), nfs_opnum4.OP_READ, nfsstat4.NFS4ERR_STALE_STATEID, "READ with a stateid of an earlier server instance (RFC 7530 13.1.5.6)");
+            await client.ReopenAsync(opened, string.Empty, "file.txt", "old-read-owner", Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, cancellationToken).ConfigureAwait(false);
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.OpenDowngrade(opened.StateId, opened.NextSeqid, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone)).ConfigureAwait(false), "OPEN_DOWNGRADE");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Read(opened.StateId, 0UL, 10U)).ConfigureAwait(false), nfs_opnum4.OP_READ, nfsstat4.NFS4ERR_OLD_STATEID, "READ with the stateid seqid before OPEN_DOWNGRADE");
         }
@@ -120,9 +123,9 @@ namespace Test.Shared.Compliance
         {
             byte[] data = new byte[] { 1, 2, 3 };
             Nfs40Check.Fails(await client.SendAtAsync("sub", cancellationToken, Nfs40Ops.Write(Nfs40Ops.AnonymousStateId, 0UL, stable_how4.FILE_SYNC4, data)).ConfigureAwait(false), nfs_opnum4.OP_WRITE, nfsstat4.NFS4ERR_ISDIR, "WRITE to a directory");
-            stateid4 bogus = new stateid4 { seqid = 1U, other = new byte[] { 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5 } };
-            Nfs40Check.Fails(await client.SendAtAsync("file.txt", cancellationToken, Nfs40Ops.Write(bogus, 0UL, stable_how4.FILE_SYNC4, data)).ConfigureAwait(false), nfs_opnum4.OP_WRITE, nfsstat4.NFS4ERR_BAD_STATEID, "WRITE with a stateid the server never issued");
             Nfs40OpenedFile readOnlyOpen = await client.OpenAsync(string.Empty, "file.txt", "read-only-owner", 0U, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
+            stateid4 bogus = Nfs40OpenComplianceCases.Unissued(readOnlyOpen.StateId, 5);
+            Nfs40Check.Fails(await client.SendAtAsync("file.txt", cancellationToken, Nfs40Ops.Write(bogus, 0UL, stable_how4.FILE_SYNC4, data)).ConfigureAwait(false), nfs_opnum4.OP_WRITE, nfsstat4.NFS4ERR_BAD_STATEID, "WRITE with a stateid the server never issued");
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(readOnlyOpen.Handle), Nfs40Ops.Write(readOnlyOpen.StateId, 0UL, stable_how4.FILE_SYNC4, data)).ConfigureAwait(false), nfs_opnum4.OP_WRITE, nfsstat4.NFS4ERR_OPENMODE, "WRITE with an open for READ only");
             byte[] readOnly = await server.GetReadOnlyRootHandleAsync(cancellationToken).ConfigureAwait(false);
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(readOnly), Nfs40Ops.Lookup("readme.txt"), Nfs40Ops.Write(Nfs40Ops.AnonymousStateId, 0UL, stable_how4.FILE_SYNC4, data)).ConfigureAwait(false), nfs_opnum4.OP_WRITE, nfsstat4.NFS4ERR_ROFS, "WRITE in a read-only export");

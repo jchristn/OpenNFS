@@ -51,7 +51,7 @@ namespace OpenNFS.Server.Internal.State
                         if (request.Operation == NfsLockOperation.Lock)
                         {
                             Remove(locks, ownerKey, start, end);
-                            locks.Add(new ServerArbitratedHeldLock(ownerKey, request.Owner, start, end, request.Exclusive));
+                            AddMerged(locks, new ServerArbitratedHeldLock(ownerKey, request.Owner, start, end, request.Exclusive));
                         }
 
                         break;
@@ -77,6 +77,30 @@ namespace OpenNFS.Server.Internal.State
             }
 
             return range.Offset + range.Length;
+        }
+
+        /// <summary>
+        /// Adds the lock and, as POSIX fcntl does, merges it with the owner's locks of the same type that touch it, so a
+        /// LOCKT or a denied LOCK reports the whole range the owner holds (RFC 7530 16.10.4, 16.11).
+        /// </summary>
+        private static void AddMerged(List<ServerArbitratedHeldLock> locks, ServerArbitratedHeldLock added)
+        {
+            ulong start = added.Start;
+            ulong end = added.End;
+            for (int index = locks.Count - 1; index >= 0; index--)
+            {
+                ServerArbitratedHeldLock held = locks[index];
+                if (held.OwnerKey != added.OwnerKey || held.Exclusive != added.Exclusive || held.End < start || end < held.Start)
+                {
+                    continue;
+                }
+
+                locks.RemoveAt(index);
+                start = Math.Min(start, held.Start);
+                end = Math.Max(end, held.End);
+            }
+
+            locks.Add(new ServerArbitratedHeldLock(added.OwnerKey, added.Owner, start, end, added.Exclusive));
         }
 
         private static void Remove(List<ServerArbitratedHeldLock> locks, string ownerKey, ulong start, ulong end)
