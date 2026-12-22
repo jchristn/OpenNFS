@@ -124,7 +124,16 @@ namespace OpenNFS.Protocol.V40.Compound
             }
         }
 
-        internal async Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        internal Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(arguments, null, nfsstat4.NFS4_OK, cancellationToken);
+        }
+
+        /// <summary>
+        /// Executes the decoded operations; when every one succeeds and decoding stopped at <paramref name="failedOperation"/>,
+        /// that operation's result is <paramref name="failureStatus"/> (RFC 7530 15.2.4).
+        /// </summary>
+        internal async Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, nfs_opnum4? failedOperation, nfsstat4 failureStatus, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             cancellationToken.ThrowIfCancellationRequested();
@@ -171,6 +180,12 @@ namespace OpenNFS.Protocol.V40.Compound
                     overallStatus = operationResult.Status;
                     break;
                 }
+            }
+
+            if (overallStatus == nfsstat4.NFS4_OK && failedOperation.HasValue)
+            {
+                results.Add(Nfs40ResultFactory.CreateStatus(failedOperation.Value, failureStatus));
+                overallStatus = failureStatus;
             }
 
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
