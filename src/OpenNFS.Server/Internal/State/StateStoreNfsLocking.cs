@@ -13,6 +13,13 @@ namespace OpenNFS.Server.Internal.State
         private readonly NfsStateSettings _Settings;
         private readonly bool _OpaqueIdentity;
         private readonly Func<DateTimeOffset> _UtcNow;
+        private readonly NfsRemovedFileCoordinator? _RemovedFiles;
+
+        internal StateStoreNfsLocking(INfsLocking host, NfsStateSettings settings, bool opaqueIdentity, NfsRemovedFileCoordinator? removedFiles)
+            : this(host, settings, opaqueIdentity)
+        {
+            _RemovedFiles = removedFiles;
+        }
 
         internal StateStoreNfsLocking(INfsLocking host, NfsStateSettings settings, bool opaqueIdentity, Func<DateTimeOffset>? utcNow = null)
         {
@@ -86,6 +93,12 @@ namespace OpenNFS.Server.Internal.State
 
                 case NfsLockOperation.Unlock:
                     await store.ReleaseLockAsync(record, request.CancellationToken).ConfigureAwait(false);
+                    if (_RemovedFiles is not null)
+                    {
+                        // A removed file kept for an NLM lock holder is released with its last lock.
+                        await _RemovedFiles.ReleaseUnreferencedAsync(request.CancellationToken).ConfigureAwait(false);
+                    }
+
                     return hostResponse;
 
                 default:

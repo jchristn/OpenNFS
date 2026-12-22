@@ -25,6 +25,10 @@ namespace Test.Shared
             cases.AddRange(DurableFileHandleV3Cases.CreateCases());
             cases.AddRange(DurableFileHandleV40Cases.CreateCases());
             cases.AddRange(DurableFileHandleV41Cases.CreateCases());
+            cases.AddRange(RetainedOpenFileV40Cases.CreateCases());
+            cases.AddRange(RetainedOpenFileV41Cases.CreateCases());
+            cases.AddRange(RetainedOpenFileNlmCases.CreateCases());
+            cases.AddRange(RetainedFileStateCases.CreateCases());
             cases.AddRange(LocalFileSystemInteropCases.CreateCases());
             cases.AddRange(LocalFileSystemRestartInteropCases.CreateCases());
             return new TestSuiteDescriptor(

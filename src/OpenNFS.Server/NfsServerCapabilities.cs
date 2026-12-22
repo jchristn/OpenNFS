@@ -115,11 +115,13 @@ namespace OpenNFS.Server
 
         internal bool UsesOpaqueIdentity { get; set; }
 
+        internal Internal.State.NfsRemovedFileCoordinator? RemovedFiles { get; set; }
+
         internal INfsLocking? TrackedLocking => _TrackedLocking ??= Locking is null
             ? null
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
-                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity);
+                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity, RemovedFiles);
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

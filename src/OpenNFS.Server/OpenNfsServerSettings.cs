@@ -6,6 +6,7 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Internal.Telemetry;
     using OpenNFS.Server.State;
     using OpenNFS.Server.WriteVerifiers;
@@ -122,7 +123,11 @@ namespace OpenNFS.Server
             FileHandlesArePersistent = handleLifecycle?.HandlesArePersistent ?? true;
             // Source identifiers of an INfsObjectIdentity host are opaque and name the object, not a path, so they stay the
             // same across renames; the library cannot combine them into paths for the rename and removal notifications.
-            InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem, fileSystem is INfsObjectIdentity ? null : handleLifecycle);
+            bool opaqueIdentity = fileSystem is INfsObjectIdentity;
+            RemovedFiles = opaqueIdentity
+                ? null
+                : new NfsRemovedFileCoordinator(fileSystem as INfsRemovedFileRetention, handleLifecycle, () => _State);
+            InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem, opaqueIdentity ? null : handleLifecycle, RemovedFiles);
             ObjectIdentity = fileSystem as INfsObjectIdentity;
             InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
@@ -145,6 +150,7 @@ namespace OpenNFS.Server
                 fileSystem as INfsAttributeMutation);
             Capabilities.StateSettings = _State;
             Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
+            Capabilities.RemovedFiles = RemovedFiles;
             RpcSecGssMechanism = rpcSecGssMechanism;
             RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
                 contextStore: new RpcSecGssInMemoryContextStore(),
@@ -197,6 +203,7 @@ namespace OpenNFS.Server
                 attributeMutation);
             Capabilities.StateSettings = _State;
             Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
+            Capabilities.RemovedFiles = RemovedFiles;
         }
 
         /// <summary>
@@ -222,6 +229,13 @@ namespace OpenNFS.Server
         public INfsFileSystem FileSystem { get; }
 
         internal INfsFileSystem InstrumentedFileSystem { get; }
+
+        /// <summary>
+        /// Gets the coordinator that keeps files clients hold open reachable after a removal or a replacing rename, and
+        /// moves open and lock state along with renamed objects; null for a file system that implements
+        /// <see cref="INfsObjectIdentity"/>, whose state keys never contain a path.
+        /// </summary>
+        internal NfsRemovedFileCoordinator? RemovedFiles { get; }
 
         /// <summary>
         /// Gets a value indicating whether the filehandle provider's handles are persistent: true unless the provider

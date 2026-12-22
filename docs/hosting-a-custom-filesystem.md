@@ -2,15 +2,16 @@
 
 OpenNFS serves whatever storage you plug in behind `INfsFileSystem` (namespace `OpenNFS.Server.Abstractions`). The
 built-in `LocalNfsFileSystem` maps exports to directories on the local disk. A host backed by a database, an object
-store, or a cluster implements the same interface and, when it needs to, three opt-in additions:
+store, or a cluster implements the same interface and, when it needs to, four opt-in additions:
 
 | Need | What to implement | Effect |
 | --- | --- | --- |
 | Decide per caller (uid, client address, TLS identity) | Read `request.Caller` | Every host request carries the identity and transport of the RPC call that caused it. |
 | Object IDs instead of paths | `INfsObjectIdentity` | The library stops treating source identifiers as paths. |
 | Directories too large to list at once | `INfsDirectoryPaging` | READDIR and READDIRPLUS read one page at a time from the host. |
+| Files removed while a client has them open (path-based hosts) | `INfsRemovedFileRetention` | The host keeps such a file reachable until the last CLOSE, so its handle keeps working; see [filehandles.md](./filehandles.md). |
 
-All three are additive. A host that implements none of them behaves exactly as before.
+All four are additive. A host that implements none of them behaves exactly as before.
 
 Capabilities are discovered by type: if the object passed to `UseFileSystem(...)` also implements `INfsObjectIdentity`,
 `INfsDirectoryPaging`, `INfsLocking`, `INfsAttributeMutation` and so on, the server uses them.

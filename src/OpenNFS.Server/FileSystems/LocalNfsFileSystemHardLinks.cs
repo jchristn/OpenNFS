@@ -4,6 +4,7 @@ namespace OpenNFS.Server.FileSystems
     using System.ComponentModel;
     using System.IO;
     using System.Runtime.InteropServices;
+    using Microsoft.Win32.SafeHandles;
 
     /// <summary>
     /// Creates hard links through the host operating system, which .NET does not expose directly.
@@ -75,6 +76,51 @@ namespace OpenNFS.Server.FileSystems
         /// </summary>
         internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId)
         {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            return TryStat(path, null, out linkCount, out fileId);
+        }
+
+        /// <summary>
+        /// Reads the link count and fileid of an open file with fstat, which works after the file's last name is gone.
+        /// </summary>
+        internal static bool TryReadStat(SafeFileHandle handle, out uint linkCount, out ulong fileId)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
+            return TryStat(null, handle, out linkCount, out fileId);
+        }
+
+        /// <summary>
+        /// Flushes an open file's data and metadata to stable storage (fsync).
+        /// </summary>
+        internal static void FlushToDisk(SafeFileHandle handle)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
+            if (OperatingSystem.IsWindows())
+            {
+                throw new PlatformNotSupportedException("Flushing a retained file handle is supported on Linux and macOS.");
+            }
+
+            bool added = false;
+            try
+            {
+                handle.DangerousAddRef(ref added);
+                if (fsync(handle.DangerousGetHandle().ToInt32()) != 0)
+                {
+                    int errno = Marshal.GetLastWin32Error();
+                    throw new IOException("Flushing the file failed with errno " + errno.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".", errno);
+                }
+            }
+            finally
+            {
+                if (added)
+                {
+                    handle.DangerousRelease();
+                }
+            }
+        }
+
+        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId)
+        {
             linkCount = 0;
             fileId = 0;
             if (OperatingSystem.IsWindows())
@@ -83,13 +129,22 @@ namespace OpenNFS.Server.FileSystems
             }
 
             byte[] buffer = new byte[StatBufferSize];
+            bool added = false;
             try
             {
+                int descriptor = -1;
+                if (handle is not null)
+                {
+                    handle.DangerousAddRef(ref added);
+                    descriptor = handle.DangerousGetHandle().ToInt32();
+                }
+
                 if (OperatingSystem.IsMacOS())
                 {
-                    int result = RuntimeInformation.ProcessArchitecture == Architecture.X64
-                        ? lstat_inode64(path, buffer)
-                        : lstat(path, buffer);
+                    bool inode64 = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+                    int result = path is not null
+                        ? (inode64 ? lstat_inode64(path, buffer) : lstat(path, buffer))
+                        : (inode64 ? fstat_inode64(descriptor, buffer) : fstat(descriptor, buffer));
                     if (result != 0)
                     {
                         return false;
@@ -106,7 +161,8 @@ namespace OpenNFS.Server.FileSystems
                     return false;
                 }
 
-                if (lstat(path, buffer) != 0)
+                int linuxResult = path is not null ? lstat(path, buffer) : fstat(descriptor, buffer);
+                if (linuxResult != 0)
                 {
                     return false;
                 }
@@ -137,6 +193,13 @@ namespace OpenNFS.Server.FileSystems
             {
                 return false;
             }
+            finally
+            {
+                if (added)
+                {
+                    handle!.DangerousRelease();
+                }
+            }
         }
 
         private static ulong MixFileId(ulong device, ulong inode)
@@ -150,6 +213,15 @@ namespace OpenNFS.Server.FileSystems
 
         [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern int lstat_inode64(string path, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
+        private static extern int fstat(int descriptor, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+        private static extern int fstat_inode64(int descriptor, byte[] buffer);
+
+        [DllImport("libc", EntryPoint = "fsync", SetLastError = true)]
+        private static extern int fsync(int descriptor);
 
         [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern int link(string existingPath, string linkPath);

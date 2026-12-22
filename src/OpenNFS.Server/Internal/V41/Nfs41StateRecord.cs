@@ -29,7 +29,7 @@ namespace OpenNFS.Server.Internal.V41
 
         internal Nfs41ClientRecord Client { get; }
 
-        internal string FileKey { get; }
+        internal string FileKey { get; set; }
 
         internal uint SequenceId { get; private set; }
 

@@ -1,6 +1,8 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
+    using System.Threading;
+    using System.Threading.Tasks;
 
     /// <summary>
     /// The per-server collaborators every NFSv4.1 operation handler shares.
@@ -14,6 +16,7 @@ namespace OpenNFS.Server.Internal.V41
             Options = options;
             Host = new Nfs41HostGateway(server);
             State = new Nfs41StateManager(options.StateOptions, server.Settings.State, utcNow);
+            server.Settings.RemovedFiles?.Register(State);
             Handles = new Nfs41HandleResolver(Host);
             RetainedObjects = new Nfs41RetainedObjectTable(Host, State);
             AttributeOptions = new Nfs41AttributeOptions(
@@ -25,6 +28,20 @@ namespace OpenNFS.Server.Internal.V41
         }
 
         private readonly OpenNfsServer _Server;
+
+        internal State.NfsRemovedFileCoordinator? RemovedFiles => _Server.Settings.RemovedFiles;
+
+        /// <summary>
+        /// Releases host object references and removed files that no open state refers to any more.
+        /// </summary>
+        internal async Task ReleaseUnreferencedAsync(CancellationToken cancellationToken)
+        {
+            await RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            if (_Server.Settings.RemovedFiles is not null)
+            {
+                await _Server.Settings.RemovedFiles.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
 
         internal Nfs41ServerOptions Options { get; }
 

@@ -343,7 +343,7 @@ namespace OpenNFS.Protocol.V40.State
 
         internal HashSet<string> DelegationStateKeys { get; }
 
-        internal string FileKey { get; }
+        internal string FileKey { get; set; }
 
         internal HashSet<string> LockStateKeys { get; }
 
@@ -382,7 +382,7 @@ namespace OpenNFS.Protocol.V40.State
             Kind = kind;
         }
 
-        internal string FileKey { get; }
+        internal string FileKey { get; set; }
 
         internal NfsDelegationKind Kind { get; }
 
@@ -429,7 +429,7 @@ namespace OpenNFS.Protocol.V40.State
 
         internal bool Exclusive { get; }
 
-        internal string FileKey { get; }
+        internal string FileKey { get; set; }
 
         internal bool HasActiveLocks { get; set; } = true;
 
@@ -443,7 +443,7 @@ namespace OpenNFS.Protocol.V40.State
 
         internal uint StateSequenceId { get; set; } = 1U;
 
-        internal NfsFileHandleTarget Target { get; }
+        internal NfsFileHandleTarget Target { get; set; }
 
         internal byte[] Token { get; }
 

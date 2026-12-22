@@ -23,7 +23,9 @@ namespace OpenNFS.Server.Abstractions
         /// <summary>
         /// Called after the host renamed an object through the server. Handles of the renamed object, and of everything
         /// under it when it is a directory, keep naming it at its new path; handles of an object the rename replaced
-        /// become stale.
+        /// become stale. Also called before a removal or a replacing rename of a file clients still hold open, to move
+        /// the file's handles to the retained path its file system keeps it under (see
+        /// <see cref="Capabilities.INfsRemovedFileRetention"/>); that path is removed once the last open is closed.
         /// </summary>
         /// <param name="request">The rename that took place.</param>
         /// <returns>A task that completes when the provider has recorded the rename durably.</returns>
