@@ -119,12 +119,23 @@ namespace OpenNFS.Protocol.V40.Compound
             int[] supportedAttributeIds = CreateSupportedAttributeIds(
                 server.Capabilities.IdMapper is not null,
                 server.Capabilities.Acls is not null);
-            List<int> requestedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
-            for (int index = 0; index < requestedAttributeIds.Count; index++)
+            if (RequestsWriteOnlyAttribute(requestedAttributes))
             {
-                if (!IsSupportedAttribute(requestedAttributeIds[index], supportedAttributeIds))
+                // RFC 7530 5.5 and 16.7.4: asking for a write-only attribute is NFS4ERR_INVAL.
+                return new TryCreateAttributesResult(null, nfsstat4.NFS4ERR_INVAL);
+            }
+
+            List<int> requestedAttributeIds = new List<int>();
+            List<int> askedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
+            for (int index = 0; index < askedAttributeIds.Count; index++)
+            {
+                int attributeId = askedAttributeIds[index];
+
+                // RFC 7530 16.7.4 (and 16.24.4 for READDIR): an attribute the server does not support is left out of
+                // the reply and its bit stays clear in the result bitmap; it is not an error.
+                if (IsSupportedAttribute(attributeId, supportedAttributeIds))
                 {
-                    return new TryCreateAttributesResult(null, nfsstat4.NFS4ERR_ATTRNOTSUPP);
+                    requestedAttributeIds.Add(attributeId);
                 }
             }
 
@@ -192,6 +203,21 @@ namespace OpenNFS.Protocol.V40.Compound
                     },
                 },
                 nfsstat4.NFS4_OK);
+        }
+
+        internal static bool RequestsWriteOnlyAttribute(bitmap4? requestedAttributes)
+        {
+            List<int> requestedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
+            for (int index = 0; index < requestedAttributeIds.Count; index++)
+            {
+                if (requestedAttributeIds[index] == (int)Nfs40Constants.FATTR4_TIME_ACCESS_SET
+                    || requestedAttributeIds[index] == (int)Nfs40Constants.FATTR4_TIME_MODIFY_SET)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal static bool TryValidateAttributePayload(

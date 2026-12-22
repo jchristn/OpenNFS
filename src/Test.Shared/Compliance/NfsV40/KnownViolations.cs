@@ -14,10 +14,6 @@ namespace Test.Shared.Compliance
         internal const string NoCallbacks =
             "Known gap (RFC 7530 10.2, 10.4.1, 17, 18): the server never calls the client's callback program. It grants delegations only when the host implements INfsDelegations and recalls them through INfsDelegations.RecallDelegationAsync, not CB_RECALL over the callback path from SETCLIENTID, so CB_NULL, CB_COMPOUND, CB_GETATTR, CB_RECALL and CB_ILLEGAL are not implemented. Without a delegation host the server grants no delegations, which needs no callback path (case NoCallbackPathNeeded).";
 
-        /// <summary>GETATTR with an unsupported attribute.</summary>
-        internal const string GetAttrUnsupported =
-            "Known violation of RFC 7530 16.7.4: GETATTR that requests an attribute the server does not support fails with NFS4ERR_ATTRNOTSUPP instead of omitting it from the reply bitmap. The request bitmap is checked in Nfs40AttributeEncoder, which this slice may not change.";
-
         /// <summary>READ with an unknown stateid.</summary>
         internal const string ReadUnknownStateId =
             "Known violation of RFC 7530 9.1.4 and 16.23: READ and SETATTR accept a stateid the server never issued, and a stateid whose seqid is older than the current one, instead of NFS4ERR_BAD_STATEID and NFS4ERR_OLD_STATEID (the NFSv4.0 READ and SETATTR paths do not validate the stateid against the state manager); after a lease expires its stateids also stay usable (case LeaseExpiry).";

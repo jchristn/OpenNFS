@@ -249,12 +249,17 @@
                                 cancellationToken).ConfigureAwait(false);
 
                             COMPOUND4res getAclResult = ReadCompoundReply(getAclReply);
-                            if (getAclResult.status != nfsstat4.NFS4ERR_ATTRNOTSUPP
+                            // RFC 7530 16.7.4: the unsupported acl attribute is left out of the GETATTR reply; aclsupport is returned.
+                            List<int> returnedAclAttributeIds = Nfs40AttributeEncoder.GetRequestedAttributeIds(
+                                getAclResult.resarray?.Length == 2 ? getAclResult.resarray[1].opgetattr?.resok4?.obj_attributes?.attrmask : null);
+                            if (getAclResult.status != nfsstat4.NFS4_OK
                                 || getAclResult.resarray is null
                                 || getAclResult.resarray.Length != 2
-                                || getAclResult.resarray[1].opgetattr?.status != nfsstat4.NFS4ERR_ATTRNOTSUPP)
+                                || getAclResult.resarray[1].opgetattr?.status != nfsstat4.NFS4_OK
+                                || returnedAclAttributeIds.Count != 1
+                                || returnedAclAttributeIds[0] != (int)Nfs40Constants.FATTR4_ACLSUPPORT)
                             {
-                                throw new InvalidOperationException("Expected GETATTR ACL requests without ACL capability to fail with NFS4ERR_ATTRNOTSUPP.");
+                                throw new InvalidOperationException("Expected GETATTR ACL requests without ACL capability to succeed with only aclsupport returned.");
                             }
 
                             RpcMessageEnvelope setAclReply = await service.DispatchAsync(

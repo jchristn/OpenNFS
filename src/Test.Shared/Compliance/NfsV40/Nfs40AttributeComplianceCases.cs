@@ -23,7 +23,7 @@ namespace Test.Shared.Compliance
             return new List<TestCaseDescriptor>
             {
                 Server("GetAttrRequiredAttributes", "RFC 7530 16.7 and 5.6: GETATTR returns every REQUIRED attribute with a correct value, lowest number first", Names("GETATTR"), Names(), GetAttrRequiredAttributesAsync),
-                ServerRaw("GetAttrOmitsUnsupported", "RFC 7530 16.7.4: GETATTR returns only supported attributes and sets only their bits; unknown attribute numbers are not an error", Names("GETATTR"), Names(), cancellationToken => WithServerAsync(GetAttrOmitsUnsupportedAsync, cancellationToken), KnownViolations.GetAttrUnsupported),
+                ServerRaw("GetAttrOmitsUnsupported", "RFC 7530 16.7.4: GETATTR returns only supported attributes and sets only their bits; unknown attribute numbers are not an error", Names("GETATTR"), Names(), cancellationToken => WithServerAsync(GetAttrOmitsUnsupportedAsync, cancellationToken)),
                 Server("GetAttrErrors", "RFC 7530 16.7: GETATTR without a filehandle is NFS4ERR_NOFILEHANDLE", Names("GETATTR"), Names("GETATTR:NFS4ERR_NOFILEHANDLE"), GetAttrErrorsAsync),
                 Server("SetAttrPositive", "RFC 7530 16.32: SETATTR sets mode with the anonymous stateid and size with an open stateid; attrsset equals the request", Names("SETATTR"), Names(), SetAttrPositiveAsync),
                 Server("SetAttrErrors", "RFC 7530 16.32: SETATTR errors INVAL or ATTRNOTSUPP (read-only attribute), ATTRNOTSUPP, BADXDR (short values), ROFS and NOFILEHANDLE, with attrsset in every reply", Names("SETATTR"), Names("SETATTR:NFS4ERR_ATTRNOTSUPP", "SETATTR:NFS4ERR_BADXDR", "SETATTR:NFS4ERR_ROFS", "SETATTR:NFS4ERR_NOFILEHANDLE"), SetAttrErrorsAsync),

@@ -127,15 +127,6 @@ ACC2d    # attribute validation: ACCESS4resok.supported = 0x1f is not a subset o
 ACC2r    # attribute validation: ACCESS4resok.supported = 0x3d is not a subset of requested 0x0
 CR11     # attribute validation: Using read-only attr in CREATE should return NFS4ERR_INVAL, instead got NFS4_OK
 CR12     # attribute validation: Using unsupported attr acl in CREATE should return NFS4ERR_ATTRNOTSUPP, instead got NFS4_OK
-GATT3a   # attribute validation: GETATTR with write-only attr time_access_set should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
-GATT3d   # attribute validation: GETATTR with write-only attr time_access_set should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
-GATT3r   # attribute validation: GETATTR with write-only attr time_access_set should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
-GATT4a   # attribute validation: GETTATTR with unknown attr should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
-GATT4d   # attribute validation: GETTATTR with unknown attr should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
-GATT4r   # attribute validation: GETTATTR with unknown attr should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
-GATT7a   # attribute validation: Asking for all legal attributes should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
-GATT7d   # attribute validation: Asking for all legal attributes should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
-GATT7r   # attribute validation: Asking for all legal attributes should return NFS4_OK, instead got NFS4ERR_ATTRNOTSUPP
 OPEN14   # attribute validation: Trying to OPEN with read-only attribute should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
 RDDR11   # attribute validation: rpc.rpc.RPCAcceptError: RPCError: MSG_ACCEPTED: SYSTEM_ERR
 RDDR12   # attribute validation: rpc.rpc.RPCAcceptError: RPCError: MSG_ACCEPTED: SYSTEM_ERR

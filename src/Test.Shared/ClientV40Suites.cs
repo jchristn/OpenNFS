@@ -578,10 +578,13 @@ namespace Test.Shared
                                             },
                                             cancellationToken).ConfigureAwait(false);
 
+                                    // RFC 7530 16.7.4: the server leaves unsupported owner and owner_group out of a successful GETATTR.
                                     if (missingEntrySecurityInfo.Status != OpenNfsV40Status.NoEnt
-                                        || unsupportedAttributes.Status != OpenNfsV40Status.AttributeNotSupported)
+                                        || unsupportedAttributes.Status != OpenNfsV40Status.Ok
+                                        || unsupportedAttributes.Attributes?.Owner is not null
+                                        || unsupportedAttributes.Attributes?.OwnerGroup is not null)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 SECINFO and identity attribute requests to preserve NOENT and ATTRNOTSUPP failures.");
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 SECINFO to preserve NOENT and identity attributes without an id mapper to be left out.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
@@ -699,10 +702,12 @@ namespace Test.Shared
                                         },
                                         cancellationToken).ConfigureAwait(false);
 
-                                    if (getAclResult.Status != OpenNfsV40Status.AttributeNotSupported
+                                    // RFC 7530 16.7.4 and 16.32.4: GETATTR leaves the unsupported acl out; SETATTR of it is NFS4ERR_ATTRNOTSUPP.
+                                    if (getAclResult.Status != OpenNfsV40Status.Ok
+                                        || getAclResult.Entries.Count != 0
                                         || setAclResult.Status != OpenNfsV40Status.AttributeNotSupported)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 ACL helpers to preserve ATTRNOTSUPP when the host does not expose ACL capability.");
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 ACL helpers to read no ACL and refuse to set one when the host does not expose ACL capability.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
