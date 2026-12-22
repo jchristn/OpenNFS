@@ -100,6 +100,7 @@ namespace Test.Shared
                             DictionaryNfsFileSystem fileSystem = CreateReplayFileSystem();
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\exports")
                                 .Build();
 
                             NfsFileHandle fileHandle = await server.CreateFileHandleAsync(
@@ -145,6 +146,7 @@ namespace Test.Shared
                             DictionaryNfsFileSystem fileSystem = CreateReplayFileSystem();
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\exports")
                                 .Build();
 
                             NfsFileHandle fileHandle = await server.CreateFileHandleAsync(
@@ -187,6 +189,7 @@ namespace Test.Shared
                             DictionaryNfsFileSystem fileSystem = CreateReplayFileSystem();
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\exports")
                                 .Build();
 
                             NfsFileHandle fileHandle = await server.CreateFileHandleAsync(
@@ -252,6 +255,7 @@ namespace Test.Shared
                             DictionaryNfsFileSystem fileSystem = CreateReplayFileSystem();
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\exports")
                                 .Build();
 
                             NfsFileHandle fileHandle = await server.CreateFileHandleAsync(
