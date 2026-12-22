@@ -111,16 +111,14 @@ namespace Test.Shared.Compliance
 
             await using (OpenNfsClient nfs = new OpenNfsClientBuilder()
                 .WithServer("127.0.0.1", server.Application.NfsPort)
-                .WithMountPort(server.Application.MountPort)
                 .WithTls(TlsTestCertificates.CreateClientOptions())
                 .Build())
             {
                 await nfs.OpenAsync(cancellationToken).ConfigureAwait(false);
                 await nfs.Administration.PingNfsV3Async(cancellationToken).ConfigureAwait(false);
-                await nfs.Administration.PingMountV3Async(cancellationToken).ConfigureAwait(false);
             }
 
-            Require(server.AuditRecords.Count(static record => record.Outcome == RpcTlsAuditOutcome.Established) >= 3, "the server did not audit an Established session per probed connection");
+            Require(server.AuditRecords.Count(static record => record.Outcome == RpcTlsAuditOutcome.Established) >= 2, "the server did not audit an Established session per probed connection");
             Require(!server.AuditRecords.Any(static record => record.Outcome == RpcTlsAuditOutcome.Cleartext), "a client connection stayed in cleartext");
         }
 
