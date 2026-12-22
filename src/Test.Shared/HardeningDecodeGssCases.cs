@@ -162,6 +162,7 @@ namespace Test.Shared
                 .UseRpcSecGssMechanism(new HardeningDecodeGssMechanism())
                 .Build();
             Nfs3ProcedureDispatcher nfs3 = new Nfs3ProcedureDispatcher(Nfs3ProcedureHandlerFactory.CreateDefault(server));
+            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(cancellationToken).ConfigureAwait(false);
             uint sequence = 0U;
             for (int iteration = 0; iteration < iterations; iteration++)
             {
@@ -221,6 +222,30 @@ namespace Test.Shared
                     procedurePayload: mutatedBody);
                 RpcMessageEnvelope reply = await HardeningDecodeHarness.CallAsync(token => nfs3.DispatchAsync(request, token), context + " (NFSv3)", cancellationToken).ConfigureAwait(false);
                 CheckReply(reply, context + " (NFSv3)");
+
+                // The NFSv4 listeners take no RPCSEC_GSS mechanism here: a GSS credential must still get an RPC-level answer.
+                for (uint minor = 0U; minor <= 2U; minor++)
+                {
+                    RpcMessageEnvelope v4Request = RpcMessageFactory.CreateCall(
+                        xid: 0x47100000U + (uint)iteration,
+                        program: 100003U,
+                        version: 4U,
+                        procedure: (uint)random.Next(2),
+                        credential: new opaque_auth { flavor = auth_flavor.RPCSEC_GSS, body = mutatedCredential },
+                        verifier: RpcAuthenticationCodec.CreateNone(),
+                        procedurePayload: mutatedBody);
+                    Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> dispatch = HardeningDecodeCompoundSession.CreateDispatch(harness, minor);
+                    RpcMessageEnvelope v4Reply = await HardeningDecodeHarness.CallAsync(token => dispatch(v4Request, token), context + " (NFSv4." + minor + ")", cancellationToken).ConfigureAwait(false);
+                    if (v4Reply.Header.xid != v4Request.Header.xid)
+                    {
+                        throw new InvalidOperationException("The NFSv4." + minor + " reply xid does not match: " + context);
+                    }
+
+                    if (HardeningDecodeHarness.GetAcceptStatus(v4Reply) == accept_stat.SYSTEM_ERR)
+                    {
+                        throw new InvalidOperationException("NFSv4." + minor + " answered an RPCSEC_GSS call with SYSTEM_ERR: " + context);
+                    }
+                }
             }
 
             report.Finish(iterations, stopwatch.Elapsed);

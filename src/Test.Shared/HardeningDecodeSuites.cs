@@ -46,6 +46,7 @@ namespace Test.Shared
                     Case("GssIntegrityAndPrivacyBodies", "RPCSEC_GSS integrity and privacy bodies dispatch their arguments without the sequence number; bodies that do not decode, verify, or unwrap, or carry another sequence number, are GARBAGE_ARGS (RFC 2203 Sections 5.3.2 and 5.3.3.4)", HardeningDecodeGssCases.IntegrityAndPrivacyBodiesAsync),
                     Case("GssInitArgumentsAreValidated", "RPCSEC_GSS_INIT arguments that are not one rpc_gss_init_arg token are GARBAGE_ARGS (RFC 2203 Section 5.2.2, RFC 5531 Section 9)", HardeningDecodeGssCases.InitArgumentsAreValidatedAsync),
                     Case("FuzzGssCredentials", "Fuzzed RPCSEC_GSS credentials and bodies, against the call processor and the NFSv3 dispatcher, get only the replies RFC 2203 Section 5.3.3 allows and never SYSTEM_ERR", HardeningDecodeGssCases.FuzzCredentialsAsync),
+                    Case("HostileArgumentsOverTcp", "Over a real TCP connection (single NFS port 46610), hostile NFSv3 and NFSv4.0 arguments get GARBAGE_ARGS, NFS4ERR_BADXDR, and OP_ILLEGAL, and the connection keeps answering", HardeningDecodeTcpCases.HostileArgumentsOverTcpAsync),
                     Case("V4TrailingBytesAndBadHeaderAreGarbageArgs", "Bytes after the last declared operation, and a COMPOUND header that cannot be decoded, are GARBAGE_ARGS (RFC 5531 Section 9)", HardeningDecodeCompoundCases.TrailingBytesAndBadHeaderAreGarbageArgsAsync),
                 });
         }
