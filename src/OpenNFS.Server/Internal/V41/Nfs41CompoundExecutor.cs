@@ -212,6 +212,13 @@ namespace OpenNFS.Server.Internal.V41
 
             Nfs41SessionRecord session = decision.Session!;
             environment.Session = session;
+            NfsCallerContext? caller = NfsCallerContextScope.Current;
+            if (caller is not null)
+            {
+                // Host calls made by the operations after SEQUENCE carry the session and client ID.
+                NfsCallerContextScope.Replace(caller.WithSession(session.SessionId, session.Client.ClientId));
+            }
+
             byte[]? cached = null;
             try
             {

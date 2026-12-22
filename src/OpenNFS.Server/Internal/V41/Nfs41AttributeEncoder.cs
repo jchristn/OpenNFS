@@ -15,6 +15,8 @@ namespace OpenNFS.Server.Internal.V41
     /// </summary>
     internal static class Nfs41AttributeEncoder
     {
+        private const string OpaqueFileSystemIdSeed = "opennfs-opaque-identity";
+
         private const uint MaximumLinkCount = 1024U;
         private const uint MaximumNameLength = 255U;
 
@@ -351,7 +353,8 @@ namespace OpenNFS.Server.Internal.V41
                 acl = await host.GetAclAsync(handle.Target.SourcePath, handle.PathInfo.Kind, cancellationToken).ConfigureAwait(false);
             }
 
-            Nfs41SpaceInfo space = needsSpace ? Nfs41SpaceInfo.ForPath(handle.Target.SourcePath) : new Nfs41SpaceInfo(0UL, 0UL);
+            // Opaque source identifiers are not paths, so there is no local volume to measure.
+            Nfs41SpaceInfo space = needsSpace && !handle.OpaqueIdentity ? Nfs41SpaceInfo.ForPath(handle.Target.SourcePath) : new Nfs41SpaceInfo(0UL, 0UL);
             return new Nfs41AttributeSources(identity, acl, space);
         }
 
@@ -541,7 +544,10 @@ namespace OpenNFS.Server.Internal.V41
 
         private static fsid4 CreateFileSystemId(Nfs41ResolvedHandle handle)
         {
-            string pathRoot = Path.GetPathRoot(handle.Target.SourcePath) ?? handle.Target.SourcePath;
+            // Every object of a host with opaque identifiers shares one file system ID.
+            string pathRoot = handle.OpaqueIdentity
+                ? OpaqueFileSystemIdSeed
+                : Path.GetPathRoot(handle.Target.SourcePath) ?? handle.Target.SourcePath;
             return new fsid4
             {
                 major = CreateStableHash64(pathRoot),

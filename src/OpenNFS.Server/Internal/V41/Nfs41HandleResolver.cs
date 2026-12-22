@@ -76,7 +76,7 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_STALE);
             }
 
-            return Nfs41HandleResolution.Success(new Nfs41ResolvedHandle(export, new NfsFileHandle(bytes), resolution.Target, pathInfo));
+            return Nfs41HandleResolution.Success(new Nfs41ResolvedHandle(export, new NfsFileHandle(bytes), resolution.Target, pathInfo, _Host.HasObjectIdentity));
         }
 
         /// <summary>
@@ -141,6 +141,11 @@ namespace OpenNFS.Server.Internal.V41
         {
             ArgumentNullException.ThrowIfNull(handle);
             OpenNfsExportDefinition export = handle.Export;
+            if (_Host.HasObjectIdentity)
+            {
+                return await ResolveOpaqueParentAsync(handle, cancellationToken).ConfigureAwait(false);
+            }
+
             if (IsSamePath(handle.Target.SourcePath, export.SourcePath))
             {
                 // RFC 8881 18.14.3: LOOKUPP at the root of the server namespace is NFS4ERR_NOENT.
@@ -174,8 +179,68 @@ namespace OpenNFS.Server.Internal.V41
             NfsPathInfo pathInfo,
             CancellationToken cancellationToken)
         {
-            NfsFileHandle fileHandle = await _Host.CreateFileHandleAsync(target, cancellationToken).ConfigureAwait(false);
-            return new Nfs41ResolvedHandle(export, fileHandle, target, pathInfo);
+            NfsFileHandleTarget identifiedTarget = NfsObjectIdentitySupport.WithIdentity(target, pathInfo);
+            NfsFileHandle fileHandle = await _Host.CreateFileHandleAsync(identifiedTarget, cancellationToken).ConfigureAwait(false);
+            return new Nfs41ResolvedHandle(export, fileHandle, identifiedTarget, pathInfo, _Host.HasObjectIdentity);
+        }
+
+        /// <summary>
+        /// Reports whether two handles name the same object: ordinal equality of opaque identifiers, otherwise of
+        /// normalized paths.
+        /// </summary>
+        internal bool IsSameObject(Nfs41ResolvedHandle left, Nfs41ResolvedHandle right)
+        {
+            ArgumentNullException.ThrowIfNull(left);
+            ArgumentNullException.ThrowIfNull(right);
+            return _Host.HasObjectIdentity
+                ? NfsObjectIdentitySupport.IsSameObject(left.Target.SourcePath, right.Target.SourcePath)
+                : IsSamePath(left.Target.SourcePath, right.Target.SourcePath);
+        }
+
+        /// <summary>
+        /// Reports whether a directory is the given ancestor or lies beneath it (the RENAME "into itself" check);
+        /// opaque hosts are walked upward with GetParentAsync.
+        /// </summary>
+        internal async Task<bool> IsSameOrBeneathAsync(Nfs41ResolvedHandle directory, Nfs41ResolvedHandle ancestor, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(directory);
+            ArgumentNullException.ThrowIfNull(ancestor);
+            if (!_Host.HasObjectIdentity)
+            {
+                return IsSamePath(directory.Target.SourcePath, ancestor.Target.SourcePath)
+                    || IsDescendantPath(directory.Target.SourcePath, ancestor.Target.SourcePath);
+            }
+
+            return await _Host.IsSameOrBeneathAsync(directory.Export, directory.Target.SourcePath, ancestor.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<Nfs41HandleResolution> ResolveOpaqueParentAsync(Nfs41ResolvedHandle handle, CancellationToken cancellationToken)
+        {
+            OpenNfsExportDefinition export = handle.Export;
+            if (NfsObjectIdentitySupport.IsSameObject(handle.Target.SourcePath, export.SourcePath))
+            {
+                return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_NOENT);
+            }
+
+            // The object must still be inside the export before the server walks above it.
+            bool member = await _Host.CheckExportMembershipAsync(export, handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+            if (!member)
+            {
+                return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_STALE);
+            }
+
+            NfsPathInfo? parent = await _Host.GetParentAsync(export, handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+            if (parent is null || !parent.Exists)
+            {
+                return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_NOENT);
+            }
+
+            Nfs41ResolvedHandle resolved = await CreateWithInfoAsync(
+                export,
+                new NfsFileHandleTarget(handle.Target.ExportPath, parent.Path),
+                parent,
+                cancellationToken).ConfigureAwait(false);
+            return Nfs41HandleResolution.Success(resolved);
         }
 
         internal static bool IsSamePath(string left, string right)

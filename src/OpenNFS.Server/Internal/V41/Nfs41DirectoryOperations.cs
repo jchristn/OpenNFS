@@ -7,6 +7,7 @@ namespace OpenNFS.Server.Internal.V41
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Rpc.Xdr;
+    using OpenNFS.Server.Responses;
 
     /// <summary>
     /// READDIR (RFC 8881 Section 18.23). Cookies are a stable 63-bit hash of the entry name and entries are
@@ -74,8 +75,10 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            // The cookie verifier is always zero: cookies stay valid across directory changes.
-            if (cookie != 0UL && !Nfs41StateManager.IsAllZero(arguments.cookieverf.Value))
+            // Without host paging the cookie verifier is always zero: cookies stay valid across directory changes.
+            // With INfsDirectoryPaging the host owns the verifier and reports a stale one.
+            bool paged = _Services.Host.HasDirectoryPaging;
+            if (!paged && cookie != 0UL && !Nfs41StateManager.IsAllZero(arguments.cookieverf.Value))
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, nfsstat4.NFS4ERR_NOT_SAME);
             }
@@ -97,31 +100,70 @@ namespace OpenNFS.Server.Internal.V41
                 maximum = Math.Min(maximum, sessionLimit > headroom ? sessionLimit - headroom : sessionLimit);
             }
 
-            IReadOnlyList<NfsDirectoryEntryInfo> listing;
+            List<Nfs41DirectoryCandidate> candidates;
+            bool endOfDirectory = true;
+            byte[] replyVerifier = new byte[8];
             try
             {
-                listing = await _Services.Host.ReadDirectoryAsync(directory.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+                if (paged)
+                {
+                    uint entryBudget = maximum > ReplyFixedOverhead ? maximum - ReplyFixedOverhead : 0U;
+                    NfsReadDirectoryPageResponse page = await _Services.Host.ReadDirectoryPageAsync(
+                        directory.Target.SourcePath,
+                        cookie,
+                        NfsDirectoryPagingSupport.ReadVerifier(arguments.cookieverf.Value),
+                        entryBudget,
+                        maximum,
+                        cancellationToken).ConfigureAwait(false);
+                    if (page.Status == NfsReadDirectoryPageStatus.StaleCookieVerifier)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, nfsstat4.NFS4ERR_NOT_SAME);
+                    }
+
+                    if (page.Status != NfsReadDirectoryPageStatus.Ok)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, nfsstat4.NFS4ERR_BAD_COOKIE);
+                    }
+
+                    candidates = new List<Nfs41DirectoryCandidate>(page.Entries.Count);
+                    for (int index = 0; index < page.Entries.Count; index++)
+                    {
+                        NfsDirectoryPageEntry pageEntry = page.Entries[index];
+                        if (pageEntry.Cookie < NfsDirectoryPageEntry.MinimumCookie)
+                        {
+                            throw new InvalidOperationException("The file system returned a directory cookie below 3, which NFSv4 reserves.");
+                        }
+
+                        candidates.Add(new Nfs41DirectoryCandidate(pageEntry.Cookie, new NfsDirectoryEntryInfo(pageEntry.Name, pageEntry.PathInfo)));
+                    }
+
+                    endOfDirectory = page.EndOfDirectory;
+                    replyVerifier = NfsDirectoryPagingSupport.WriteVerifier(page.CookieVerifier);
+                }
+                else
+                {
+                    IReadOnlyList<NfsDirectoryEntryInfo> listing = await _Services.Host.ReadDirectoryAsync(directory.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+                    candidates = new List<Nfs41DirectoryCandidate>(listing.Count);
+                    for (int index = 0; index < listing.Count; index++)
+                    {
+                        ulong entryCookie = CreateCookie(listing[index].Name);
+                        if (entryCookie > cookie)
+                        {
+                            candidates.Add(new Nfs41DirectoryCandidate(entryCookie, listing[index]));
+                        }
+                    }
+
+                    candidates.Sort(static (left, right) => left.Cookie.CompareTo(right.Cookie));
+                }
             }
             catch (Exception exception) when (Nfs41OperationSupport.IsHostException(exception))
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, Nfs41OperationSupport.MapHostException(exception, nfsstat4.NFS4ERR_STALE));
             }
 
-            List<Nfs41DirectoryCandidate> candidates = new List<Nfs41DirectoryCandidate>(listing.Count);
-            for (int index = 0; index < listing.Count; index++)
-            {
-                ulong entryCookie = CreateCookie(listing[index].Name);
-                if (entryCookie > cookie)
-                {
-                    candidates.Add(new Nfs41DirectoryCandidate(entryCookie, listing[index]));
-                }
-            }
-
-            candidates.Sort(static (left, right) => left.Cookie.CompareTo(right.Cookie));
-
             uint used = ReplyFixedOverhead;
             List<entry4> entries = new List<entry4>();
-            bool eof = true;
+            bool eof = endOfDirectory;
             for (int index = 0; index < candidates.Count; index++)
             {
                 Nfs41DirectoryCandidate candidate = candidates[index];
@@ -180,7 +222,7 @@ namespace OpenNFS.Server.Internal.V41
                     status = nfsstat4.NFS4_OK,
                     resok4 = new READDIR4resok
                     {
-                        cookieverf = new verifier4 { Value = new byte[8] },
+                        cookieverf = new verifier4 { Value = replyVerifier },
                         reply = new dirlist4 { entries = head, eof = eof },
                     },
                 },

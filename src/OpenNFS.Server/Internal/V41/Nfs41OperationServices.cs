@@ -16,6 +16,7 @@ namespace OpenNFS.Server.Internal.V41
             Host = new Nfs41HostGateway(server);
             State = new Nfs41StateManager(options.StateOptions, utcNow);
             Handles = new Nfs41HandleResolver(Host);
+            RetainedObjects = new Nfs41RetainedObjectTable(Host, State);
             AttributeOptions = new Nfs41AttributeOptions(
                 (uint)Math.Max(1.0, Math.Ceiling(options.StateOptions.LeaseTime.TotalSeconds)),
                 options.MaximumReadSize,
@@ -31,6 +32,8 @@ namespace OpenNFS.Server.Internal.V41
         internal Nfs41HostGateway Host { get; }
 
         internal Nfs41StateManager State { get; }
+
+        internal Nfs41RetainedObjectTable RetainedObjects { get; }
 
         internal Nfs41HandleResolver Handles { get; }
 

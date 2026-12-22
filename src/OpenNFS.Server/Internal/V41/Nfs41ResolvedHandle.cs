@@ -12,6 +12,16 @@ namespace OpenNFS.Server.Internal.V41
             NfsFileHandle fileHandle,
             NfsFileHandleTarget target,
             NfsPathInfo pathInfo)
+            : this(export, fileHandle, target, pathInfo, opaqueIdentity: false)
+        {
+        }
+
+        internal Nfs41ResolvedHandle(
+            OpenNfsExportDefinition export,
+            NfsFileHandle fileHandle,
+            NfsFileHandleTarget target,
+            NfsPathInfo pathInfo,
+            bool opaqueIdentity)
         {
             ArgumentNullException.ThrowIfNull(export);
             ArgumentNullException.ThrowIfNull(fileHandle);
@@ -22,6 +32,7 @@ namespace OpenNFS.Server.Internal.V41
             FileHandle = fileHandle;
             Target = target;
             PathInfo = pathInfo;
+            OpaqueIdentity = opaqueIdentity;
         }
 
         internal OpenNfsExportDefinition Export { get; }
@@ -32,11 +43,24 @@ namespace OpenNFS.Server.Internal.V41
 
         internal NfsPathInfo PathInfo { get; }
 
-        internal string FileKey => Target.ExportPath + "\n" + Target.SourcePath;
+        /// <summary>
+        /// Gets a value indicating whether the host declared its source identifiers opaque (INfsObjectIdentity).
+        /// </summary>
+        internal bool OpaqueIdentity { get; }
+
+        /// <summary>
+        /// Gets the key open and lock state is held under: the object's stable identity for opaque hosts, otherwise the
+        /// export and source path.
+        /// </summary>
+        internal string FileKey => OpaqueIdentity
+            ? NfsObjectIdentitySupport.BuildStateKey(NfsObjectIdentitySupport.ResolveIdentity(Target, PathInfo))
+            : Target.ExportPath + "\n" + Target.SourcePath;
+
+        internal NfsFileHandleIdentity Identity => NfsObjectIdentitySupport.ResolveIdentity(Target, PathInfo);
 
         internal Nfs41ResolvedHandle WithPathInfo(NfsPathInfo pathInfo)
         {
-            return new Nfs41ResolvedHandle(Export, FileHandle, Target, pathInfo);
+            return new Nfs41ResolvedHandle(Export, FileHandle, Target, pathInfo, OpaqueIdentity);
         }
     }
 }

@@ -320,8 +320,8 @@ namespace OpenNFS.Server.Internal.V41
             {
                 if (kind == NfsPathKind.Directory)
                 {
-                    IReadOnlyList<NfsDirectoryEntryInfo> entries = await _Services.Host.ReadDirectoryAsync(target.Handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
-                    if (entries.Count > 0)
+                    bool empty = await _Services.Host.IsDirectoryEmptyAsync(target.Handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+                    if (!empty)
                     {
                         return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_REMOVE, nfsstat4.NFS4ERR_NOTEMPTY);
                     }
@@ -413,7 +413,7 @@ namespace OpenNFS.Server.Internal.V41
             NfsPathInfo targetBefore = targetDirectory.PathInfo;
             if (destination.Handle is not null)
             {
-                if (Nfs41HandleResolver.IsSamePath(destination.Handle.Target.SourcePath, source.Handle.Target.SourcePath))
+                if (_Services.Handles.IsSameObject(destination.Handle, source.Handle))
                 {
                     // RFC 8881 18.26.3: renaming an object onto itself performs no action.
                     return CreateRenameResult(sourceBefore, sourceBefore, targetBefore, targetBefore);
@@ -428,8 +428,8 @@ namespace OpenNFS.Server.Internal.V41
 
                 if (destinationIsDirectory)
                 {
-                    IReadOnlyList<NfsDirectoryEntryInfo> entries = await _Services.Host.ReadDirectoryAsync(destination.Handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
-                    if (entries.Count > 0)
+                    bool empty = await _Services.Host.IsDirectoryEmptyAsync(destination.Handle.Target.SourcePath, cancellationToken).ConfigureAwait(false);
+                    if (!empty)
                     {
                         return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_RENAME, nfsstat4.NFS4ERR_EXIST);
                     }
@@ -437,8 +437,7 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             if (sourceKind == NfsPathKind.Directory
-                && (Nfs41HandleResolver.IsSamePath(targetDirectory.Target.SourcePath, source.Handle.Target.SourcePath)
-                    || Nfs41HandleResolver.IsDescendantPath(targetDirectory.Target.SourcePath, source.Handle.Target.SourcePath)))
+                && await _Services.Handles.IsSameOrBeneathAsync(targetDirectory, source.Handle, cancellationToken).ConfigureAwait(false))
             {
                 // A directory cannot be moved beneath itself.
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_RENAME, nfsstat4.NFS4ERR_INVAL);

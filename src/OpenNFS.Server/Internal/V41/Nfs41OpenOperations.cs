@@ -183,6 +183,8 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, commitStatus);
             }
 
+            await _Services.RetainedObjects.RetainAsync(file, cancellationToken).ConfigureAwait(false);
+
             if (creation.TruncateUpdate is not null)
             {
                 // UNCHECKED4 against an existing file with size zero in createattrs truncates it (RFC 8881 18.16.3).

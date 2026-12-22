@@ -32,6 +32,7 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Func<DateTimeOffset> _UtcNow;
         private readonly uint _BootEpoch;
         private readonly Dictionary<ulong, Nfs41ClientRecord> _ClientsById = new Dictionary<ulong, Nfs41ClientRecord>();
+        private long _OpenStateRemovalGeneration;
         private readonly Dictionary<string, Nfs41SessionRecord> _Sessions = new Dictionary<string, Nfs41SessionRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Nfs41OpenStateRecord>> _OpensByFile = new Dictionary<string, List<Nfs41OpenStateRecord>>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Nfs41LockStateRecord>> _LocksByFile = new Dictionary<string, List<Nfs41LockStateRecord>>(StringComparer.Ordinal);
@@ -169,6 +170,29 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 _GraceEndsUtc = gracePeriod > TimeSpan.Zero ? _UtcNow() + gracePeriod : null;
+            }
+        }
+
+        /// <summary>
+        /// Gets a counter that changes whenever open state is removed (CLOSE, lease expiry, client removal), so the
+        /// owner of per-object host references knows when to re-check them.
+        /// </summary>
+        internal long OpenStateRemovalGeneration
+        {
+            get
+            {
+                lock (_Gate)
+                {
+                    return _OpenStateRemovalGeneration;
+                }
+            }
+        }
+
+        internal bool HasOpenStateForFile(string fileKey)
+        {
+            lock (_Gate)
+            {
+                return _OpensByFile.TryGetValue(fileKey, out List<Nfs41OpenStateRecord>? opens) && opens.Count > 0;
             }
         }
 
@@ -1727,6 +1751,7 @@ namespace OpenNFS.Server.Internal.V41
 
         private void DetachOpenFromFileUnlocked(Nfs41OpenStateRecord open)
         {
+            _OpenStateRemovalGeneration++;
             if (_OpensByFile.TryGetValue(open.FileKey, out List<Nfs41OpenStateRecord>? opens))
             {
                 opens.Remove(open);

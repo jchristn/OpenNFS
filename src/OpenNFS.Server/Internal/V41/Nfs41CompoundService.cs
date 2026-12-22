@@ -85,7 +85,13 @@ namespace OpenNFS.Server.Internal.V41
                     return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.SUCCESS);
 
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_COMPOUND:
-                    byte[]? reply = await _Executor.ExecuteAsync(request.ProcedurePayload, context, cancellationToken).ConfigureAwait(false);
+                    byte[]? reply;
+                    using (NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                        NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: 1, cancellationToken)))
+                    {
+                        reply = await _Executor.ExecuteAsync(request.ProcedurePayload, context, cancellationToken).ConfigureAwait(false);
+                    }
+
                     await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
                     if (reply is null)
                     {
@@ -106,6 +112,7 @@ namespace OpenNFS.Server.Internal.V41
         {
             IReadOnlyList<Nfs41HostLockRelease> releases = _Executor.Services.State.ExpireLeases();
             await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
+            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
 
         internal void ConnectionClosed(string connectionId)
@@ -157,6 +164,8 @@ namespace OpenNFS.Server.Internal.V41
             {
                 await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
             }
+
+            await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }

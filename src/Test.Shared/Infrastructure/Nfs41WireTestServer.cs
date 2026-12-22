@@ -8,6 +8,7 @@ namespace Test.Shared.Infrastructure
     using OpenNFS.Protocol.V41.Sessions;
     using OpenNFS.Protocol.V41.State;
     using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.FileHandles;
     using OpenNFS.Server.Internal.V41;
 
@@ -54,7 +55,26 @@ namespace Test.Shared.Infrastructure
                 .UseFileHandleProvider(new PersistentMappingHandleProvider(Path.Combine(rootDirectory, "handles.json")))
                 .AddExport("/export", exportDirectory, readOnly)
                 .Build();
+            return StartCore(server, leaseTime, gracePeriod, rootDirectory, exportDirectory);
+        }
 
+        /// <summary>
+        /// Starts the host over a caller-supplied file system exported at "/" from the given source identifier.
+        /// </summary>
+        internal static Nfs41WireTestServer Start(INfsFileSystem fileSystem, string exportSourceIdentifier)
+        {
+            ArgumentNullException.ThrowIfNull(fileSystem);
+            OpenNfsServer server = new OpenNfsServerBuilder()
+                .WithServerName("opennfs-nfs41-wire")
+                .UseFileSystem(fileSystem)
+                .AddExport("/", exportSourceIdentifier)
+                .Build();
+            string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.Nfs41Wire", Guid.NewGuid().ToString("N"));
+            return StartCore(server, TimeSpan.FromSeconds(90), TimeSpan.Zero, rootDirectory, rootDirectory);
+        }
+
+        private static Nfs41WireTestServer StartCore(OpenNfsServer server, TimeSpan leaseTime, TimeSpan gracePeriod, string rootDirectory, string exportDirectory)
+        {
             byte[] identity = Encoding.UTF8.GetBytes("opennfs-nfs41-wire");
             Nfs41ChannelAttributes maximums = new Nfs41ChannelAttributes(
                 headerPadSize: 0,
@@ -90,6 +110,11 @@ namespace Test.Shared.Infrastructure
         public async ValueTask DisposeAsync()
         {
             await _Host.DisposeAsync().ConfigureAwait(false);
+            if (!Directory.Exists(RootDirectory))
+            {
+                return;
+            }
+
             try
             {
                 Directory.Delete(RootDirectory, recursive: true);
