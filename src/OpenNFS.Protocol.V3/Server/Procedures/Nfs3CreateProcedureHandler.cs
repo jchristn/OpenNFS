@@ -72,7 +72,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 {
                     NfsFileHandleTarget existingTarget = new NfsFileHandleTarget(
                         directoryTarget.ExportPath,
-                        existingChildPathInfo.Path);
+                        existingChildPathInfo.Path,
+                        existingChildPathInfo.Identity);
 
                     return new CREATE3res
                     {
@@ -169,7 +170,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
             NfsFileHandleTarget createdTarget = new NfsFileHandleTarget(
                 directoryTarget.ExportPath,
-                createdPathInfo.Path);
+                createdPathInfo.Path,
+                createdPathInfo.Identity);
 
             return new CREATE3res
             {

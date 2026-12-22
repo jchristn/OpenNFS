@@ -16,6 +16,7 @@ namespace OpenNFS.Protocol.V3.Nlm
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -50,6 +51,9 @@ namespace OpenNFS.Protocol.V3.Nlm
             {
                 throw new ArgumentException("The NLM v4 service requires an ONC RPC call envelope.", nameof(request));
             }
+
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             call_body callBody = body.cbody;
             if (callBody.rpcvers != RpcProtocolConstants.RpcVersion)

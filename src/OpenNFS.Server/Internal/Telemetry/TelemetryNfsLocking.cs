@@ -30,7 +30,7 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsLockResponse> ProcessLockAsync(NfsLockRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "process_lock", _Inner, request, static (host, value) => host.ProcessLockAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "process_lock", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ProcessLockAsync(value));
         }
     }
 }

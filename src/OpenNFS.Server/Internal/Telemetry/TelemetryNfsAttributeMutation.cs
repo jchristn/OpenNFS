@@ -30,7 +30,7 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsSetAttributesResponse> SetAttributesAsync(NfsSetAttributesRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_attributes", _Inner, request, static (host, value) => host.SetAttributesAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_attributes", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.SetAttributesAsync(value));
         }
     }
 }

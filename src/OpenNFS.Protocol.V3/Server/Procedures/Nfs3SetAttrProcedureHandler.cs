@@ -78,6 +78,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     return CreateFailureResult(nfsstat3.NFS3ERR_NOTSUPP, currentWcc);
                 }
 
+                if (_server.Settings.UsesOpaqueIdentity)
+                {
+                    // The legacy fallback below treats the source identifier as a local path; opaque identifiers are not paths.
+                    return CreateFailureResult(nfsstat3.NFS3ERR_NOTSUPP, currentWcc);
+                }
+
                 if (!TryApplyLegacyTimestampUpdates(
                     resolution.PathInfo,
                     setAccessTime,

@@ -127,7 +127,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
             NfsFileHandleTarget createdTarget = new NfsFileHandleTarget(
                 directoryResolution.Target.ExportPath,
-                createdPathInfo.Path);
+                createdPathInfo.Path,
+                createdPathInfo.Identity);
 
             return new MKDIR3res
             {

@@ -107,6 +107,8 @@ namespace OpenNFS.Server.Internal.V42
                     status: accept_stat.GARBAGE_ARGS);
             }
 
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: (int)Math.Min(arguments.minorversion, int.MaxValue), cancellationToken));
             Nfs42OperationContext context = new Nfs42OperationContext(connectionIdentity);
             COMPOUND4res response = await executor.ExecuteAsync(arguments, context, cancellationToken).ConfigureAwait(false);
             return Nfs42CompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, response);

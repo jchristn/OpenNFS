@@ -30,12 +30,12 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public ValueTask<NfsCopyResponse> CopyAsync(NfsCopyRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "copy", _Inner, request, static (host, value) => host.CopyAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "copy", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CopyAsync(value));
         }
 
         public ValueTask<NfsCloneResponse> CloneAsync(NfsCloneRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "clone", _Inner, request, static (host, value) => host.CloneAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "clone", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CloneAsync(value));
         }
     }
 }

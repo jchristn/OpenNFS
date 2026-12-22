@@ -148,6 +148,13 @@ namespace OpenNFS.Server.Internal.V42
                             else if (sequenceOutcome.State == Nfs41SlotState.Fresh)
                             {
                                 freshSequenceOutcome = sequenceOutcome;
+                                NfsCallerContext? sequenceCaller = NfsCallerContextScope.Current;
+                                if (sequenceCaller is not null && sequenceOutcome.Session is not null)
+                                {
+                                    NfsCallerContextScope.Replace(sequenceCaller.WithSession(
+                                        sequenceOutcome.Session.SessionId.ToBytes(),
+                                        sequenceOutcome.Session.ClientId));
+                                }
                             }
                             else
                             {
@@ -416,7 +423,7 @@ namespace OpenNFS.Server.Internal.V42
 
             Nfs42ResolvedHandle resolvedHandle =
                 await CreateResolvedHandleAsync(
-                    new NfsFileHandleTarget(currentHandle.Target.ExportPath, lookupResponse.PathInfo.Path),
+                    new NfsFileHandleTarget(currentHandle.Target.ExportPath, lookupResponse.PathInfo.Path, lookupResponse.PathInfo.Identity),
                     cancellationToken).ConfigureAwait(false);
             state.SetCurrentHandle(resolvedHandle);
 
@@ -635,11 +642,12 @@ namespace OpenNFS.Server.Internal.V42
             NfsFileHandleTarget target,
             CancellationToken cancellationToken)
         {
-            NfsFileHandle fileHandle = await server.CreateFileHandleAsync(target, cancellationToken).ConfigureAwait(false);
             NfsGetPathInfoResponse pathInfoResponse =
                 await server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
                     new NfsGetPathInfoRequest(target.SourcePath, cancellationToken)).ConfigureAwait(false);
-            return new Nfs42ResolvedHandle(fileHandle, target, pathInfoResponse.PathInfo);
+            NfsFileHandleTarget identifiedTarget = NfsObjectIdentitySupport.WithIdentity(target, pathInfoResponse.PathInfo);
+            NfsFileHandle fileHandle = await server.CreateFileHandleAsync(identifiedTarget, cancellationToken).ConfigureAwait(false);
+            return new Nfs42ResolvedHandle(fileHandle, identifiedTarget, pathInfoResponse.PathInfo);
         }
 
         private async Task<Nfs42ResolvedHandle?> ResolveExistingHandleAsync(byte[] fileHandleBytes, CancellationToken cancellationToken)

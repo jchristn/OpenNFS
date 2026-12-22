@@ -34,6 +34,7 @@ namespace OpenNFS.Protocol.V40.State
         private ulong _nextClientId = 1UL;
         private ulong _nextConfirmToken = 1UL;
         private ulong _nextStateToken = 1UL;
+        private long _openStateRemovalGeneration;
 
         internal Nfs40StateManager(
             TimeSpan? leaseWindow = null,
@@ -238,6 +239,7 @@ namespace OpenNFS.Protocol.V40.State
                 CaptureReclaimStateUnlocked();
 
                 _statesByToken.Clear();
+                _openStateRemovalGeneration++;
                 _lockStatesByToken.Clear();
                 _delegationStatesByToken.Clear();
 
@@ -252,6 +254,44 @@ namespace OpenNFS.Protocol.V40.State
                 }
 
                 _gracePeriodEndsUtc = now.Add(_gracePeriodDuration);
+            }
+        }
+
+        /// <summary>
+        /// Gets a counter that changes whenever open state is removed (CLOSE, lease expiry, recovery), so callers that track
+        /// per-object open references know when to re-check them.
+        /// </summary>
+        internal long OpenStateRemovalGeneration
+        {
+            get
+            {
+                lock (_syncRoot)
+                {
+                    return _openStateRemovalGeneration;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reports whether any open state is held under a file key, after removing expired clients.
+        /// </summary>
+        /// <param name="fileKey">The file key.</param>
+        /// <returns>True when at least one open stateid refers to the file.</returns>
+        internal bool HasOpenStateForFile(string fileKey)
+        {
+            DateTimeOffset now = GetUtcNow();
+            lock (_syncRoot)
+            {
+                CleanupExpiredClientsUnlocked(now);
+                foreach (OpenStateRecord openState in _statesByToken.Values)
+                {
+                    if (string.Equals(openState.FileKey, fileKey, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
         }
 
@@ -583,6 +623,7 @@ namespace OpenNFS.Protocol.V40.State
                 }
 
                 _statesByToken.Remove(stateRecord.TokenKey);
+                _openStateRemovalGeneration++;
                 stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
 
                 return new Nfs40OpenStateTransitionResult(
@@ -1651,6 +1692,7 @@ namespace OpenNFS.Protocol.V40.State
             foreach (string stateKey in client.StateKeys)
             {
                 _statesByToken.Remove(stateKey);
+                _openStateRemovalGeneration++;
             }
 
             foreach (string stateKey in client.LockStateKeys)

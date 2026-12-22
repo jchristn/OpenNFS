@@ -2,11 +2,12 @@ namespace OpenNFS.Server.Requests
 {
     using System;
     using System.Threading;
+    using OpenNFS.Server.Internal;
 
     /// <summary>
     /// Request context for renaming or moving a filesystem entry between host-local directory paths.
     /// </summary>
-    public sealed class NfsRenamePathRequest
+    public sealed class NfsRenamePathRequest : INfsCallerBearingRequest
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="NfsRenamePathRequest"/> class.
@@ -60,6 +61,37 @@ namespace OpenNFS.Server.Requests
         }
 
         /// <summary>
+        /// Initializes a new instance of the <see cref="NfsRenamePathRequest"/> class with the context of the protocol caller that caused it.
+        /// </summary>
+        /// <param name="sourceParentDirectorySourcePath">Host-local source path for the source parent directory.</param>
+        /// <param name="sourceEntryName">Single entry name to rename beneath the source parent directory.</param>
+        /// <param name="destinationParentDirectorySourcePath">Host-local source path for the destination parent directory.</param>
+        /// <param name="destinationEntryName">Single destination entry name beneath the destination parent directory.</param>
+        /// <param name="sourcePathKind">Expected kind for the source filesystem entry.</param>
+        /// <param name="replaceExistingDestination">True to replace an existing destination entry when the host filesystem supports it.</param>
+        /// <param name="cancellationToken">Cancellation token for the rename operation.</param>
+        /// <param name="caller">
+        /// Identity and transport context of the protocol caller that caused this request,
+        /// or <c>null</c> when the request does not originate from a protocol call (for example export validation at startup).
+        /// </param>
+        /// <exception cref="ArgumentException">
+        /// Thrown when any source or destination directory path or entry name is empty or whitespace.
+        /// </exception>
+        public NfsRenamePathRequest(
+            string sourceParentDirectorySourcePath,
+            string sourceEntryName,
+            string destinationParentDirectorySourcePath,
+            string destinationEntryName,
+            NfsPathKind sourcePathKind,
+            bool replaceExistingDestination,
+            CancellationToken cancellationToken,
+            NfsCallerContext? caller)
+            : this(sourceParentDirectorySourcePath, sourceEntryName, destinationParentDirectorySourcePath, destinationEntryName, sourcePathKind, replaceExistingDestination, cancellationToken)
+        {
+            Caller = caller;
+        }
+
+        /// <summary>
         /// Gets the host-local source path for the source parent directory.
         /// </summary>
         public string SourceParentDirectorySourcePath { get; }
@@ -93,5 +125,17 @@ namespace OpenNFS.Server.Requests
         /// Gets the cancellation token for the rename operation.
         /// </summary>
         public CancellationToken CancellationToken { get; }
+
+        /// <summary>
+        /// Gets the identity and transport context of the protocol caller that caused this request.
+        /// The value is <c>null</c> when the request does not originate from a protocol call, or when the protocol
+        /// path that issued it does not supply caller information.
+        /// </summary>
+        public NfsCallerContext? Caller { get; private set; }
+
+        void INfsCallerBearingRequest.AttachCaller(NfsCallerContext caller)
+        {
+            Caller ??= caller;
+        }
     }
 }

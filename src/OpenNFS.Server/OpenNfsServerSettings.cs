@@ -112,6 +112,10 @@ namespace OpenNFS.Server
 
             FileSystem = fileSystem;
             InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem);
+            ObjectIdentity = fileSystem as INfsObjectIdentity;
+            InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
+            DirectoryPaging = fileSystem as INfsDirectoryPaging;
+            InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             ServerName = serverName;
             ListenerAddress = listenerAddress;
             ListenerPort = listenerPort;
@@ -187,6 +191,30 @@ namespace OpenNFS.Server
         public INfsFileSystem FileSystem { get; }
 
         internal INfsFileSystem InstrumentedFileSystem { get; }
+
+        /// <summary>
+        /// Gets the opaque-identity contract of the configured file system, or <c>null</c> when the file system does not
+        /// implement <see cref="INfsObjectIdentity"/> and its source identifiers are treated as paths.
+        /// </summary>
+        public INfsObjectIdentity? ObjectIdentity { get; }
+
+        /// <summary>
+        /// Gets the paged directory-read contract of the configured file system, or <c>null</c> when the file system does not
+        /// implement <see cref="INfsDirectoryPaging"/> and directories are read whole.
+        /// </summary>
+        public INfsDirectoryPaging? DirectoryPaging { get; }
+
+        internal INfsObjectIdentity? InstrumentedObjectIdentity { get; }
+
+        internal INfsDirectoryPaging? InstrumentedDirectoryPaging { get; }
+
+        internal bool UsesOpaqueIdentity
+        {
+            get
+            {
+                return ObjectIdentity is not null;
+            }
+        }
 
         internal INfsMountAuthorization InstrumentedMountAuthorization { get; }
 

@@ -12,6 +12,7 @@ namespace OpenNFS.Protocol.V3.Mount
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -77,6 +78,9 @@ namespace OpenNFS.Protocol.V3.Mount
             {
                 return disposition.Reply!;
             }
+
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, disposition.AuthenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             switch (callBody.proc)
             {
@@ -445,12 +449,20 @@ namespace OpenNFS.Protocol.V3.Mount
                         });
                 }
 
+                NfsFileHandleTarget rootTarget = new NfsFileHandleTarget(
+                    matchingExport.ExportPath,
+                    matchingExport.SourcePath);
+                if (_server.Settings.UsesOpaqueIdentity)
+                {
+                    // Mint the root handle with the host's stable identity so it matches handles minted from LOOKUP answers.
+                    NfsGetPathInfoResponse rootPathInfo =
+                        await _server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
+                            new NfsGetPathInfoRequest(matchingExport.SourcePath, cancellationToken)).ConfigureAwait(false);
+                    rootTarget = NfsObjectIdentitySupport.WithIdentity(rootTarget, rootPathInfo.PathInfo);
+                }
+
                 NfsFileHandle rootHandle =
-                    await _server.CreateFileHandleAsync(
-                        new NfsFileHandleTarget(
-                            matchingExport.ExportPath,
-                            matchingExport.SourcePath),
-                        cancellationToken).ConfigureAwait(false);
+                    await _server.CreateFileHandleAsync(rootTarget, cancellationToken).ConfigureAwait(false);
 
                 byte[] handleBytes = rootHandle.ToArray();
                 if (handleBytes.Length > (int)Nfs3Constants.FHSIZE3)

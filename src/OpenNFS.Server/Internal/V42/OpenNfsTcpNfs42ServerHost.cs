@@ -205,6 +205,10 @@ namespace OpenNFS.Server.Internal.V42
                 try
                 {
                     string remoteEndpoint = client.Client.RemoteEndPoint?.ToString() ?? Guid.NewGuid().ToString();
+                    RpcConnectionInfo connection = new RpcConnectionInfo(
+                        RpcTransportProtocol.Tcp,
+                        client.Client.RemoteEndPoint as IPEndPoint,
+                        client.Client.LocalEndPoint as IPEndPoint);
                     Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> dispatch = OpenNfsServerInstrumentation.InstrumentHandler(
                         (message, token) => service.DispatchAsync(message, remoteEndpoint, token),
                         remoteEndpoint);
@@ -236,6 +240,7 @@ namespace OpenNFS.Server.Internal.V42
                         RpcMessageEnvelope reply;
                         try
                         {
+                            request = new RpcMessageEnvelope(request.Header, request.ProcedurePayload, request.RequesterIdentity, connection);
                             reply = await dispatch(request, cancellationToken).ConfigureAwait(false);
                         }
                         catch (OperationCanceledException)

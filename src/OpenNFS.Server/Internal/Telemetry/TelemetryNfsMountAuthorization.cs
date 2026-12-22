@@ -30,7 +30,7 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsAuthorizeMountResponse> AuthorizeAsync(NfsAuthorizeMountRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "authorize", _Inner, request, static (host, value) => host.AuthorizeAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "authorize", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.AuthorizeAsync(value));
         }
     }
 }

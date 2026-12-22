@@ -7,6 +7,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -85,11 +86,38 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTSUPP, currentFromDirectoryWcc, currentToDirectoryWcc);
             }
 
-            string destinationSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(toDirectoryTarget.SourcePath, toEntryName);
-            if (fromChildPathInfo.Kind == NfsPathKind.Directory
-                && IsPathDescendantOf(destinationSourcePath, fromChildPathInfo.Path))
+            bool opaqueIdentity = _server.Settings.UsesOpaqueIdentity;
+            string? destinationSourcePath = null;
+            if (opaqueIdentity)
             {
-                return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentFromDirectoryWcc, currentToDirectoryWcc);
+                if (fromChildPathInfo.Kind == NfsPathKind.Directory)
+                {
+                    OpenNfsExportDefinition? renameExport =
+                        await NfsNamespaceSupport.FindExportAsync(_server, toDirectoryTarget.ExportPath, cancellationToken).ConfigureAwait(false);
+                    if (renameExport is null)
+                    {
+                        return CreateFailureResult(nfsstat3.NFS3ERR_STALE, currentFromDirectoryWcc, currentToDirectoryWcc);
+                    }
+
+                    if (await NfsNamespaceSupport.IsSameOrBeneathAsync(
+                        _server,
+                        renameExport,
+                        toDirectoryTarget.SourcePath,
+                        fromChildPathInfo.Path,
+                        cancellationToken).ConfigureAwait(false))
+                    {
+                        return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentFromDirectoryWcc, currentToDirectoryWcc);
+                    }
+                }
+            }
+            else
+            {
+                destinationSourcePath = OpenNFS.Server.Internal.NfsSourcePath.Combine(toDirectoryTarget.SourcePath, toEntryName);
+                if (fromChildPathInfo.Kind == NfsPathKind.Directory
+                    && IsPathDescendantOf(destinationSourcePath, fromChildPathInfo.Path))
+                {
+                    return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentFromDirectoryWcc, currentToDirectoryWcc);
+                }
             }
 
             NfsPathInfo toChildPathInfo =
@@ -104,10 +132,14 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTSUPP, currentFromDirectoryWcc, currentToDirectoryWcc);
             }
 
-            bool isSamePath = string.Equals(
-                NormalizePath(fromChildPathInfo.Path),
-                NormalizePath(destinationSourcePath),
-                StringComparison.OrdinalIgnoreCase);
+            bool isSamePath = opaqueIdentity
+                ? (NfsObjectIdentitySupport.IsSameObject(fromDirectoryTarget.SourcePath, toDirectoryTarget.SourcePath)
+                    && string.Equals(fromEntryName, toEntryName, StringComparison.Ordinal))
+                    || (toChildPathInfo.Exists && NfsObjectIdentitySupport.IsSameObject(fromChildPathInfo.Path, toChildPathInfo.Path))
+                : string.Equals(
+                    NormalizePath(fromChildPathInfo.Path),
+                    NormalizePath(destinationSourcePath!),
+                    StringComparison.OrdinalIgnoreCase);
             if (isSamePath)
             {
                 return new RENAME3res
@@ -133,16 +165,10 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     return CreateFailureResult(nfsstat3.NFS3ERR_ISDIR, currentFromDirectoryWcc, currentToDirectoryWcc);
                 }
 
-                if (toChildPathInfo.Kind == NfsPathKind.Directory)
+                if (toChildPathInfo.Kind == NfsPathKind.Directory
+                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, toChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
                 {
-                    NfsReadDirectoryResponse destinationDirectoryResponse =
-                        await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
-                            new NfsReadDirectoryRequest(toChildPathInfo.Path, cancellationToken)).ConfigureAwait(false);
-
-                    if (destinationDirectoryResponse.Entries.Count > 0)
-                    {
-                        return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentFromDirectoryWcc, currentToDirectoryWcc);
-                    }
+                    return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentFromDirectoryWcc, currentToDirectoryWcc);
                 }
             }
 

@@ -14,6 +14,8 @@ namespace OpenNFS.Protocol.V40.Compound
 
     internal static class Nfs40AttributeEncoder
     {
+        private const string OpaqueFileSystemIdSeed = "opennfs-opaque-identity";
+
         private static readonly int[] _baseSupportedAttributeIds = new[]
         {
             (int)Nfs40Constants.FATTR4_SUPPORTED_ATTRS,
@@ -175,7 +177,8 @@ namespace OpenNFS.Protocol.V40.Compound
                     resolvedHandle,
                     advertisedAttributeIds,
                     identityResponse,
-                    aclResponse);
+                    aclResponse,
+                    server.Settings.UsesOpaqueIdentity);
             }
 
             return new TryCreateAttributesResult(
@@ -532,9 +535,12 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateStableHash64(stableKey);
         }
 
-        private static fsid4 CreateFileSystemId(Nfs40CompoundResolvedHandle resolvedHandle)
+        private static fsid4 CreateFileSystemId(Nfs40CompoundResolvedHandle resolvedHandle, bool opaqueIdentity)
         {
-            string pathRoot = Path.GetPathRoot(resolvedHandle.Target.SourcePath) ?? resolvedHandle.Target.SourcePath;
+            // Opaque source identifiers are not paths, so every object of such a host shares one file system ID.
+            string pathRoot = opaqueIdentity
+                ? OpaqueFileSystemIdSeed
+                : Path.GetPathRoot(resolvedHandle.Target.SourcePath) ?? resolvedHandle.Target.SourcePath;
             return new fsid4
             {
                 major = CreateStableHash64(pathRoot),
@@ -855,10 +861,11 @@ namespace OpenNFS.Protocol.V40.Compound
             Nfs40CompoundResolvedHandle resolvedHandle,
             IReadOnlyList<int> supportedAttributeIds,
             NfsGetIdentityResponse? identityResponse,
-            NfsGetAclResponse? aclResponse)
+            NfsGetAclResponse? aclResponse,
+            bool opaqueIdentity)
         {
             ulong fileId = CreateFileId(resolvedHandle);
-            Nfs40SpaceInfo spaceInfo = CreateSpaceInfo(resolvedHandle);
+            Nfs40SpaceInfo spaceInfo = opaqueIdentity ? default : CreateSpaceInfo(resolvedHandle);
 
             switch (attributeId)
             {
@@ -924,7 +931,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_FSID:
                     new fattr4_fsid
                     {
-                        Value = CreateFileSystemId(resolvedHandle),
+                        Value = CreateFileSystemId(resolvedHandle, opaqueIdentity),
                     }.WriteTo(writer);
                     break;
 

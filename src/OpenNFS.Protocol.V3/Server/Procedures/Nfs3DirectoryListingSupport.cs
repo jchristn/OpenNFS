@@ -104,6 +104,33 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             return writer.ToArray().Length;
         }
 
+        /// <summary>
+        /// Bytes one entry adds to a <c>dirlist3</c>: the entry with an empty next pointer, which stands for the pointer
+        /// discriminant that precedes it.
+        /// </summary>
+        internal static int MeasureEntryLength(entry3 entry)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+
+            entry.nextentry = new entry3list();
+            XdrWriter writer = new XdrWriter();
+            entry.WriteTo(writer);
+            return writer.ToArray().Length;
+        }
+
+        /// <summary>
+        /// Bytes one entry adds to a <c>dirlistplus3</c>.
+        /// </summary>
+        internal static int MeasureEntryPlusLength(entryplus3 entry)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+
+            entry.nextentry = new entryplus3list();
+            XdrWriter writer = new XdrWriter();
+            entry.WriteTo(writer);
+            return writer.ToArray().Length;
+        }
+
         internal static entry3list BuildEntryList(IReadOnlyList<entry3> entries)
         {
             ArgumentNullException.ThrowIfNull(entries);

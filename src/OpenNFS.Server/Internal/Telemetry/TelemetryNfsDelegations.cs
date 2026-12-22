@@ -30,17 +30,17 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsAcquireDelegationResponse> AcquireDelegationAsync(NfsAcquireDelegationRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "acquire_delegation", _Inner, request, static (host, value) => host.AcquireDelegationAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "acquire_delegation", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.AcquireDelegationAsync(value));
         }
 
         public Task RecallDelegationAsync(NfsRecallDelegationRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "recall_delegation", _Inner, request, static (host, value) => host.RecallDelegationAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "recall_delegation", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RecallDelegationAsync(value));
         }
 
         public Task ReturnDelegationAsync(NfsReturnDelegationRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "return_delegation", _Inner, request, static (host, value) => host.ReturnDelegationAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "return_delegation", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReturnDelegationAsync(value));
         }
     }
 }

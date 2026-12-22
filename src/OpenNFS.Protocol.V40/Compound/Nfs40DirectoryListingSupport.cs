@@ -10,6 +10,25 @@ namespace OpenNFS.Protocol.V40.Compound
 
     internal static class Nfs40DirectoryListingSupport
     {
+        /// <summary>
+        /// Cookie of the first directory entry. RFC 7530 16.24.4 reserves cookies 0, 1 and 2.
+        /// </summary>
+        internal const ulong FirstEntryCookie = 3UL;
+
+        /// <summary>
+        /// Bytes one entry adds to a <c>dirlist4</c>: the entry with a null next pointer, which stands for the pointer
+        /// discriminant that precedes it.
+        /// </summary>
+        internal static int MeasureEntryLength(entry4 entry)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+
+            entry.nextentry = null;
+            XdrWriter writer = new XdrWriter();
+            entry.WriteTo(writer);
+            return writer.ToArray().Length;
+        }
+
         internal static entry4? BuildEntryList(IReadOnlyList<entry4> entries)
         {
             if (entries.Count < 1)
@@ -44,14 +63,13 @@ namespace OpenNFS.Protocol.V40.Compound
             for (int index = 0; index < entries.Count; index++)
             {
                 NfsDirectoryEntryInfo entry = entries[index];
+                // Cookies are positions in the listing, so only the names (in order) decide whether they still hold.
+                // A verifier that also changed with sizes or times would fail a listing with NFS4ERR_NOT_SAME whenever a
+                // file in the directory was written.
                 builder.Append('|');
+                builder.Append(entry.Name.Length);
+                builder.Append(':');
                 builder.Append(entry.Name);
-                builder.Append(':');
-                builder.Append(entry.PathInfo.Kind);
-                builder.Append(':');
-                builder.Append(entry.PathInfo.Length);
-                builder.Append(':');
-                builder.Append(entry.PathInfo.ChangeTimeUtc?.UtcTicks ?? 0L);
             }
 
             byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));

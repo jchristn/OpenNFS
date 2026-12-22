@@ -6,6 +6,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -62,14 +63,24 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
-            NfsLookupPathResponse lookupResponse =
-                await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        directoryResolution.Target!.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsPathInfo childPathInfo;
+            if (_server.Settings.UsesOpaqueIdentity && (entryName == "." || entryName == ".."))
+            {
+                // Opaque identifiers cannot be navigated by name arithmetic: "." is the directory itself and ".." comes
+                // from the host's parent lookup (the export root is its own parent, as on a local file system).
+                childPathInfo = await ResolveDotEntryAsync(directoryResolution, entryName, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                NfsLookupPathResponse lookupResponse =
+                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            directoryResolution.Target!.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+                childPathInfo = lookupResponse.PathInfo;
+            }
 
-            NfsPathInfo childPathInfo = lookupResponse.PathInfo;
             if (!childPathInfo.Exists)
             {
                 return new LOOKUP3res
@@ -95,8 +106,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
 
             NfsFileHandleTarget childTarget = new NfsFileHandleTarget(
-                directoryResolution.Target.ExportPath,
-                childPathInfo.Path);
+                directoryResolution.Target!.ExportPath,
+                childPathInfo.Path,
+                childPathInfo.Identity);
             NfsFileHandle childFileHandle =
                 await _server.CreateFileHandleAsync(childTarget, cancellationToken).ConfigureAwait(false);
             fattr3 childAttributes = Nfs3MetadataResolver.CreateAttributes(childTarget, childPathInfo);
@@ -118,6 +130,40 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     dir_attributes = directoryResolution.PostOperationAttributes,
                 },
             };
+        }
+
+        private async Task<NfsPathInfo> ResolveDotEntryAsync(
+            Nfs3ObjectResolution directoryResolution,
+            string entryName,
+            CancellationToken cancellationToken)
+        {
+            NfsFileHandleTarget directoryTarget = directoryResolution.Target!;
+            NfsPathInfo directoryPathInfo = directoryResolution.PathInfo!;
+            if (entryName == ".")
+            {
+                return directoryPathInfo;
+            }
+
+            OpenNfsExportDefinition? export =
+                await NfsNamespaceSupport.FindExportAsync(_server, directoryTarget.ExportPath, cancellationToken).ConfigureAwait(false);
+            if (export is null)
+            {
+                return new NfsPathInfo(directoryTarget.SourcePath, NfsPathKind.Missing);
+            }
+
+            if (NfsObjectIdentitySupport.IsSameObject(directoryTarget.SourcePath, export.SourcePath))
+            {
+                return directoryPathInfo;
+            }
+
+            NfsGetParentResponse parentResponse =
+                await _server.Settings.InstrumentedObjectIdentity!.GetParentAsync(
+                    new NfsGetParentRequest(
+                        export.ExportPath,
+                        export.SourcePath,
+                        directoryTarget.SourcePath,
+                        cancellationToken)).ConfigureAwait(false);
+            return parentResponse.Parent ?? new NfsPathInfo(directoryTarget.SourcePath, NfsPathKind.Missing);
         }
 
         protected override void WriteResult(LOOKUP3res result, XdrWriter writer)

@@ -30,12 +30,12 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsGetIdentityResponse> GetIdentityAsync(NfsGetIdentityRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_identity", _Inner, request, static (host, value) => host.GetIdentityAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_identity", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.GetIdentityAsync(value));
         }
 
         public Task<NfsSetIdentityResponse> SetIdentityAsync(NfsSetIdentityRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_identity", _Inner, request, static (host, value) => host.SetIdentityAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_identity", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.SetIdentityAsync(value));
         }
     }
 }
