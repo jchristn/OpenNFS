@@ -9,12 +9,14 @@ namespace OpenNFS.Client.Internal
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Rpc.Transport;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Telemetry;
 
     internal sealed class OpenNfsNetworkRpcExecutor : IOpenNfsRpcExecutor, IAsyncDisposable
     {
         private readonly OpenNfsTcpRpcExecutor _tcpRpcExecutor;
         private readonly OpenNfsUdpRpcExecutor _udpRpcExecutor = new OpenNfsUdpRpcExecutor();
+        private readonly bool _tlsEnabled;
 
         internal OpenNfsNetworkRpcExecutor()
             : this(OpenNfsTcpRpcExecutor.DefaultMaxConnectionsPerEndpoint, OpenNfsTcpRpcExecutor.DefaultIdleConnectionTimeout)
@@ -22,8 +24,14 @@ namespace OpenNFS.Client.Internal
         }
 
         internal OpenNfsNetworkRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout)
+            : this(maxConnectionsPerEndpoint, idleConnectionTimeout, null)
         {
-            _tcpRpcExecutor = new OpenNfsTcpRpcExecutor(maxConnectionsPerEndpoint, idleConnectionTimeout);
+        }
+
+        internal OpenNfsNetworkRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout, RpcTlsClientOptions? tls)
+        {
+            _tcpRpcExecutor = new OpenNfsTcpRpcExecutor(maxConnectionsPerEndpoint, idleConnectionTimeout, tls);
+            _tlsEnabled = tls is not null;
         }
 
         internal OpenNfsRpcConnectionPool TcpPool => _tcpRpcExecutor.Pool;
@@ -42,7 +50,8 @@ namespace OpenNFS.Client.Internal
             ArgumentNullException.ThrowIfNull(attempt);
 
             OpenNfsClientInstrumentation.SetPeer(attempt.Endpoint.Host, attempt.Endpoint.Port);
-            if (!ShouldUseUdpFallback(request))
+            // RPC-with-TLS protects TCP only (DTLS is not implemented), so a TLS client never falls back to cleartext UDP.
+            if (_tlsEnabled || !ShouldUseUdpFallback(request))
             {
                 return await ExecuteTcpAsync(request, attempt, cancellationToken).ConfigureAwait(false);
             }

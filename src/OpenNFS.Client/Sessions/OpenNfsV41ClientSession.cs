@@ -6,6 +6,7 @@ namespace OpenNFS.Client.Sessions
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
+    using OpenNFS.Rpc.Transport;
 
     /// <summary>
     /// Represents an established NFSv4.1 client session bound to a single TCP connection.
@@ -104,6 +105,12 @@ namespace OpenNFS.Client.Sessions
         public ulong ServerMinorId => serverMinorId;
 
         /// <summary>
+        /// Gets the transport security of the session's current connection: cleartext, or the RPC-with-TLS session negotiated
+        /// when <see cref="OpenNfsV41ClientSessionOptions.Tls"/> is set. Never null.
+        /// </summary>
+        public RpcTransportSecurity TransportSecurity => connection.Security;
+
+        /// <summary>
         /// Gets the server-owner major identifier returned by <c>EXCHANGE_ID</c>.
         /// </summary>
         /// <remarks>
@@ -185,6 +192,7 @@ namespace OpenNFS.Client.Sessions
                     options.CallTimeout,
                     options.AuthenticationFlavor,
                     options.AuthSysCredentials,
+                    options.Tls,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -459,6 +467,7 @@ namespace OpenNFS.Client.Sessions
                         callTimeout,
                         authenticationFlavor,
                         authSysCredentials,
+                        failedConnection.Tls,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -536,6 +545,7 @@ namespace OpenNFS.Client.Sessions
                         callTimeout,
                         authenticationFlavor,
                         authSysCredentials,
+                        connection.Tls,
                         cancellationToken)
                     .ConfigureAwait(false);
 

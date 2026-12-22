@@ -10,6 +10,8 @@ namespace OpenNFS.Client.Internal
     using OpenNFS.Rpc.RecordMarking;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Rpc.Transport;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Telemetry;
 
     /// <summary>
@@ -35,7 +37,7 @@ namespace OpenNFS.Client.Internal
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
         private readonly ConcurrentDictionary<uint, TaskCompletionSource<RpcMessageEnvelope>> _pending =
             new ConcurrentDictionary<uint, TaskCompletionSource<RpcMessageEnvelope>>();
-        private readonly NetworkStream _stream;
+        private readonly Stream _stream;
         private readonly object _stateLock = new object();
         private readonly SemaphoreSlim _writeGate = new SemaphoreSlim(1, 1);
         private long _lastActivityTicks;
@@ -43,17 +45,23 @@ namespace OpenNFS.Client.Internal
         private string _retireReason = OpenNfsTelemetryNames.ReasonRetired;
         private int _state;
 
-        private OpenNfsPooledRpcConnection(OpenNfsEndpoint endpoint, TcpClient client)
+        private OpenNfsPooledRpcConnection(OpenNfsEndpoint endpoint, TcpClient client, Stream stream, RpcTransportSecurity security)
         {
             Endpoint = endpoint;
             _client = client;
-            _stream = client.GetStream();
+            _stream = stream;
+            Security = security;
             _lastActivityTicks = Environment.TickCount64;
             _lastReceiveTicks = _lastActivityTicks;
             _ = Task.Run(ReadLoopAsync);
         }
 
         internal OpenNfsEndpoint Endpoint { get; }
+
+        /// <summary>
+        /// Gets the transport security negotiated for this connection (test hook).
+        /// </summary>
+        internal RpcTransportSecurity Security { get; }
 
         internal bool IsUsable => Volatile.Read(ref _state) == StateOpen;
 
@@ -67,6 +75,18 @@ namespace OpenNFS.Client.Internal
             OpenNfsEndpoint endpoint,
             TimeSpan connectionTimeout,
             string operationName,
+            CancellationToken cancellationToken)
+        {
+            return await ConnectAsync(endpoint, connectionTimeout, operationName, null, 0, 0, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal static async Task<OpenNfsPooledRpcConnection> ConnectAsync(
+            OpenNfsEndpoint endpoint,
+            TimeSpan connectionTimeout,
+            string operationName,
+            RpcTlsClientOptions? tls,
+            uint probeProgram,
+            uint probeVersion,
             CancellationToken cancellationToken)
         {
             TcpClient client = new TcpClient
@@ -97,7 +117,19 @@ namespace OpenNFS.Client.Internal
                 }
 
                 client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-                return new OpenNfsPooledRpcConnection(endpoint, client);
+                if (tls is null)
+                {
+                    return new OpenNfsPooledRpcConnection(endpoint, client, client.GetStream(), RpcTransportSecurity.Cleartext);
+                }
+
+                // RFC 9289 Section 4.1: probe with AUTH_TLS on the new connection, then upgrade it in place.
+                RpcTlsClientConnection upgraded = await RpcTlsClient.StartTlsAsync(
+                    client.GetStream(),
+                    probeProgram,
+                    probeVersion,
+                    tls,
+                    cancellationToken).ConfigureAwait(false);
+                return new OpenNfsPooledRpcConnection(endpoint, client, upgraded.Stream, upgraded.Security);
             }
             catch
             {
@@ -254,6 +286,14 @@ namespace OpenNFS.Client.Internal
                 _lifetime.Cancel();
             }
             catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                _stream.Dispose();
+            }
+            catch (Exception)
             {
             }
 

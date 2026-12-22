@@ -5,6 +5,7 @@ namespace OpenNFS.Client.Internal
     using System.Threading.Tasks;
     using OpenNFS.Client.Internal.TransportPipeline;
     using OpenNFS.Rpc.RpcMessages;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// Executes ONC RPC calls over persistent, pooled TCP connections that multiplex outstanding calls by xid.
@@ -23,8 +24,13 @@ namespace OpenNFS.Client.Internal
         }
 
         internal OpenNfsTcpRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout)
+            : this(maxConnectionsPerEndpoint, idleConnectionTimeout, null)
         {
-            _pool = new OpenNfsRpcConnectionPool(maxConnectionsPerEndpoint, idleConnectionTimeout);
+        }
+
+        internal OpenNfsTcpRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout, RpcTlsClientOptions? tls)
+        {
+            _pool = new OpenNfsRpcConnectionPool(maxConnectionsPerEndpoint, idleConnectionTimeout, tls);
         }
 
         internal OpenNfsRpcConnectionPool Pool => _pool;
