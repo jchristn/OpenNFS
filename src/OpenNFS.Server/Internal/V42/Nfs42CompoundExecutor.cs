@@ -247,9 +247,12 @@ namespace OpenNFS.Server.Internal.V42
                             result = await HandleCloneAsync(operation.opclone ?? new CLONE4args(), state).ConfigureAwait(false);
                             break;
                         default:
-                            // RFC 7862 13 and RFC 8881 15.2: an operation the server does not offer is answered with
-                            // NFS4ERR_NOTSUPP in that operation's own result arm.
-                            result = Nfs42ResultFactory.CreateStatus(opnum ?? nfs_opnum4.OP_ILLEGAL, nfsstat4.NFS4ERR_NOTSUPP);
+                            result = new nfs_resop4
+                            {
+                                // RFC 7862 13 and RFC 8881 15.2: an operation the server does not offer is answered
+                                // with NFS4ERR_NOTSUPP in that operation's own result arm.
+                                resop = opnum ?? nfs_opnum4.OP_ILLEGAL,
+                            }.WithStatus(nfsstat4.NFS4ERR_NOTSUPP);
                             finalStatus = nfsstat4.NFS4ERR_NOTSUPP;
                             break;
                     }

@@ -1,5 +1,6 @@
 namespace OpenNFS.Server.Internal.V42
 {
+    using System;
     using OpenNFS.Protocol.V42.Generated;
 
     /// <summary>
@@ -163,6 +164,19 @@ namespace OpenNFS.Server.Internal.V42
                 default:
                     return new nfs_resop4 { resop = nfs_opnum4.OP_ILLEGAL, opillegal = new ILLEGAL4res { status = status } };
             }
+        }
+
+        /// <summary>
+        /// Returns the status-only result of <paramref name="result"/>'s operation (its <c>resop</c>) holding
+        /// <paramref name="status"/>, in that operation's own arm.
+        /// </summary>
+        /// <param name="result">A result whose <c>resop</c> names the operation.</param>
+        /// <param name="status">The status.</param>
+        /// <returns>The result.</returns>
+        internal static nfs_resop4 WithStatus(this nfs_resop4 result, nfsstat4 status)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            return CreateStatus(result.resop ?? nfs_opnum4.OP_ILLEGAL, status);
         }
 
         /// <summary>
