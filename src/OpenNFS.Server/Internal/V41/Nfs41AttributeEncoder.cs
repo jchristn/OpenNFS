@@ -376,7 +376,9 @@ namespace OpenNFS.Server.Internal.V41
                     new fattr4_type { Value = MapPathKind(pathInfo.Kind) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_FH_EXPIRE_TYPE:
-                    new fattr4_fh_expire_type { Value = (uint)Nfs41Constants.FH4_PERSISTENT }.WriteTo(writer);
+                    // RFC 8881 5.8.1.3 and 4.2.3: FH4_PERSISTENT only when the handle provider keeps handles for the
+                    // object's lifetime; otherwise FH4_VOLATILE_ANY.
+                    new fattr4_fh_expire_type { Value = options.PersistentHandles ? (uint)Nfs41Constants.FH4_PERSISTENT : (uint)Nfs41Constants.FH4_VOLATILE_ANY }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_CHANGE:
                     new fattr4_change { Value = new changeid4 { Value = CreateChangeId(pathInfo) } }.WriteTo(writer);

@@ -178,7 +178,8 @@ namespace OpenNFS.Protocol.V40.Compound
                     advertisedAttributeIds,
                     identityResponse,
                     aclResponse,
-                    server.Settings.UsesOpaqueIdentity);
+                    server.Settings.UsesOpaqueIdentity,
+                    server.Settings.FileHandlesArePersistent);
             }
 
             return new TryCreateAttributesResult(
@@ -862,7 +863,8 @@ namespace OpenNFS.Protocol.V40.Compound
             IReadOnlyList<int> supportedAttributeIds,
             NfsGetIdentityResponse? identityResponse,
             NfsGetAclResponse? aclResponse,
-            bool opaqueIdentity)
+            bool opaqueIdentity,
+            bool persistentHandles)
         {
             ulong fileId = CreateFileId(resolvedHandle);
             Nfs40SpaceInfo spaceInfo = opaqueIdentity ? default : CreateSpaceInfo(resolvedHandle);
@@ -884,9 +886,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     break;
 
                 case (int)Nfs40Constants.FATTR4_FH_EXPIRE_TYPE:
+                    // RFC 7530 5.8.1.3 and 4.2.3: FH4_PERSISTENT only when the handle provider keeps handles for the
+                    // object's lifetime; otherwise FH4_VOLATILE_ANY.
                     new fattr4_fh_expire_type
                     {
-                        Value = 0U,
+                        Value = persistentHandles ? (uint)Nfs40Constants.FH4_PERSISTENT : (uint)Nfs40Constants.FH4_VOLATILE_ANY,
                     }.WriteTo(writer);
                     break;
 
