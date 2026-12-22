@@ -19,8 +19,8 @@ namespace OpenNFS.Protocol.V40.State
         internal const string ClientIdentityPrefix = "nfs4.0:";
         internal const string ProtocolTag = "nfs4.0";
 
-        private const int MaximumRememberedExpiredClients = 1024;
-        private const int MaximumRememberedExpiredStateTokens = 8192;
+        private const int MaximumRememberedExpiredClients = 16384;
+        private const int MaximumRememberedExpiredStateTokens = 65536;
         private const int MaximumRememberedClosedStates = 4096;
 
         private readonly Func<DateTimeOffset> _utcNow;
