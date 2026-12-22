@@ -39,8 +39,7 @@ namespace Test.Shared
         /// </summary>
         internal static IReadOnlyList<TestCaseDescriptor> CreateCases(string suiteId = "NfsV41Suites")
         {
-            bool skip = !NfsV41DockerEnvironment.IsAvailable;
-            string skipReason = NfsV41DockerEnvironment.SkipReason;
+            string? skipReason = NfsV41DockerEnvironment.IsAvailable ? null : NfsV41DockerEnvironment.SkipReason;
             return new TestCaseDescriptor[]
             {
                 new TestCaseDescriptor(
@@ -48,7 +47,6 @@ namespace Test.Shared
                     caseId: LinuxWorkloadCaseId,
                     displayName: "Linux kernel client mounts OpenNFS with vers=4.1 and runs create, write, read, rename, link, symlink, chmod, truncate, flock, fcntl, O_EXCL and a tar extract and verify",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: skip,
                     skipReason: skipReason,
                     executeAsync: ExecuteLinuxWorkloadAgainstOpenNfsAsync),
 
@@ -57,7 +55,6 @@ namespace Test.Shared
                     caseId: PynfsCaseId,
                     displayName: "pynfs nfs4.1/testserver.py runs all tests against OpenNFS with no failures outside scripts/interop/pynfs/nfs41-expected-failures.txt",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Automated },
-                    skip: skip,
                     skipReason: skipReason,
                     executeAsync: ExecutePynfsAgainstOpenNfsAsync),
             };
@@ -68,8 +65,7 @@ namespace Test.Shared
         /// </summary>
         internal static IReadOnlyList<TestCaseDescriptor> CreateKnfsdSelfCheckCases(string suiteId = "NfsV41Suites")
         {
-            bool skip = !NfsV41DockerEnvironment.IsAvailable;
-            string skipReason = NfsV41DockerEnvironment.SkipReason;
+            string? skipReason = NfsV41DockerEnvironment.IsAvailable ? null : NfsV41DockerEnvironment.SkipReason;
             return new TestCaseDescriptor[]
             {
                 new TestCaseDescriptor(
@@ -77,7 +73,6 @@ namespace Test.Shared
                     caseId: KnfsdLinuxWorkloadCaseId,
                     displayName: "Harness self-check: the vers=4.1 Linux client workload passes against the Linux kernel NFS server",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: skip,
                     skipReason: skipReason,
                     executeAsync: ExecuteLinuxWorkloadAgainstKnfsdAsync),
 
@@ -86,7 +81,6 @@ namespace Test.Shared
                     caseId: KnfsdPynfsCaseId,
                     displayName: "Harness self-check: pynfs nfs4.1 runs all tests against the Linux kernel NFS server with no failures",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: skip,
                     skipReason: skipReason,
                     executeAsync: ExecutePynfsAgainstKnfsdAsync),
             };

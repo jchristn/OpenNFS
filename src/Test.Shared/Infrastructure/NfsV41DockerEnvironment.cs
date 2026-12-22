@@ -57,7 +57,7 @@ namespace Test.Shared.Infrastructure
             DockerInteropEnvironmentProbe probe = DockerInteropEnvironmentProbe.Current;
             if (!probe.IsAvailable)
             {
-                return probe.SkipReason;
+                return probe.SkipReason ?? "Docker is unavailable.";
             }
 
             try
