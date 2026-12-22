@@ -5,6 +5,7 @@ namespace Test.Shared
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Client.Raw;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
@@ -50,6 +51,7 @@ namespace Test.Shared
                 Case("ResetDuringReplyFailsFast", "A connection reset in the middle of a reply fails the call at once with OpenNfsClientIoException", ExecuteResetDuringReplyAsync),
                 Case("RetryPolicyRecoversFromReset", "With three attempts an idempotent call survives a reset by reconnecting on the next attempt", ExecuteRetryRecoversAsync),
                 Case("CompletedCallsLeaveNoResponseTimersBehind", "300 successful calls with a 60 s response timeout leave no per-call timers queued (Timer.ActiveCount stays flat)", ExecuteNoTimerLeakAsync),
+                Case("CancelDuringBlockedWriteClosesConnection", "Cancelling a call whose 32 MiB request is stuck in a write to a server that does not read returns OperationCanceledException and closes that connection at once", ExecuteCancelDuringBlockedWriteAsync),
                 Case("V40CompoundWrongXidAndResetAndStall", "The NFSv4.0 COMPOUND path shares the pooled connection behavior: wrong xid, reset, and stall all fail cleanly and recover", ExecuteV40Async),
             };
             cases.AddRange(HardeningClientSessionCases.Create());
@@ -530,6 +532,56 @@ namespace Test.Shared
                     }
                 },
                 cancellationToken);
+        }
+
+        private static async Task ExecuteCancelDuringBlockedWriteAsync(CancellationToken cancellationToken)
+        {
+            const string scenario = "CancelDuringBlockedWrite";
+            await RunGuardedAsync(scenario, async () =>
+            {
+                await using MisbehavingRpcServer server = MisbehavingRpcServer.Start(async (connection, token) =>
+                {
+                    if (connection.Index == 0)
+                    {
+                        // Do not read: the client's large write fills the socket buffers and blocks.
+                        await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await ServeWellAsync(connection, token).ConfigureAwait(false);
+                });
+                OpenNfsClient client = await CreateClientAsync(server.Port, TimeSpan.FromSeconds(5), 1, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    byte[] payload = new byte[32 * 1024 * 1024];
+                    await ExpectCancellationAsync(
+                        scenario,
+                        token => client.ExecuteV3ProcedureAsync(
+                            new OpenNfsV3ProcedureRequest(0, payload, OpenNfsRetryMode.UseClientPolicy),
+                            OpenNfsOperationIdempotency.Idempotent,
+                            token)).ConfigureAwait(false);
+
+                    System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+                    while (OpenPooledConnections(client) != 0 && waited.Elapsed < TimeSpan.FromSeconds(1))
+                    {
+                        await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (OpenPooledConnections(client) != 0)
+                    {
+                        throw new InvalidOperationException(scenario + ": the connection with the half-written request was still open one second after the caller cancelled.");
+                    }
+
+                    await ExpectFreshCallSucceedsAsync(scenario, client, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+
+                await DisposeAndExpectClosedAsync(scenario, client, server, cancellationToken).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
 
         private static async Task ExecuteV40Async(CancellationToken cancellationToken)

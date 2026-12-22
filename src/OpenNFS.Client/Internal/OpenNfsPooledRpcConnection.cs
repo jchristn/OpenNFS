@@ -206,10 +206,18 @@ namespace OpenNFS.Client.Internal
             {
                 recordsBeforeSend = Interlocked.Read(ref _recordsReceived);
                 Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
-                using CancellationTokenSource writeTimeoutSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                // The caller's token is linked in so a cancelled or timed-out call stops a write that is blocked because the
+                // server does not read; a record cut off mid-write leaves the stream unusable, so the connection is closed.
+                using CancellationTokenSource writeTimeoutSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
                 writeTimeoutSource.CancelAfter(writeTimeout);
                 await _stream.WriteAsync(framedCall.AsMemory(), writeTimeoutSource.Token).ConfigureAwait(false);
                 await _stream.FlushAsync(writeTimeoutSource.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _pending.TryRemove(xid, out _);
+                Fail(new IOException("Sending the RPC with xid " + xid + " to " + DescribeEndpoint() + " was cancelled part way; the connection was closed."));
+                throw;
             }
             catch (Exception exception)
             {

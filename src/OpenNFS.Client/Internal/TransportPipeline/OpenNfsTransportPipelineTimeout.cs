@@ -34,9 +34,22 @@ namespace OpenNFS.Client.Internal.TransportPipeline
                 return await operationTask.ConfigureAwait(false);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
+            // The operation is abandoned (timeout or caller cancellation): it is cancelled below and may still end faulted, for
+            // example when a write fails as the connection closes. Observe that outcome so it never surfaces as an
+            // UnobservedTaskException.
+            ObserveAbandoned(operationTask);
             timeoutCancellationTokenSource.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
             throw new TimeoutException("The client operation '" + operationName + "' exceeded the configured timeout of " + timeout + ".");
+        }
+
+        private static void ObserveAbandoned(Task operationTask)
+        {
+            _ = operationTask.ContinueWith(
+                static completed => _ = completed.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 }
