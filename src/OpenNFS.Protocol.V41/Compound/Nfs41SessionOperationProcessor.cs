@@ -209,6 +209,13 @@ namespace OpenNFS.Protocol.V41.Compound
                 return new DESTROY_CLIENTID4res { dcr_status = nfsstat4.NFS4ERR_INVAL };
             }
 
+            if (sessionRegistry.HasSessionsFor(arguments.dca_clientid.Value))
+            {
+                // RFC 8881 18.50.3: a client ID that still has sessions (idle or not) gets NFS4ERR_CLIENTID_BUSY; this
+                // includes a DESTROY_CLIENTID sent in a session of the same client ID.
+                return new DESTROY_CLIENTID4res { dcr_status = nfsstat4.NFS4ERR_CLIENTID_BUSY };
+            }
+
             return new DESTROY_CLIENTID4res
             {
                 dcr_status = clientRegistry.Remove(arguments.dca_clientid.Value)

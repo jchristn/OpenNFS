@@ -78,6 +78,27 @@ namespace OpenNFS.Protocol.V41.Sessions
         }
 
         /// <summary>
+        /// Returns whether any registered session belongs to <paramref name="clientId"/>.
+        /// </summary>
+        /// <param name="clientId">The client ID.</param>
+        /// <returns><c>true</c> when the client ID has at least one session.</returns>
+        internal bool HasSessionsFor(ulong clientId)
+        {
+            lock (gate)
+            {
+                foreach (Nfs41Session session in sessions.Values)
+                {
+                    if (session.ClientId == clientId)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Returns the number of registered sessions.
         /// </summary>
         public int Count
