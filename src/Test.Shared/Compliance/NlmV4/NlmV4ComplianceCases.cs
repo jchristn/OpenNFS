@@ -1,6 +1,5 @@
 namespace Test.Shared.Compliance
 {
-    using System;
     using System.Collections.Generic;
     using Touchstone.Core;
 
@@ -15,7 +14,11 @@ namespace Test.Shared.Compliance
         /// <returns>The cases.</returns>
         internal static IReadOnlyList<TestCaseDescriptor> Create()
         {
-            return Array.Empty<TestCaseDescriptor>();
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+            cases.AddRange(NlmV4ServerCases.Create());
+            cases.AddRange(NlmV4XdrCases.Create());
+            cases.AddRange(NlmV4ClientCases.Create());
+            return cases;
         }
     }
 }

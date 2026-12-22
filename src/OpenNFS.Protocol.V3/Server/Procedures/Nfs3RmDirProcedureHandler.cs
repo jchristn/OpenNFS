@@ -49,6 +49,27 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOENT, currentDirectoryWcc);
             }
 
+            if (entryName == ".")
+            {
+                // RFC 1813 3.3.13: servers on which "." is illegal return NFS3ERR_INVAL; ".." returns NFS3ERR_EXIST.
+                return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentDirectoryWcc);
+            }
+
+            if (entryName == "..")
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_EXIST, currentDirectoryWcc);
+            }
+
+            if (Nfs3NameSupport.IsTooLong(entryName))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_NAMETOOLONG, currentDirectoryWcc);
+            }
+
+            if (await Nfs3ReadOnlyExportSupport.IsReadOnlyAsync(_server, directoryResolution.Target!, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_ROFS, currentDirectoryWcc);
+            }
+
             NfsPathInfo childPathInfo =
                 await Nfs3DirectoryMutationSupport.LookupChildPathInfoAsync(
                     _server,
