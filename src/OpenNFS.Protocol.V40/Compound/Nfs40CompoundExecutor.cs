@@ -3035,7 +3035,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     new NfsReadFileRequest(
                         refreshedHandle.Target.SourcePath,
                         arguments.offset.Value,
-                        arguments.count.Value,
+                        Math.Min(arguments.count.Value, Nfs40CompoundReadIoOperations.MaximumReadCount),
                         cancellationToken)).ConfigureAwait(false);
 
             if (!readResponse.Found)

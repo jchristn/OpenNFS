@@ -23,6 +23,8 @@ namespace OpenNFS.Server.Internal.V42
 
         private const int MaximumNameLength = 255;
 
+        private const uint MaximumReadPlusCount = 1048576U;
+
         private static readonly UTF8Encoding _StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         private readonly Nfs42AdvisoryOperationsProcessor advisoryProcessor;
@@ -633,7 +635,17 @@ namespace OpenNFS.Server.Internal.V42
                 return new nfs_resop4 { resop = nfs_opnum4.OP_READ_PLUS, opread_plus = new READ_PLUS4res { rp_status = nfsstat4.NFS4ERR_GRACE } };
             }
 
-            READ_PLUS4res result = await sparseProcessor.ProcessReadPlusAsync(arguments, currentHandle.Target.SourcePath).ConfigureAwait(false);
+            // RFC 7862 Section 15.10.3 lets READ_PLUS return less than requested; cap the wire count so a hostile one
+            // cannot size the read.
+            READ_PLUS4args bounded = arguments.rpa_count is not null && arguments.rpa_count.Value > MaximumReadPlusCount
+                ? new READ_PLUS4args
+                {
+                    rpa_stateid = arguments.rpa_stateid,
+                    rpa_offset = arguments.rpa_offset,
+                    rpa_count = new count4 { Value = MaximumReadPlusCount },
+                }
+                : arguments;
+            READ_PLUS4res result = await sparseProcessor.ProcessReadPlusAsync(bounded, currentHandle.Target.SourcePath).ConfigureAwait(false);
             return new nfs_resop4
             {
                 resop = nfs_opnum4.OP_READ_PLUS,

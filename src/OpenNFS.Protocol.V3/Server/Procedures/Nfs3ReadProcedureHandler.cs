@@ -63,7 +63,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
 
             ulong offset = arguments.offset?.Value?.Value ?? 0UL;
-            uint count = arguments.count?.Value?.Value ?? 0U;
+            // RFC 1813 Section 3.3.6: the server may return fewer bytes than requested; never more than rtmax, so a hostile
+            // count cannot size the read.
+            uint count = Math.Min(arguments.count?.Value?.Value ?? 0U, Nfs3FsInfoProcedureHandler.DefaultTransferMaximum);
 
             if (await Nfs3GraceIoSupport.ShouldDeferAsync(
                 _server, resolution.Target!, resolution.PathInfo, NfsStateIoKind.Read, offset, Math.Max(1UL, count), cancellationToken).ConfigureAwait(false))

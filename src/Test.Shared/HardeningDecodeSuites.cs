@@ -41,6 +41,7 @@ namespace Test.Shared
                     Case("V4OversizedFileHandleIsBadHandle", "PUTFH of a handle longer than NFS4_FHSIZE (128) is NFS4ERR_BADHANDLE; its length word without data is NFS4ERR_BADXDR (RFC 7530 Section 13.1.2.1, RFC 8881 Section 15.1.2.1)", HardeningDecodeCompoundCases.OversizedFileHandleIsBadHandleAsync),
                     Case("V4NonUtf8ComponentIsRejected", "LOOKUP, REMOVE, CREATE, and RENAME of a component name that is not UTF-8 are NFS4ERR_INVAL or NFS4ERR_BADCHAR (RFC 7530 Section 12.7, RFC 8881 Section 14.5)", HardeningDecodeCompoundCases.NonUtf8ComponentIsRejectedAsync),
                     Case("V4UndeclaredEnumValueIsBadXdr", "NFSv4.x arguments with an undeclared enum value are NFS4ERR_BADXDR (RFC 7530 Section 13.1.1.1, RFC 8881 Section 15.1.1.1)", HardeningDecodeCompoundCases.UndeclaredEnumValueIsBadXdrAsync),
+                    Case("HugeReadCountDoesNotSizeAllocation", "A READ count of 0xFFFFFFFF on a 100-byte file allocates nothing near that size on NFSv3, NFSv4.0, or in LocalNfsFileSystem (RFC 1813 Section 3.3.6, RFC 7530 Section 16.23.4)", HardeningDecodeAllocationCases.HugeReadCountDoesNotSizeAllocationAsync),
                     Case("V4TrailingBytesAndBadHeaderAreGarbageArgs", "Bytes after the last declared operation, and a COMPOUND header that cannot be decoded, are GARBAGE_ARGS (RFC 5531 Section 9)", HardeningDecodeCompoundCases.TrailingBytesAndBadHeaderAreGarbageArgsAsync),
                 });
         }
