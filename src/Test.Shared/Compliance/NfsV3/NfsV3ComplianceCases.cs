@@ -22,6 +22,9 @@ namespace Test.Shared.Compliance
             cases.AddRange(NfsV3ServerRemoveRenameCases.Create());
             cases.AddRange(NfsV3ServerReadDirCases.Create());
             cases.AddRange(NfsV3ServerHandleCases.Create());
+            cases.AddRange(NfsV3XdrCases.Create());
+            cases.AddRange(NfsV3ClientCases.Create());
+            cases.AddRange(NfsV3KnfsdClientCases.Create());
             return cases;
         }
     }
