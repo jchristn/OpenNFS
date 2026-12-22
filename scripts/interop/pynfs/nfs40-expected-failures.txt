@@ -128,10 +128,6 @@ ACC2r    # attribute validation: ACCESS4resok.supported = 0x3d is not a subset o
 CR11     # attribute validation: Using read-only attr in CREATE should return NFS4ERR_INVAL, instead got NFS4_OK
 CR12     # attribute validation: Using unsupported attr acl in CREATE should return NFS4ERR_ATTRNOTSUPP, instead got NFS4_OK
 OPEN14   # attribute validation: Trying to OPEN with read-only attribute should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
-RDDR11   # attribute validation: rpc.rpc.RPCAcceptError: RPCError: MSG_ACCEPTED: SYSTEM_ERR
-RDDR12   # attribute validation: rpc.rpc.RPCAcceptError: RPCError: MSG_ACCEPTED: SYSTEM_ERR
-RDDR8    # attribute validation: READDIR of empty dir with maxcount=16 should return NFS4_OK, instead got NFS4ERR_TOOSMALL
-RDDR9    # attribute validation: rpc.rpc.RPCAcceptError: RPCError: MSG_ACCEPTED: SYSTEM_ERR
 SATT14   # attribute validation: change attribute not affected by SETATTR(mode)
 SATT15   # attribute validation: consecutive SETATTR(mode)'s don't all change change attribute
 SATT18   # attribute validation: Changing size from 0 to 10 and owner to b'65534' using stateid=0 should return NFS4_OK, instead got NFS4ERR...

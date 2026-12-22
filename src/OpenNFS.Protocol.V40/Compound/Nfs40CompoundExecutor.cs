@@ -3162,11 +3162,34 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            if (_server.Settings.InstrumentedDirectoryPaging is not null)
+            if (Nfs40AttributeEncoder.RequestsWriteOnlyAttribute(arguments.attr_request))
             {
-                return await ReadDirectoryPageAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+                // RFC 7530 5.5 and 16.24.4: a write-only attribute cannot be read, so asking for one is NFS4ERR_INVAL.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_INVAL);
             }
 
+            try
+            {
+                if (_server.Settings.InstrumentedDirectoryPaging is not null)
+                {
+                    return await ReadDirectoryPageAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+                }
+
+                return await ReadWholeDirectoryAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 7530 16.24.4: a directory the caller may not read (mode 000) is NFS4ERR_ACCESS.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_ACCESS);
+            }
+        }
+
+        private async Task<Nfs40CompoundOperationResult> ReadWholeDirectoryAsync(
+            READDIR4args arguments,
+            Nfs40CompoundResolvedHandle refreshedHandle,
+            ulong requestedCookie,
+            CancellationToken cancellationToken)
+        {
             NfsReadDirectoryResponse directoryResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
                     new NfsReadDirectoryRequest(
@@ -3197,7 +3220,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            uint maximumCount = arguments.maxcount.Value;
+            uint maximumCount = arguments.maxcount!.Value;
             READDIR4res emptyResult = CreateReadDirectorySuccessResult(
                 currentVerifier,
                 new List<entry4>(),
