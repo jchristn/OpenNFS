@@ -30,12 +30,12 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsGetAclResponse> GetAclAsync(NfsGetAclRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_acl", _Inner, request, static (host, value) => host.GetAclAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_acl", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.GetAclAsync(value));
         }
 
         public Task<NfsSetAclResponse> SetAclAsync(NfsSetAclRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_acl", _Inner, request, static (host, value) => host.SetAclAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "set_acl", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.SetAclAsync(value));
         }
     }
 }

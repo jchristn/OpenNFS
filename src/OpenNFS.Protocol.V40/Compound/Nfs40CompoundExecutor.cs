@@ -14,6 +14,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server;
     using OpenNFS.Server.Delegations;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -60,6 +61,9 @@ namespace OpenNFS.Protocol.V40.Compound
             {
                 return;
             }
+
+            // Lease-expiry cleanup runs on behalf of the expired client, not the caller whose compound triggered it.
+            using NfsCallerContextScopeHandle suppressedCaller = NfsCallerContextScope.Suppress();
 
             for (int index = 0; index < expiredLockCleanups.Count; index++)
             {

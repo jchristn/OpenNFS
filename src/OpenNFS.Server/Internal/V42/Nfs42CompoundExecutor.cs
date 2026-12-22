@@ -148,6 +148,13 @@ namespace OpenNFS.Server.Internal.V42
                             else if (sequenceOutcome.State == Nfs41SlotState.Fresh)
                             {
                                 freshSequenceOutcome = sequenceOutcome;
+                                NfsCallerContext? sequenceCaller = NfsCallerContextScope.Current;
+                                if (sequenceCaller is not null && sequenceOutcome.Session is not null)
+                                {
+                                    NfsCallerContextScope.Replace(sequenceCaller.WithSession(
+                                        sequenceOutcome.Session.SessionId.ToBytes(),
+                                        sequenceOutcome.Session.ClientId));
+                                }
                             }
                             else
                             {

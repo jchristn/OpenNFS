@@ -364,6 +364,10 @@ namespace OpenNFS.Protocol.V3.Hosting
                 try
                 {
                     string? requesterIdentity = client.Client.RemoteEndPoint?.ToString();
+                    RpcConnectionInfo connection = new RpcConnectionInfo(
+                        RpcTransportProtocol.Tcp,
+                        client.Client.RemoteEndPoint as IPEndPoint,
+                        client.Client.LocalEndPoint as IPEndPoint);
                     RpcTcpTransport transport = new RpcTcpTransport(
                         stream,
                         new RpcTransportOptions(
@@ -399,10 +403,7 @@ namespace OpenNFS.Protocol.V3.Hosting
 
                         try
                         {
-                            if (!string.IsNullOrWhiteSpace(requesterIdentity))
-                            {
-                                request = new RpcMessageEnvelope(request.Header, request.ProcedurePayload, requesterIdentity);
-                            }
+                            request = new RpcMessageEnvelope(request.Header, request.ProcedurePayload, requesterIdentity, connection);
 
                             reply = await requestHandler(request, cancellationToken).ConfigureAwait(false);
                         }

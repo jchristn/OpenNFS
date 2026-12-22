@@ -12,6 +12,7 @@ namespace OpenNFS.Protocol.V3.Mount
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -77,6 +78,9 @@ namespace OpenNFS.Protocol.V3.Mount
             {
                 return disposition.Reply!;
             }
+
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, disposition.AuthenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             switch (callBody.proc)
             {

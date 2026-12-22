@@ -30,22 +30,22 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public ValueTask<NfsSeekResponse> SeekAsync(NfsSeekRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "seek", _Inner, request, static (host, value) => host.SeekAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "seek", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.SeekAsync(value));
         }
 
         public ValueTask<NfsAllocateResponse> AllocateAsync(NfsAllocateRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "allocate", _Inner, request, static (host, value) => host.AllocateAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "allocate", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.AllocateAsync(value));
         }
 
         public ValueTask<NfsDeallocateResponse> DeallocateAsync(NfsDeallocateRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "deallocate", _Inner, request, static (host, value) => host.DeallocateAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "deallocate", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.DeallocateAsync(value));
         }
 
         public ValueTask<NfsReadSparseResponse> ReadSparseAsync(NfsReadSparseRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "read_sparse", _Inner, request, static (host, value) => host.ReadSparseAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendValueAsync(Capability, "read_sparse", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReadSparseAsync(value));
         }
     }
 }

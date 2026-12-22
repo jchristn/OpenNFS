@@ -8,6 +8,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
 
     internal sealed class Nfs40CompoundService
     {
@@ -123,6 +124,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
 
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: (int)Math.Min(arguments.minorversion, int.MaxValue), cancellationToken));
             COMPOUND4res response = await _executor.ExecuteAsync(arguments, cancellationToken).ConfigureAwait(false);
             return Nfs40CompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, response);
         }

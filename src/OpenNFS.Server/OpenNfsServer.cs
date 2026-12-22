@@ -5,6 +5,7 @@ namespace OpenNFS.Server
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using OpenNFS.Telemetry;
@@ -70,7 +71,7 @@ namespace OpenNFS.Server
                     OpenNfsTelemetryNames.CapabilityFileHandles,
                     "create",
                     Settings.FileHandleProvider,
-                    request,
+                    NfsCallerContextScope.Attach(request),
                     static (provider, value) => provider.CreateAsync(value)).ConfigureAwait(false);
 
             if (response is null)
@@ -110,7 +111,7 @@ namespace OpenNFS.Server
                     OpenNfsTelemetryNames.CapabilityFileHandles,
                     "resolve",
                     Settings.FileHandleProvider,
-                    request,
+                    NfsCallerContextScope.Attach(request),
                     static (provider, value) => provider.ResolveAsync(value)).ConfigureAwait(false);
 
             if (response is null)
@@ -155,7 +156,7 @@ namespace OpenNFS.Server
                     OpenNfsTelemetryNames.CapabilityExports,
                     "get_exports",
                     Settings.ExportProvider,
-                    request,
+                    NfsCallerContextScope.Attach(request),
                     static (provider, value) => provider.GetExportsAsync(value)).ConfigureAwait(false);
 
             if (providerResponse is null)

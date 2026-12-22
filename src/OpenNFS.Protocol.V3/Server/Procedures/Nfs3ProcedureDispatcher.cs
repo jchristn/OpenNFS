@@ -12,6 +12,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Telemetry;
 
     internal sealed class Nfs3ProcedureDispatcher
@@ -98,6 +99,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                         mismatchHighVersion: (uint)NFS_PROGRAM_Program.Version_NFS_V3);
             }
 
+            RpcSecGssAuthenticatedCall? authenticatedCall = null;
             if (_rpcSecGssAuthenticator is not null)
             {
                 long authStartTimestamp = Stopwatch.GetTimestamp();
@@ -111,7 +113,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 {
                     return gssDisposition.Reply!;
                 }
+
+                authenticatedCall = gssDisposition.AuthenticatedCall;
             }
+
+            using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
+                NfsCallerContextFactory.Create(request, authenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             if (!Nfs3ProcedureCatalog.TryGetByProcedureNumber(callBody.proc, out _))
             {

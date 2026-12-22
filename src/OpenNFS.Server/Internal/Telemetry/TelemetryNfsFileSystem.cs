@@ -30,22 +30,22 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsGetPathInfoResponse> GetPathInfoAsync(NfsGetPathInfoRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_path_info", _Inner, request, static (host, value) => host.GetPathInfoAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "get_path_info", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.GetPathInfoAsync(value));
         }
 
         public Task<NfsLookupPathResponse> LookupPathAsync(NfsLookupPathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "lookup_path", _Inner, request, static (host, value) => host.LookupPathAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "lookup_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.LookupPathAsync(value));
         }
 
         public Task<NfsReadDirectoryResponse> ReadDirectoryAsync(NfsReadDirectoryRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_directory", _Inner, request, static (host, value) => host.ReadDirectoryAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_directory", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReadDirectoryAsync(value));
         }
 
         public async Task<NfsReadFileResponse> ReadFileAsync(NfsReadFileRequest request)
         {
-            NfsReadFileResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_file", _Inner, request, static (host, value) => host.ReadFileAsync(value)).ConfigureAwait(false);
+            NfsReadFileResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_file", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReadFileAsync(value)).ConfigureAwait(false);
             if (response is not null)
             {
                 OpenNfsServerInstrumentation.RecordIoBytes(OpenNfsTelemetryNames.DirectionRead, response.Data.Length);
@@ -56,12 +56,12 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsReadSymbolicLinkResponse> ReadSymbolicLinkAsync(NfsReadSymbolicLinkRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_symbolic_link", _Inner, request, static (host, value) => host.ReadSymbolicLinkAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "read_symbolic_link", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReadSymbolicLinkAsync(value));
         }
 
         public async Task<NfsWriteFileResponse> WriteFileAsync(NfsWriteFileRequest request)
         {
-            NfsWriteFileResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "write_file", _Inner, request, static (host, value) => host.WriteFileAsync(value)).ConfigureAwait(false);
+            NfsWriteFileResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "write_file", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.WriteFileAsync(value)).ConfigureAwait(false);
             if (response is not null)
             {
                 OpenNfsServerInstrumentation.RecordIoBytes(OpenNfsTelemetryNames.DirectionWrite, response.BytesWritten);
@@ -72,32 +72,32 @@ namespace OpenNFS.Server.Internal.Telemetry
 
         public Task<NfsCommitFileResponse> CommitFileAsync(NfsCommitFileRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "commit_file", _Inner, request, static (host, value) => host.CommitFileAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "commit_file", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CommitFileAsync(value));
         }
 
         public Task<NfsCreatePathResponse> CreatePathAsync(NfsCreatePathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_path", _Inner, request, static (host, value) => host.CreatePathAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CreatePathAsync(value));
         }
 
         public Task<NfsCreateSymbolicLinkResponse> CreateSymbolicLinkAsync(NfsCreateSymbolicLinkRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_symbolic_link", _Inner, request, static (host, value) => host.CreateSymbolicLinkAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_symbolic_link", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CreateSymbolicLinkAsync(value));
         }
 
         public Task<NfsCreateHardLinkResponse> CreateHardLinkAsync(NfsCreateHardLinkRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_hard_link", _Inner, request, static (host, value) => host.CreateHardLinkAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "create_hard_link", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CreateHardLinkAsync(value));
         }
 
         public Task<NfsDeletePathResponse> DeletePathAsync(NfsDeletePathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "delete_path", _Inner, request, static (host, value) => host.DeletePathAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "delete_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.DeletePathAsync(value));
         }
 
         public Task<NfsRenamePathResponse> RenamePathAsync(NfsRenamePathRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "rename_path", _Inner, request, static (host, value) => host.RenamePathAsync(value));
+            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "rename_path", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RenamePathAsync(value));
         }
     }
 }
