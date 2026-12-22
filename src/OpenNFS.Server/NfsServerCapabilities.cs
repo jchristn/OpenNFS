@@ -3,7 +3,9 @@ namespace OpenNFS.Server
     using System;
     using System.Collections.Generic;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Internal.Telemetry;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// Immutable catalog of optional host capabilities exposed by a configured server.
@@ -109,7 +111,13 @@ namespace OpenNFS.Server
         /// </summary>
         public INfsAttributeMutation? AttributeMutation { get; }
 
-        internal INfsLocking? TrackedLocking => _TrackedLocking ??= Locking is null ? null : new TelemetryNfsLocking(Locking);
+        internal NfsStateSettings? StateSettings { get; set; }
+
+        internal INfsLocking? TrackedLocking => _TrackedLocking ??= Locking is null
+            ? null
+            : StateSettings is null
+                ? new TelemetryNfsLocking(Locking)
+                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings);
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

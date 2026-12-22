@@ -12,6 +12,7 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// Builder for the initial OpenNFS server configuration surface.
@@ -31,6 +32,7 @@ namespace OpenNFS.Server
         private INfsLocking? _Locking;
         private INfsSparse? _Sparse;
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
+        private NfsStateSettings? _StateSettings;
         private bool _EnableUdpForNfsV3;
         private string _ListenerAddress = "0.0.0.0";
         private int _ListenerPort = 2049;
@@ -188,6 +190,20 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(locking);
             _Locking = locking;
+            return this;
+        }
+
+        /// <summary>
+        /// Assigns the state-sharing and grace settings (state store, instance id, grace period). Build each server
+        /// instance with its own <see cref="NfsStateSettings"/> object. See <c>docs/clustering.md</c>.
+        /// </summary>
+        /// <param name="stateSettings">State settings for the server instance.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="stateSettings"/> is null.</exception>
+        public OpenNfsServerBuilder UseStateSettings(NfsStateSettings stateSettings)
+        {
+            ArgumentNullException.ThrowIfNull(stateSettings);
+            _StateSettings = stateSettings;
             return this;
         }
 
@@ -372,7 +388,10 @@ namespace OpenNFS.Server
                 sparse: ResolveSparse(),
                 idMapper: ResolveIdMapper(),
                 rpcSecGssMechanism: _RpcSecGssMechanism,
-                attributeMutation: ResolveAttributeMutation());
+                attributeMutation: ResolveAttributeMutation())
+            {
+                State = _StateSettings ?? new NfsStateSettings(),
+            };
         }
 
         /// <summary>
