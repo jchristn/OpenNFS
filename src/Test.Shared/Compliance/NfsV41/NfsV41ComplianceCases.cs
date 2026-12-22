@@ -16,6 +16,7 @@ namespace Test.Shared.Compliance
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(NfsV41SessionComplianceCases.Create());
+            cases.AddRange(NfsV41NamespaceComplianceCases.Create());
             cases.AddRange(NfsV41GenericComplianceCases.Create());
             cases.AddRange(NfsV41XdrComplianceCases.Create());
             return cases;
