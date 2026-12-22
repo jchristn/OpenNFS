@@ -84,7 +84,14 @@ namespace OpenNFS.Protocol.V42.Server.Operations
                         wr_committed = response.CommittedToStableStorage ? stable_how4.FILE_SYNC4 : stable_how4.UNSTABLE4,
                         wr_writeverf = new verifier4 { Value = new byte[8] },
                     },
-                    cr_requirements = new copy_requirements4(),
+                    // RFC 7862 15.2.3: an NFS4_OK reply means the requested ca_consecutive and ca_synchronous were
+                    // met (otherwise the reply is NFS4ERR_OFFLOAD_NO_REQS), and a reply without wr_callback_id is a
+                    // copy that completed synchronously.
+                    cr_requirements = new copy_requirements4
+                    {
+                        cr_consecutive = arguments.ca_consecutive,
+                        cr_synchronous = true,
+                    },
                 },
             };
         }
