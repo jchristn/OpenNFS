@@ -58,6 +58,20 @@ namespace Test.Shared.Infrastructure
 
         public async ValueTask DisposeAsync()
         {
+            // Stop the kernel server while rpcbind in the container is still alive. Killing the container
+            // first leaves the kernel unregistering from a dead rpcbind while holding the nfsd mutex, which
+            // stalls every knfsd container on the Docker VM for several minutes.
+            try
+            {
+                _ = await DockerCli.RunAsync(
+                    new List<string> { "exec", ContainerName, "sh", "-c", "rpc.nfsd 0; exportfs -au" },
+                    CancellationToken.None,
+                    timeout: TimeSpan.FromMinutes(2)).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+
             await DockerContainerCleanup.RemoveAsync(ContainerName).ConfigureAwait(false);
             try
             {

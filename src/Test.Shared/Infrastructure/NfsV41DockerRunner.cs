@@ -17,7 +17,7 @@ namespace Test.Shared.Infrastructure
         internal const string WorkloadScriptRelativePath = "scripts/interop/linux/nfs41-client-workload.sh";
         internal const string ExpectedFailuresRelativePath = "scripts/interop/pynfs/nfs41-expected-failures.txt";
 
-        private const string ContainerWorkloadPath = "/opt/onfs-v41/nfs41-client-workload.sh";
+        private const string ContainerWorkloadPath = "/tmp/onfs-v41-nfs41-client-workload.sh";
         private const string ContainerResultsPath = "/tmp/onfs-v41-pynfs-results.json";
 
         internal static async Task<DockerCommandResult> RunLinuxWorkloadAsync(

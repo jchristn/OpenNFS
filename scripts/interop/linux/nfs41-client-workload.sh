@@ -70,7 +70,7 @@ step create-write-read
 printf 'hello from the NFSv4.1 workload\n' > "$WORK/a.txt" || fail "write a.txt"
 head -c 200000 /dev/urandom > /tmp/big.bin || fail "generate local data"
 cp /tmp/big.bin "$WORK/big.bin" || fail "copy big.bin"
-sync
+sync -f "$WORK" || fail "syncfs on the mount"
 [ "$(cat "$WORK/a.txt")" = "hello from the NFSv4.1 workload" ] || fail "a.txt content mismatch"
 cmp /tmp/big.bin "$WORK/big.bin" || fail "big.bin content mismatch"
 printf 'appended\n' >> "$WORK/a.txt" || fail "append"
@@ -252,7 +252,7 @@ PY
 (cd "$SRC" && tar -cf /tmp/onfs-tree.tar .) || fail "create tarball"
 mkdir "$WORK/tree" || fail "mkdir tree"
 tar -xf /tmp/onfs-tree.tar -C "$WORK/tree" || fail "tar extract onto mount"
-sync
+sync -f "$WORK" || fail "syncfs on the mount"
 (cd "$WORK/tree" && sha256sum -c --quiet /tmp/onfs-tree.sha256) || fail "checksums differ after extract"
 COUNT=$(find "$WORK/tree" -type f | wc -l | tr -d ' ')
 [ "$COUNT" = "$FILE_COUNT" ] || fail "found $COUNT files, expected $FILE_COUNT"
