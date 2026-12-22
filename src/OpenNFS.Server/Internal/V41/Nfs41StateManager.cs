@@ -200,37 +200,42 @@ namespace OpenNFS.Server.Internal.V41
         {
             lock (_Gate)
             {
-                DateTimeOffset now = _UtcNow();
-                List<Nfs41ClientRecord> expired = new List<Nfs41ClientRecord>();
-                foreach (Nfs41ClientRecord client in _ClientsById.Values)
-                {
-                    if (client.ActiveCompounds > 0)
-                    {
-                        continue;
-                    }
-
-                    if (!client.Confirmed)
-                    {
-                        if (now - client.CreatedUtc > _Options.LeaseTime)
-                        {
-                            expired.Add(client);
-                        }
-
-                        continue;
-                    }
-
-                    if (now - client.LeaseRenewedUtc > _Options.LeaseTime)
-                    {
-                        expired.Add(client);
-                    }
-                }
-
-                for (int index = 0; index < expired.Count; index++)
-                {
-                    RemoveClientUnlocked(expired[index], releaseHostLocks: true);
-                }
-
+                ExpireLeasesUnlocked(_UtcNow());
                 return DrainHostReleasesUnlocked();
+            }
+        }
+
+        /// <summary>
+        /// Removes every client whose lease ran out (RFC 8881 8.3). Runs on the periodic sweep and at the start of each
+        /// new SEQUENCE, so state of an expired client never blocks a conflicting OPEN or LOCK while waiting for the sweep.
+        /// Host lock releases are queued for DrainHostReleases.
+        /// </summary>
+        private void ExpireLeasesUnlocked(DateTimeOffset now)
+        {
+            List<Nfs41ClientRecord>? expired = null;
+            foreach (Nfs41ClientRecord client in _ClientsById.Values)
+            {
+                if (client.ActiveCompounds > 0)
+                {
+                    continue;
+                }
+
+                DateTimeOffset since = client.Confirmed ? client.LeaseRenewedUtc : client.CreatedUtc;
+                if (now - since > _Options.LeaseTime)
+                {
+                    expired ??= new List<Nfs41ClientRecord>();
+                    expired.Add(client);
+                }
+            }
+
+            if (expired is null)
+            {
+                return;
+            }
+
+            for (int index = 0; index < expired.Count; index++)
+            {
+                RemoveClientUnlocked(expired[index], releaseHostLocks: true);
             }
         }
 
@@ -618,6 +623,8 @@ namespace OpenNFS.Server.Internal.V41
 
                 Nfs41ServerSlot slot = session.Slots[slotId];
                 uint sequenceId = arguments.sa_sequenceid.Value;
+                session.Client.LeaseRenewedUtc = _UtcNow();
+                ExpireLeasesUnlocked(_UtcNow());
                 Nfs41SequenceDisposition disposition;
                 byte[]? cached = null;
                 if (sequenceId == slot.SequenceId)
@@ -1534,7 +1541,9 @@ namespace OpenNFS.Server.Internal.V41
             uint backRequests = back.ca_maxrequests?.Value ?? 0U;
             uint backOperations = back.ca_maxoperations?.Value ?? 0U;
             bool wantBack = (arguments.csa_flags & (uint)Nfs41Constants.CREATE_SESSION4_FLAG_CONN_BACK_CHAN) != 0U;
-            if (wantBack && (backRequest < MinimumBackRequestSize || backResponse < MinimumBackResponseSize || backRequests == 0U || backOperations == 0U))
+            // RFC 8881 18.36.3: values the server cannot accept on either channel are NFS4ERR_TOOSMALL, whether or not
+            // the client asks for the backchannel now (it may bind one later with BIND_CONN_TO_SESSION).
+            if ((backRequest < MinimumBackRequestSize || backResponse < MinimumBackResponseSize || backRequests == 0U || backOperations == 0U))
             {
                 return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_TOOSMALL };
             }

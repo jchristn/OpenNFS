@@ -225,7 +225,20 @@ namespace OpenNFS.Server.Internal.V41
                 uint maximumResponse = session.ForeChannel.MaximumResponseSize;
                 uint maximumCached = session.ForeChannel.MaximumCachedResponseSize;
                 bool cacheThis = decision.CacheThis;
-                reply.Add(sequenceResult);
+                byte[] encodedSequence = Nfs41ReplyBuilder.Encode(sequenceResult);
+                if (cacheThis && RpcReplyHeaderSize + reply.Size + (uint)encodedSequence.Length > maximumCached)
+                {
+                    // RFC 8881 2.10.6.4 and 18.46.3: when even the SEQUENCE reply exceeds ca_maxresponsesize_cached,
+                    // SEQUENCE itself returns NFS4ERR_REP_TOO_BIG_TO_CACHE.
+                    reply.Add(new nfs_resop4
+                    {
+                        resop = nfs_opnum4.OP_SEQUENCE,
+                        opsequence = new SEQUENCE4res { sr_status = nfsstat4.NFS4ERR_REP_TOO_BIG_TO_CACHE },
+                    });
+                    return reply.Build(nfsstat4.NFS4ERR_REP_TOO_BIG_TO_CACHE);
+                }
+
+                reply.AddEncoded(encodedSequence);
                 nfsstat4 finalStatus = nfsstat4.NFS4_OK;
                 for (int index = 1; index < operations.Count; index++)
                 {

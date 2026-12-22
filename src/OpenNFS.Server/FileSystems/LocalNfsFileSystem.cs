@@ -627,6 +627,14 @@ namespace OpenNFS.Server.FileSystems
         {
             if (!OperatingSystem.IsWindows())
             {
+                if (pathKind == NfsPathKind.SymbolicLink)
+                {
+                    // A symbolic link has no permission bits of its own on Linux (they are always 0777) and chmod
+                    // follows the link, so applying the mode would change the target or fail on a dangling link.
+                    // The mode is accepted and ignored, as Linux and its NFS server do.
+                    return;
+                }
+
                 File.SetUnixFileMode(sourcePath, (UnixFileMode)mode);
                 return;
             }

@@ -23,6 +23,7 @@ namespace Test.Shared
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(NfsV41AttributeCodecCases.CreateCases());
             cases.AddRange(NfsV41ServerSessionCases.CreateCases());
+            cases.AddRange(NfsV41ServerStateCases.CreateCases());
             cases.AddRange(NfsV41ServerSeamCases.CreateCases());
             cases.AddRange(NfsV41DockerInteropCases.CreateCases(SuiteId));
             cases.AddRange(NfsV41DockerInteropCases.CreateKnfsdSelfCheckCases(SuiteId));
