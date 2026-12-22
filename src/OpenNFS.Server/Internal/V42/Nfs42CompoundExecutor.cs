@@ -166,6 +166,15 @@ namespace OpenNFS.Server.Internal.V42
 
                             if (sequenceOutcome.State == Nfs41SlotState.Replay)
                             {
+                                // RFC 8881 2.10.6.1.3 and 2.10.6.2: a retry gets the cached reply; the operations after
+                                // SEQUENCE are not executed again.
+                                COMPOUND4res? cachedReply = DecodeCachedReply(sequenceOutcome.CachedReply);
+                                if (cachedReply is not null)
+                                {
+                                    telemetryStatus = (int)(cachedReply.status ?? nfsstat4.NFS4_OK);
+                                    return cachedReply;
+                                }
+
                                 replayDetected = true;
                             }
                             else if (sequenceOutcome.State == Nfs41SlotState.Fresh)
@@ -793,6 +802,26 @@ namespace OpenNFS.Server.Internal.V42
                     return result.opillegal?.status;
                 default:
                     return Nfs42ResultFactory.GetStatus(result);
+            }
+        }
+
+        private static COMPOUND4res? DecodeCachedReply(ReadOnlyMemory<byte> cachedReply)
+        {
+            if (cachedReply.IsEmpty)
+            {
+                return null;
+            }
+
+            try
+            {
+                OpenNFS.Rpc.Xdr.XdrReader reader = new OpenNFS.Rpc.Xdr.XdrReader(cachedReply);
+                COMPOUND4res reply = COMPOUND4res.ReadFrom(reader);
+                reader.EnsureFullyConsumed();
+                return reply;
+            }
+            catch (OpenNFS.Rpc.Xdr.XdrDataException)
+            {
+                return null;
             }
         }
 
