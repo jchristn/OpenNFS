@@ -52,7 +52,11 @@ namespace Test.Shared
                     TelemetrySuites.Create(),
                     NfsSeamSuites.Create(),
                     ClusterStateSuites.Create(),
-                    NfsV40SeqidSuites.Create()
+                    NfsV40SeqidSuites.Create(),
+                    ServerIdentitySuites.Create(),
+                    SinglePortSuites.Create(),
+                    RpcTlsSuites.Create(),
+                    TransportInteropSuites.Create()
                 };
             }
         }

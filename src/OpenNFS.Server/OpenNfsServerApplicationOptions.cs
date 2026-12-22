@@ -82,6 +82,29 @@ namespace OpenNFS.Server
         /// </summary>
         public int Nfs42Port { get; set; } = 5049;
 
+        /// <summary>
+        /// Gets or sets a value indicating whether NFSv3 and every enabled NFSv4 minor version are served on one listener,
+        /// <see cref="SingleNfsPort"/>, instead of one listener per version.
+        /// </summary>
+        /// <remarks>
+        /// The single listener dispatches on the RPC program version (RFC 5531 Section 9: a version that is not enabled gets
+        /// <c>PROG_MISMATCH</c> with the lowest and highest enabled versions) and, for version 4, on the COMPOUND minor version
+        /// (RFC 7530 Section 16.2.3 and RFC 8881 Section 2.7 and Section 16.2.3: a minor version that is not enabled gets
+        /// <c>NFS4ERR_MINOR_VERS_MISMATCH</c>, which is how clients negotiate down). <see cref="EnableNfsV3"/>,
+        /// <see cref="EnableNfs40"/>, <see cref="EnableNfs41"/>, and <see cref="EnableNfs42"/> decide what is served.
+        /// MOUNT, NLM, and NSM keep their own programs and ports. <see cref="NfsPort"/>, <see cref="Nfs40Port"/>,
+        /// <see cref="Nfs41Port"/>, and <see cref="Nfs42Port"/> are ignored in this mode.
+        /// Default value: <c>false</c>.
+        /// </remarks>
+        public bool UseSingleNfsPort { get; set; }
+
+        /// <summary>
+        /// Gets or sets the TCP port of the single NFS listener used when <see cref="UseSingleNfsPort"/> is true.
+        /// Use <c>0</c> for an ephemeral port.
+        /// Default value: <c>2049</c>. Minimum value: <c>0</c>. Maximum value: <c>65535</c>.
+        /// </summary>
+        public int SingleNfsPort { get; set; } = 2049;
+
         internal OpenNfsServerApplicationOptions Clone()
         {
             return new OpenNfsServerApplicationOptions
@@ -98,6 +121,8 @@ namespace OpenNFS.Server
                 Nfs40Port = Nfs40Port,
                 Nfs41Port = Nfs41Port,
                 Nfs42Port = Nfs42Port,
+                UseSingleNfsPort = UseSingleNfsPort,
+                SingleNfsPort = SingleNfsPort,
             };
         }
 
@@ -120,6 +145,7 @@ namespace OpenNFS.Server
             ValidatePort(Nfs40Port, nameof(Nfs40Port));
             ValidatePort(Nfs41Port, nameof(Nfs41Port));
             ValidatePort(Nfs42Port, nameof(Nfs42Port));
+            ValidatePort(SingleNfsPort, nameof(SingleNfsPort));
         }
 
         private static void ValidatePort(int port, string propertyName)

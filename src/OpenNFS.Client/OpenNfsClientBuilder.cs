@@ -2,6 +2,7 @@ namespace OpenNFS.Client
 {
     using System;
     using System.Collections.Generic;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// Builder for the initial OpenNFS client configuration surface.
@@ -17,6 +18,7 @@ namespace OpenNFS.Client
         private string? _MountServerHost;
         private int? _MountServerPort;
         private OpenNfsRpcSecGssOptions? _RpcSecGssOptions;
+        private RpcTlsClientOptions? _Tls;
         private OpenNfsRetryPolicy _RetryPolicy = new OpenNfsRetryPolicy();
         private TimeSpan _ResponseTimeout = TimeSpan.FromSeconds(30);
         private string _ServerHost = "localhost";
@@ -464,6 +466,20 @@ namespace OpenNFS.Client
         }
 
         /// <summary>
+        /// Protects every TCP connection with RPC-with-TLS (RFC 9289): each new connection sends the AUTH_TLS probe and, when
+        /// the server answers with STARTTLS, upgrades in place to TLS 1.3 with ALPN <c>sunrpc</c>.
+        /// </summary>
+        /// <param name="tls">The client TLS options: the expected server name, trust, and an optional client certificate for mutual TLS.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="tls"/> is null.</exception>
+        public OpenNfsClientBuilder WithTls(RpcTlsClientOptions tls)
+        {
+            ArgumentNullException.ThrowIfNull(tls);
+            _Tls = tls;
+            return this;
+        }
+
+        /// <summary>
         /// Builds an immutable settings object from the current builder state.
         /// </summary>
         /// <returns>The constructed client settings.</returns>
@@ -486,7 +502,8 @@ namespace OpenNFS.Client
                 rpcSecGssOptions: _RpcSecGssOptions)
                 .ApplyPortmapperOptions(_EnablePortmapperDiscovery, _PortmapperPort, _ServerPortExplicit)
                 .ApplyConnectionPoolOptions(_MaxConnectionsPerEndpoint, _IdleConnectionTimeout)
-                .ApplyCreateModeOptions(_DefaultFileCreateMode, _DefaultDirectoryCreateMode);
+                .ApplyCreateModeOptions(_DefaultFileCreateMode, _DefaultDirectoryCreateMode)
+                .ApplyTlsOptions(_Tls);
         }
 
         /// <summary>

@@ -1,5 +1,6 @@
 namespace OpenNFS.Rpc.Transport
 {
+    using System;
     using System.Net;
     using System.Security.Cryptography.X509Certificates;
 
@@ -37,6 +38,34 @@ namespace OpenNFS.Rpc.Transport
             LocalEndPoint = localEndPoint;
             IsTls = isTls;
             ClientCertificate = clientCertificate;
+            Security = isTls
+                ? new RpcTransportSecurity(true, System.Security.Authentication.SslProtocols.None, null, null, clientCertificate, null)
+                : RpcTransportSecurity.Cleartext;
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RpcConnectionInfo"/> class from the outcome of an RPC-with-TLS
+        /// (RFC 9289) negotiation. <see cref="IsTls"/> and <see cref="ClientCertificate"/> are taken from
+        /// <paramref name="security"/>.
+        /// </summary>
+        /// <param name="protocol">Underlying transport protocol.</param>
+        /// <param name="remoteEndPoint">Remote (client) endpoint, or <c>null</c> when the transport does not report one.</param>
+        /// <param name="localEndPoint">Local (server) endpoint, or <c>null</c> when the transport does not report one.</param>
+        /// <param name="security">The transport security of the connection; <see cref="RpcTransportSecurity.Cleartext"/> when not upgraded.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="security"/> is null.</exception>
+        public RpcConnectionInfo(
+            RpcTransportProtocol protocol,
+            IPEndPoint? remoteEndPoint,
+            IPEndPoint? localEndPoint,
+            RpcTransportSecurity security)
+        {
+            ArgumentNullException.ThrowIfNull(security);
+            Protocol = protocol;
+            RemoteEndPoint = remoteEndPoint;
+            LocalEndPoint = localEndPoint;
+            IsTls = security.IsTlsProtected;
+            ClientCertificate = security.ClientCertificate;
+            Security = security;
         }
 
         /// <summary>
@@ -63,5 +92,13 @@ namespace OpenNFS.Rpc.Transport
         /// Gets the client certificate presented during the TLS handshake, or <c>null</c> when none was presented or TLS is not in use.
         /// </summary>
         public X509Certificate2? ClientCertificate { get; }
+
+        /// <summary>
+        /// Gets the full RPC-with-TLS handshake outcome of the connection (protocol version, cipher suite, ALPN, client and
+        /// server certificates). Never null; <see cref="RpcTransportSecurity.Cleartext"/> for connections that did not upgrade.
+        /// Instances built with the <c>isTls</c> constructor carry only <see cref="RpcTransportSecurity.IsTlsProtected"/> and the
+        /// client certificate.
+        /// </summary>
+        public RpcTransportSecurity Security { get; }
     }
 }

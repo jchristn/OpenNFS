@@ -117,6 +117,7 @@ namespace OpenNFS.Client.Sessions
                     callTimeout,
                     authenticationFlavor,
                     authSysCredentials,
+                    connection.Tls,
                     cancellationToken)
                 .ConfigureAwait(false);
 

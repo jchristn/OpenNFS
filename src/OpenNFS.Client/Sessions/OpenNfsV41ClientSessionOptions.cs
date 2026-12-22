@@ -3,6 +3,7 @@ namespace OpenNFS.Client.Sessions
     using System;
     using System.Net;
     using OpenNFS.Client;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// Configures a single NFSv4.1 client session establishment.
@@ -102,5 +103,12 @@ namespace OpenNFS.Client.Sessions
         /// is enabled.
         /// </summary>
         public int MaximumReconnectAttempts { get; set; }
+
+        /// <summary>
+        /// Gets or sets the RPC-with-TLS client options (RFC 9289). When set, every connection of the session, including
+        /// reconnects, sends the AUTH_TLS probe and upgrades to TLS 1.3 before EXCHANGE_ID or BIND_CONN_TO_SESSION.
+        /// Default value: null (cleartext).
+        /// </summary>
+        public RpcTlsClientOptions? Tls { get; set; }
     }
 }

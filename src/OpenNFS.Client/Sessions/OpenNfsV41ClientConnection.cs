@@ -11,6 +11,7 @@ namespace OpenNFS.Client.Sessions
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Transport;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Rpc.Xdr;
 
     /// <summary>
@@ -21,7 +22,7 @@ namespace OpenNFS.Client.Sessions
         private readonly OpenNfsAuthenticationFlavor authenticationFlavor;
         private readonly OpenNfsAuthSysCredentials authSysCredentials;
         private readonly TcpClient tcpClient;
-        private readonly NetworkStream stream;
+        private readonly Stream stream;
         private readonly RpcTcpTransport transport;
         private readonly SemaphoreSlim sendLock;
         private uint nextXid;
@@ -31,9 +32,13 @@ namespace OpenNFS.Client.Sessions
             OpenNfsAuthenticationFlavor authenticationFlavor,
             OpenNfsAuthSysCredentials authSysCredentials,
             TcpClient tcpClient,
-            NetworkStream stream,
-            RpcTcpTransport transport)
+            Stream stream,
+            RpcTcpTransport transport,
+            RpcTlsClientOptions? tls,
+            RpcTransportSecurity security)
         {
+            Tls = tls;
+            Security = security;
             this.authenticationFlavor = authenticationFlavor;
             this.authSysCredentials = authSysCredentials;
             this.tcpClient = tcpClient;
@@ -49,6 +54,10 @@ namespace OpenNFS.Client.Sessions
 
         internal OpenNfsAuthenticationFlavor AuthenticationFlavor => authenticationFlavor;
 
+        internal RpcTlsClientOptions? Tls { get; }
+
+        internal RpcTransportSecurity Security { get; }
+
         internal OpenNfsAuthSysCredentials AuthSysCredentials => authSysCredentials;
 
         internal static async Task<OpenNfsV41ClientConnection> ConnectAsync(
@@ -57,6 +66,7 @@ namespace OpenNFS.Client.Sessions
             TimeSpan callTimeout,
             OpenNfsAuthenticationFlavor authenticationFlavor,
             OpenNfsAuthSysCredentials authSysCredentials,
+            RpcTlsClientOptions? tls,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(endpoint);
@@ -80,7 +90,29 @@ namespace OpenNFS.Client.Sessions
                 throw;
             }
 
-            NetworkStream stream = tcpClient.GetStream();
+            Stream stream = tcpClient.GetStream();
+            RpcTransportSecurity security = RpcTransportSecurity.Cleartext;
+            if (tls is not null)
+            {
+                try
+                {
+                    // RFC 9289 Section 4.1: probe with AUTH_TLS, then upgrade the same connection.
+                    RpcTlsClientConnection upgraded = await RpcTlsClient.StartTlsAsync(
+                        stream,
+                        (uint)NFS4_PROGRAM_Program.Program,
+                        (uint)NFS4_PROGRAM_Program.Version_NFS_V4,
+                        tls,
+                        cancellationToken).ConfigureAwait(false);
+                    stream = upgraded.Stream;
+                    security = upgraded.Security;
+                }
+                catch
+                {
+                    tcpClient.Dispose();
+                    throw;
+                }
+            }
+
             RpcTcpTransport transport = new RpcTcpTransport(
                 stream,
                 new RpcTransportOptions(
@@ -88,7 +120,7 @@ namespace OpenNFS.Client.Sessions
                         readTimeout: callTimeout,
                         writeTimeout: callTimeout)));
 
-            return new OpenNfsV41ClientConnection(authenticationFlavor, authSysCredentials, tcpClient, stream, transport);
+            return new OpenNfsV41ClientConnection(authenticationFlavor, authSysCredentials, tcpClient, stream, transport, tls, security);
         }
 
         internal async Task<COMPOUND4res> SendCompoundAsync(COMPOUND4args arguments, CancellationToken cancellationToken)

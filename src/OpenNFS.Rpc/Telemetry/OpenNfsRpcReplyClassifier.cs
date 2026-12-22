@@ -94,6 +94,8 @@ namespace OpenNFS.Rpc.Telemetry
                     return OpenNfsTelemetryNames.AuthFlavorSys;
                 case auth_flavor.RPCSEC_GSS:
                     return OpenNfsTelemetryNames.AuthFlavorRpcSecGss;
+                case auth_flavor.AUTH_TLS:
+                    return OpenNfsTelemetryNames.AuthFlavorTls;
                 default:
                     return OpenNfsTelemetryNames.ValueOther;
             }

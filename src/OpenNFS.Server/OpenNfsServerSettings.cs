@@ -2,11 +2,13 @@ namespace OpenNFS.Server
 {
     using System;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.Telemetry;
     using OpenNFS.Server.State;
+    using OpenNFS.Server.WriteVerifiers;
 
     /// <summary>
     /// Immutable settings for configuring an OpenNFS server host surface.
@@ -14,6 +16,7 @@ namespace OpenNFS.Server
     public sealed class OpenNfsServerSettings
     {
         private NfsStateSettings _State = new NfsStateSettings();
+        private OpenNfsServerIdentity? _ServerIdentity;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServerSettings"/> class.
@@ -300,5 +303,87 @@ namespace OpenNFS.Server
         /// inbound RPCSEC_GSS credential.
         /// </summary>
         public RpcSecGssAuthenticator RpcSecGssAuthenticator { get; }
+
+        /// <summary>
+        /// Gets the NFSv4.1 server owner and server scope returned by EXCHANGE_ID (RFC 8881 Section 2.10.4 and Section 2.10.5).
+        /// Default value: <see cref="OpenNfsServerIdentity.FromServerName"/> applied to <see cref="ServerName"/>.
+        /// Never null.
+        /// </summary>
+        public OpenNfsServerIdentity ServerIdentity
+        {
+            get
+            {
+                return _ServerIdentity ??= OpenNfsServerIdentity.FromServerName(ServerName);
+            }
+        }
+
+        /// <summary>
+        /// Gets the provider of the write verifier returned by WRITE and COMMIT for NFSv3, NFSv4.0, and NFSv4.1 and later.
+        /// Default value: a new <see cref="RandomNfsWriteVerifierProvider"/> per settings instance.
+        /// Never null.
+        /// </summary>
+        public INfsWriteVerifierProvider WriteVerifierProvider { get; private set; } = new RandomNfsWriteVerifierProvider();
+
+        /// <summary>
+        /// Gets the RPC-with-TLS server options (RFC 9289), or null when TLS is not configured. When set, every TCP listener
+        /// answers the AUTH_TLS probe with STARTTLS and upgrades the connection in place.
+        /// Default value: null.
+        /// </summary>
+        public RpcTlsServerOptions? Tls { get; private set; }
+
+        /// <summary>
+        /// Gets the listeners that refuse RPC calls made before the connection upgrades to TLS. Such calls are rejected with
+        /// <c>AUTH_ERROR</c> and <c>AUTH_TOOWEAK</c>; only the AUTH_TLS probe is answered in cleartext.
+        /// Default value: <see cref="OpenNfsListeners.None"/>. Requires <see cref="Tls"/> when not <see cref="OpenNfsListeners.None"/>.
+        /// </summary>
+        public OpenNfsListeners TlsRequiredListeners { get; private set; }
+
+        internal OpenNfsServerSettings ApplyTlsOptions(RpcTlsServerOptions? tls, OpenNfsListeners requiredListeners)
+        {
+            if (requiredListeners != OpenNfsListeners.None && tls is null)
+            {
+                throw new ArgumentException(
+                    "Listeners '" + requiredListeners + "' require RPC-with-TLS, but no TLS server options were configured.",
+                    nameof(requiredListeners));
+            }
+
+            Tls = tls;
+            TlsRequiredListeners = requiredListeners;
+            return this;
+        }
+
+        internal bool IsTlsRequired(OpenNfsListeners listener)
+        {
+            return Tls is not null && (TlsRequiredListeners & listener) != 0;
+        }
+
+        internal OpenNfsServerSettings ApplyIdentityOptions(OpenNfsServerIdentity? serverIdentity, INfsWriteVerifierProvider? writeVerifierProvider)
+        {
+            if (serverIdentity is not null)
+            {
+                _ServerIdentity = serverIdentity;
+            }
+
+            if (writeVerifierProvider is not null)
+            {
+                WriteVerifierProvider = writeVerifierProvider;
+            }
+
+            return this;
+        }
+
+        internal byte[] GetWriteVerifierBytes()
+        {
+            byte[]? verifier = WriteVerifierProvider.GetWriteVerifier();
+            if (verifier is null || verifier.Length != RandomNfsWriteVerifierProvider.VerifierLength)
+            {
+                throw new InvalidOperationException(
+                    "The write verifier provider '" + WriteVerifierProvider.GetType().FullName + "' returned "
+                    + (verifier is null ? "null" : verifier.Length + " bytes")
+                    + "; a write verifier must contain exactly " + RandomNfsWriteVerifierProvider.VerifierLength + " bytes.");
+            }
+
+            return (byte[])verifier.Clone();
+        }
     }
 }

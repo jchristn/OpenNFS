@@ -2,6 +2,7 @@ namespace OpenNFS.Client
 {
     using System;
     using System.Collections.Generic;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// Immutable settings for configuring an OpenNFS client instance.
@@ -302,6 +303,20 @@ namespace OpenNFS.Client
         /// Default value: <c>0755</c> octal (493 decimal).
         /// </summary>
         public uint DefaultDirectoryCreateMode { get; private set; } = 493U;
+
+        /// <summary>
+        /// Gets the RPC-with-TLS client options (RFC 9289), or null when connections stay in cleartext.
+        /// When set, every new TCP connection sends the AUTH_TLS probe and upgrades to TLS 1.3 before its first call.
+        /// UDP traffic is never protected (DTLS is not implemented), so UDP fallback is not used for TLS connections.
+        /// Default value: null.
+        /// </summary>
+        public RpcTlsClientOptions? Tls { get; private set; }
+
+        internal OpenNfsClientSettings ApplyTlsOptions(RpcTlsClientOptions? tls)
+        {
+            Tls = tls;
+            return this;
+        }
 
         internal OpenNfsClientSettings ApplyCreateModeOptions(uint fileMode, uint directoryMode)
         {

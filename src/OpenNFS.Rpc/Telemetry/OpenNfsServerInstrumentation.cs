@@ -69,6 +69,9 @@ namespace OpenNFS.Rpc.Telemetry
         private static readonly UpDownCounter<long> _ListenersActive = Meter.CreateUpDownCounter<long>(
             OpenNfsTelemetryNames.ServerListenersActive, "{listener}", "Bound protocol listeners.");
 
+        private static readonly Counter<long> _TlsHandshakes = Meter.CreateCounter<long>(
+            OpenNfsTelemetryNames.ServerTlsHandshakes, "{connection}", "RPC-with-TLS security mode selections.");
+
         private static readonly Histogram<double> _CompoundOperationDuration = Meter.CreateHistogram<double>(
             OpenNfsTelemetryNames.ServerCompoundOperationDuration, "s", "Duration of NFSv4.x COMPOUND operations.");
 
@@ -218,6 +221,23 @@ namespace OpenNFS.Rpc.Telemetry
             catch (Exception)
             {
                 return null;
+            }
+        }
+
+        internal static void RecordTlsHandshake(string listener, string result)
+        {
+            try
+            {
+                _TlsHandshakes.Add(
+                    1,
+                    new TagList
+                    {
+                        { OpenNfsTelemetryNames.AttributeListener, listener },
+                        { OpenNfsTelemetryNames.AttributeResult, result },
+                    });
+            }
+            catch (Exception)
+            {
             }
         }
 

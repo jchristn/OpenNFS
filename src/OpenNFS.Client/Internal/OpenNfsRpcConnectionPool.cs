@@ -10,6 +10,7 @@ namespace OpenNFS.Client.Internal
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Telemetry;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// Per-client pool of persistent, multiplexed TCP connections keyed by endpoint.
@@ -25,6 +26,11 @@ namespace OpenNFS.Client.Internal
         private long _connectionsOpened;
 
         internal OpenNfsRpcConnectionPool(int maxConnectionsPerEndpoint, TimeSpan idleTimeout)
+            : this(maxConnectionsPerEndpoint, idleTimeout, null)
+        {
+        }
+
+        internal OpenNfsRpcConnectionPool(int maxConnectionsPerEndpoint, TimeSpan idleTimeout, RpcTlsClientOptions? tls)
         {
             if (maxConnectionsPerEndpoint < 1)
             {
@@ -38,6 +44,7 @@ namespace OpenNFS.Client.Internal
 
             MaxConnectionsPerEndpoint = maxConnectionsPerEndpoint;
             IdleTimeout = idleTimeout;
+            Tls = tls;
             TimeSpan sweepInterval = TimeSpan.FromMilliseconds(Math.Max(250, Math.Min(idleTimeout.TotalMilliseconds / 2, 15000)));
             _idleSweep = new Timer(static state => ((OpenNfsRpcConnectionPool)state!).SweepIdle(), this, sweepInterval, sweepInterval);
             OpenNfsClientInstrumentation.Pools.Register(this);
@@ -46,6 +53,8 @@ namespace OpenNFS.Client.Internal
         public int MaxConnectionsPerEndpoint { get; }
 
         internal TimeSpan IdleTimeout { get; }
+
+        internal RpcTlsClientOptions? Tls { get; }
 
         /// <summary>
         /// Gets the total number of TCP connections this pool has opened (test hook).
@@ -97,7 +106,7 @@ namespace OpenNFS.Client.Internal
                 bool reused;
                 try
                 {
-                    (connection, reused) = await AcquireAsync(endpoint, connectionTimeout, operationName, cancellationToken).ConfigureAwait(false);
+                    (connection, reused) = await AcquireAsync(endpoint, callEnvelope, connectionTimeout, operationName, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -147,6 +156,7 @@ namespace OpenNFS.Client.Internal
 
         private async Task<(OpenNfsPooledRpcConnection Connection, bool Reused)> AcquireAsync(
             OpenNfsEndpoint endpoint,
+            RpcMessageEnvelope callEnvelope,
             TimeSpan connectionTimeout,
             string operationName,
             CancellationToken cancellationToken)
@@ -188,7 +198,14 @@ namespace OpenNFS.Client.Internal
                 OpenNfsPooledRpcConnection created;
                 try
                 {
-                    created = await OpenNfsPooledRpcConnection.ConnectAsync(endpoint, connectionTimeout, operationName, cancellationToken).ConfigureAwait(false);
+                    created = await OpenNfsPooledRpcConnection.ConnectAsync(
+                        endpoint,
+                        connectionTimeout,
+                        operationName,
+                        Tls,
+                        callEnvelope.Header.body?.cbody?.prog ?? 0,
+                        callEnvelope.Header.body?.cbody?.vers ?? 0,
+                        cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
