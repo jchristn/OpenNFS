@@ -98,7 +98,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups =
                 _stateManager.DrainExpiredLockCleanups();
-            if (expiredLockCleanups.Count == 0 || _server.Capabilities.Locking is null)
+            if (expiredLockCleanups.Count == 0 || _server.Capabilities.ProtocolLocking is null)
             {
                 return;
             }
@@ -120,7 +120,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     block: false,
                     reclaim: false,
                     cancellationToken);
-                _ = await _server.Capabilities.TrackedLocking!.ProcessLockAsync(unlockRequest).ConfigureAwait(false);
+                _ = await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(unlockRequest).ConfigureAwait(false);
             }
         }
 
@@ -1711,7 +1711,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1797,7 +1797,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 arguments.reclaim,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition == NfsLockDisposition.Granted)
             {
                 Nfs40LockTransitionResult transition =
@@ -1836,7 +1836,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockTestResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1882,7 +1882,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 reclaim: false,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             return CreateLockTestResult(
                 MapLockDisposition(response.Disposition),
                 deniedPayload: response.Disposition == NfsLockDisposition.Denied
@@ -1906,7 +1906,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1954,7 +1954,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 reclaim: false,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition != NfsLockDisposition.Granted)
             {
                 _stateManager.CommitLockRefused(preparation.PendingOperation);
@@ -2645,7 +2645,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     rflags = (transition.RequiresConfirmation
                         ? (uint)Nfs40Constants.OPEN4_RESULT_CONFIRM
                         : 0U)
-                        | (_server.Capabilities.Locking is null ? 0U : (uint)Nfs40Constants.OPEN4_RESULT_LOCKTYPE_POSIX),
+                        | (_server.Capabilities.ProtocolLocking is null ? 0U : (uint)Nfs40Constants.OPEN4_RESULT_LOCKTYPE_POSIX),
                     attrset = appliedCreateAttributeIds.Length == 0
                         ? Nfs40MutationSupport.CreateEmptyAttributeSet()
                         : Nfs40AttributeEncoder.CreateBitmap(appliedCreateAttributeIds),
