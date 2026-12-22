@@ -7,6 +7,12 @@ namespace OpenNFS.Server
     /// </summary>
     public sealed class OpenNfsServerApplicationOptions
     {
+        private int _Nfs41LeaseTimeSeconds = 90;
+        private int _Nfs41GracePeriodSeconds;
+        private int _Nfs41MaximumIoSize = 1024 * 1024;
+        private string _Nfs41ImplementationDomain = "opennfs";
+        private string _Nfs41ImplementationName = "OpenNFS NFSv4.1 server";
+
         /// <summary>
         /// Gets or sets a value indicating whether the NFSv3-era listener surface should be started.
         /// </summary>
@@ -105,6 +111,91 @@ namespace OpenNFS.Server
         /// </summary>
         public int SingleNfsPort { get; set; } = 2049;
 
+        /// <summary>
+        /// Gets or sets the NFSv4.1 lease time in seconds (RFC 8881 Section 8.3), reported in the lease_time attribute.
+        /// A client that sends no SEQUENCE for longer than this loses its client ID and all its state.
+        /// Range: 10 to 3600. Default value: <c>90</c>.
+        /// </summary>
+        public int Nfs41LeaseTimeSeconds
+        {
+            get => _Nfs41LeaseTimeSeconds;
+            set
+            {
+                if (value < 10 || value > 3600)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The NFSv4.1 lease time must be between 10 and 3600 seconds.");
+                }
+
+                _Nfs41LeaseTimeSeconds = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the NFSv4.1 grace period in seconds that follows server start (RFC 8881 Section 8.4.2).
+        /// During grace, non-reclaim OPEN and LOCK return NFS4ERR_GRACE. The server keeps no state across restarts,
+        /// so there is nothing to reclaim and the default is no grace period.
+        /// Range: 0 to 3600. Default value: <c>0</c>.
+        /// </summary>
+        public int Nfs41GracePeriodSeconds
+        {
+            get => _Nfs41GracePeriodSeconds;
+            set
+            {
+                if (value < 0 || value > 3600)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The NFSv4.1 grace period must be between 0 and 3600 seconds.");
+                }
+
+                _Nfs41GracePeriodSeconds = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the largest READ and WRITE the NFSv4.1 server advertises in the maxread and maxwrite attributes, in bytes.
+        /// Range: 4096 to 16777216. Default value: <c>1048576</c>.
+        /// </summary>
+        public int Nfs41MaximumIoSize
+        {
+            get => _Nfs41MaximumIoSize;
+            set
+            {
+                if (value < 4096 || value > 16 * 1024 * 1024)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The NFSv4.1 maximum I/O size must be between 4096 and 16777216 bytes.");
+                }
+
+                _Nfs41MaximumIoSize = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the implementation domain the NFSv4.1 server reports in EXCHANGE_ID eir_server_impl_id (RFC 8881 18.35.3).
+        /// Default value: <c>opennfs</c>.
+        /// </summary>
+        public string Nfs41ImplementationDomain
+        {
+            get => _Nfs41ImplementationDomain;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _Nfs41ImplementationDomain = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the implementation name the NFSv4.1 server reports in EXCHANGE_ID eir_server_impl_id (RFC 8881 18.35.3).
+        /// Default value: <c>OpenNFS NFSv4.1 server</c>.
+        /// </summary>
+        public string Nfs41ImplementationName
+        {
+            get => _Nfs41ImplementationName;
+            set
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _Nfs41ImplementationName = value;
+            }
+        }
+
         internal OpenNfsServerApplicationOptions Clone()
         {
             return new OpenNfsServerApplicationOptions
@@ -123,6 +214,11 @@ namespace OpenNFS.Server
                 Nfs42Port = Nfs42Port,
                 UseSingleNfsPort = UseSingleNfsPort,
                 SingleNfsPort = SingleNfsPort,
+                Nfs41LeaseTimeSeconds = Nfs41LeaseTimeSeconds,
+                Nfs41GracePeriodSeconds = Nfs41GracePeriodSeconds,
+                Nfs41MaximumIoSize = Nfs41MaximumIoSize,
+                Nfs41ImplementationDomain = Nfs41ImplementationDomain,
+                Nfs41ImplementationName = Nfs41ImplementationName,
             };
         }
 

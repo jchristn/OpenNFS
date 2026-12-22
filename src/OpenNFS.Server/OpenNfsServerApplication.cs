@@ -28,8 +28,6 @@ namespace OpenNFS.Server
         private const string NfsV3HostTypeName = "OpenNFS.Protocol.V3.Hosting.OpenNfsTcpServerHost";
         private const string Nfs40AssemblyName = "OpenNFS.Protocol.V40";
         private const string Nfs40HostTypeName = "OpenNFS.Protocol.V40.Hosting.OpenNfsTcpNfs40ServerHost";
-        private const string Nfs41AssemblyName = "OpenNFS.Server";
-        private const string Nfs41HostTypeName = "OpenNFS.Server.Internal.V41.OpenNfsTcpNfs41ServerHost";
         private const string Nfs42AssemblyName = "OpenNFS.Protocol.V42";
         private const string Nfs42HostTypeName = "OpenNFS.Server.Internal.V42.OpenNfsTcpNfs42ServerHost";
         private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
@@ -380,15 +378,14 @@ namespace OpenNFS.Server
 
             if (_options.EnableNfs41)
             {
-                object nfs41Host = StartHost(
-                    Nfs41AssemblyName,
-                    Nfs41HostTypeName,
+                Internal.V41.OpenNfsTcpNfs41ServerHost nfs41Host = Internal.V41.OpenNfsTcpNfs41ServerHost.Start(
                     _server,
-                    sessionProcessor!,
+                    CreateNfs41Options(sessionProcessor!),
                     ListenerAddress,
-                    _options.Nfs41Port);
-                startedHosts.Add(RequireAsyncDisposable(nfs41Host, Nfs41HostTypeName));
-                Nfs41Port = ReadRequiredIntProperty(nfs41Host, nameof(NfsPort));
+                    _options.Nfs41Port,
+                    null);
+                startedHosts.Add(nfs41Host);
+                Nfs41Port = nfs41Host.NfsPort;
             }
 
             if (_options.EnableNfs42)
@@ -442,7 +439,12 @@ namespace OpenNFS.Server
 
             if (_options.EnableNfs41)
             {
-                nfs41Handler = Internal.V41.OpenNfsTcpNfs41ServerHost.CreateRequestHandler(_server, sessionProcessor!);
+                Internal.V41.Nfs41RequestHandlerHost nfs41RequestHost = Internal.V41.OpenNfsTcpNfs41ServerHost.StartRequestHandler(
+                    _server,
+                    CreateNfs41Options(sessionProcessor!),
+                    null);
+                startedHosts.Add(nfs41RequestHost);
+                nfs41Handler = nfs41RequestHost.Handler;
             }
 
             if (_options.EnableNfs42)
@@ -564,7 +566,6 @@ namespace OpenNFS.Server
 
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, NfsV3HostTypeName, NfsV3AssemblyName)]
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs40HostTypeName, Nfs40AssemblyName)]
-        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs41HostTypeName, Nfs41AssemblyName)]
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs42HostTypeName, Nfs42AssemblyName)]
         [UnconditionalSuppressMessage(
             "Trimming",
@@ -622,6 +623,18 @@ namespace OpenNFS.Server
             Nfs41Port = 0;
             Nfs42Port = 0;
             SingleNfsPort = 0;
+        }
+
+        private Internal.V41.Nfs41ServerOptions CreateNfs41Options(Nfs41SessionOperationProcessor sessionProcessor)
+        {
+            return Internal.V41.OpenNfsTcpNfs41ServerHost.CreateOptions(
+                sessionProcessor.Configuration,
+                TimeSpan.FromSeconds(_options.Nfs41LeaseTimeSeconds),
+                TimeSpan.FromSeconds(_options.Nfs41GracePeriodSeconds),
+                _options.Nfs41ImplementationDomain,
+                _options.Nfs41ImplementationName,
+                _options.Nfs41MaximumIoSize,
+                _options.Nfs41MaximumIoSize);
         }
 
         private Nfs41SessionOperationProcessor CreateSessionProcessor()

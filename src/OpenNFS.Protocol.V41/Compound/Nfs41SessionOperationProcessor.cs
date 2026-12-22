@@ -50,6 +50,11 @@ namespace OpenNFS.Protocol.V41.Compound
         }
 
         /// <summary>
+        /// Gets the server configuration (server owner, server scope and channel maximums) this processor was built with.
+        /// </summary>
+        public Nfs41ServerConfiguration Configuration => configuration;
+
+        /// <summary>
         /// Processes an <c>EXCHANGE_ID</c> request.
         /// </summary>
         /// <param name="arguments">The request arguments.</param>

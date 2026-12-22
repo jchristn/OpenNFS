@@ -3,12 +3,15 @@ namespace OpenNFS.Server.Internal.V41
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Globalization;
     using System.IO;
     using System.Net;
     using System.Net.Sockets;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Compound;
+    using OpenNFS.Protocol.V41.Sessions;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
@@ -16,28 +19,47 @@ namespace OpenNFS.Server.Internal.V41
     using OpenNFS.Telemetry;
 
     /// <summary>
-    /// TCP host for the server-owned NFSv4.1 surface.
+    /// TCP host for the server-owned NFSv4.1 surface (RFC 8881).
     /// </summary>
     public sealed class OpenNfsTcpNfs41ServerHost : IAsyncDisposable
     {
-        private readonly Task acceptLoopTask;
-        private readonly CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
-        private readonly List<Task> connectionTasks = new List<Task>();
-        private readonly TcpListener listener;
-        private readonly Nfs41CompoundService service;
-        private readonly RpcServerConnectionOptions connectionOptions;
-        private readonly object syncRoot = new object();
+        /// <summary>The default lease time, in seconds, used when the host is started without explicit options.</summary>
+        public const int DefaultLeaseTimeSeconds = 90;
+
+        /// <summary>The default maximum READ and WRITE size, in bytes, used when the host is started without explicit options.</summary>
+        public const int DefaultMaximumIoSize = 1024 * 1024;
+
+        /// <summary>The default implementation domain reported in EXCHANGE_ID eir_server_impl_id.</summary>
+        public const string DefaultImplementationDomain = "opennfs";
+
+        /// <summary>The default implementation name reported in EXCHANGE_ID eir_server_impl_id.</summary>
+        public const string DefaultImplementationName = "OpenNFS NFSv4.1 server";
+
+        private static readonly TimeSpan _ConnectionTimeout = TimeSpan.FromSeconds(60);
+
+        private readonly Task _AcceptLoopTask;
+        private readonly Task _LeaseLoopTask;
+        private readonly CancellationTokenSource _CancellationTokenSource = new CancellationTokenSource();
+        private readonly List<Task> _ConnectionTasks = new List<Task>();
+        private readonly TcpListener _Listener;
+        private readonly Nfs41CompoundService _Service;
+        private readonly object _SyncRoot = new object();
+        private long _ConnectionCounter;
 
         private OpenNfsTcpNfs41ServerHost(OpenNfsServerSettings settings, TcpListener listener, Nfs41CompoundService service)
         {
-            this.listener = listener;
-            this.service = service;
-            connectionOptions = new RpcServerConnectionOptions(
+            _Listener = listener;
+            _Service = service;
+            _ConnectionOptions = new RpcServerConnectionOptions(
                 OpenNfsTelemetryNames.ListenerNfs41,
                 settings.Tls,
                 settings.IsTlsRequired(OpenNfsListeners.Nfs41),
-                RpcServerConnectionOptions.CreateDefaultTransportOptions());
-            acceptLoopTask = AcceptLoopAsync(cancellationTokenSource.Token);
+                new RpcTransportOptions(
+                    timeouts: new RpcTransportTimeouts(
+                        readTimeout: ComputeIdleTimeout(service.Services.Options),
+                        writeTimeout: _WriteTimeout)));
+            _AcceptLoopTask = AcceptLoopAsync(_CancellationTokenSource.Token);
+            _LeaseLoopTask = RunLeaseLoopAsync(service, _CancellationTokenSource.Token);
         }
 
         /// <summary>
@@ -47,15 +69,17 @@ namespace OpenNFS.Server.Internal.V41
         {
             get
             {
-                return ((IPEndPoint)listener.LocalEndpoint).Port;
+                return ((IPEndPoint)_Listener.LocalEndpoint).Port;
             }
         }
 
+        internal Nfs41OperationServices Services => _Service.Services;
+
         /// <summary>
-        /// Starts a TCP host over the server-owned NFSv4.1 services.
+        /// Starts a TCP host over the server-owned NFSv4.1 services with default lease, grace and I/O settings.
         /// </summary>
         /// <param name="server">Configured server surface.</param>
-        /// <param name="sessionProcessor">Shared NFSv4.1 session-management processor.</param>
+        /// <param name="sessionProcessor">Session processor whose configuration supplies the server owner, scope and channel maximums.</param>
         /// <param name="listenerAddress">Listener address. Defaults to <c>0.0.0.0</c>.</param>
         /// <param name="nfsPort">NFSv4.1 TCP port. Use <c>0</c> for an ephemeral port.</param>
         /// <returns>The started host wrapper.</returns>
@@ -67,28 +91,25 @@ namespace OpenNFS.Server.Internal.V41
         {
             ArgumentNullException.ThrowIfNull(server);
             ArgumentNullException.ThrowIfNull(sessionProcessor);
-
-            if (nfsPort < 0 || nfsPort > 65535)
-            {
-                throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4.1 listener port must be between 0 and 65535.");
-            }
-
-            IPAddress bindAddress = ResolveBindAddress(listenerAddress);
-            Nfs41CompoundService service = new Nfs41CompoundService(server, sessionProcessor);
-            TcpListener listener = new TcpListener(bindAddress, nfsPort);
-            listener.Start();
-            OpenNfsServerInstrumentation.ListenerStarted(OpenNfsTelemetryNames.ListenerNfs41);
-
-            return new OpenNfsTcpNfs41ServerHost(server.Settings, listener, service);
+            Nfs41ServerOptions options = CreateOptions(
+                sessionProcessor.Configuration,
+                TimeSpan.FromSeconds(DefaultLeaseTimeSeconds),
+                TimeSpan.Zero,
+                DefaultImplementationDomain,
+                DefaultImplementationName,
+                DefaultMaximumIoSize,
+                DefaultMaximumIoSize);
+            return Start(server, options, listenerAddress, nfsPort, null);
         }
 
         /// <summary>
         /// Creates the NFSv4.1 request handler without opening a listener, for a listener that serves NFSv4.1 together with
         /// other versions on one port. The handler takes the request, the connection identity (the client's address and port),
-        /// and a cancellation token.
+        /// and a cancellation token. Leases of clients that stop sending SEQUENCE expire when another SEQUENCE arrives; use the
+        /// server application's single-port mode for periodic expiry.
         /// </summary>
         /// <param name="server">Configured server surface.</param>
-        /// <param name="sessionProcessor">Shared NFSv4.1 session-management processor.</param>
+        /// <param name="sessionProcessor">Session processor whose configuration supplies the server owner, scope and channel maximums.</param>
         /// <returns>The request handler.</returns>
         /// <exception cref="ArgumentNullException">Thrown when an argument is null.</exception>
         public static Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> CreateRequestHandler(
@@ -97,20 +118,26 @@ namespace OpenNFS.Server.Internal.V41
         {
             ArgumentNullException.ThrowIfNull(server);
             ArgumentNullException.ThrowIfNull(sessionProcessor);
-            Nfs41CompoundService service = new Nfs41CompoundService(server, sessionProcessor);
-            return (request, connectionIdentity, cancellationToken) => OpenNfsServerInstrumentation.InstrumentHandler(
-                (message, token) => service.DispatchAsync(message, connectionIdentity, token),
-                connectionIdentity)(request, cancellationToken);
+            Nfs41ServerOptions options = CreateOptions(
+                sessionProcessor.Configuration,
+                TimeSpan.FromSeconds(DefaultLeaseTimeSeconds),
+                TimeSpan.Zero,
+                DefaultImplementationDomain,
+                DefaultImplementationName,
+                DefaultMaximumIoSize,
+                DefaultMaximumIoSize);
+            Nfs41CompoundService service = new Nfs41CompoundService(new Nfs41OperationServices(server, options, null));
+            return CreateHandler(service);
         }
 
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
-            cancellationTokenSource.Cancel();
+            _CancellationTokenSource.Cancel();
 
             try
             {
-                listener.Stop();
+                _Listener.Stop();
             }
             catch (SocketException)
             {
@@ -118,16 +145,24 @@ namespace OpenNFS.Server.Internal.V41
 
             try
             {
-                await acceptLoopTask.ConfigureAwait(false);
+                await _AcceptLoopTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            try
+            {
+                await _LeaseLoopTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
             }
 
             Task[] activeConnectionTasks;
-            lock (syncRoot)
+            lock (_SyncRoot)
             {
-                activeConnectionTasks = connectionTasks.ToArray();
+                activeConnectionTasks = _ConnectionTasks.ToArray();
             }
 
             try
@@ -139,8 +174,102 @@ namespace OpenNFS.Server.Internal.V41
                 // Connections that were still open when the host stopped end with cancellation or transport errors;
                 // those per-connection outcomes must not fail the shutdown itself.
             }
-            cancellationTokenSource.Dispose();
+
+            _CancellationTokenSource.Dispose();
             OpenNfsServerInstrumentation.ListenerStopped(OpenNfsTelemetryNames.ListenerNfs41);
+        }
+
+        internal static Nfs41ServerOptions CreateOptions(
+            Nfs41ServerConfiguration configuration,
+            TimeSpan leaseTime,
+            TimeSpan gracePeriod,
+            string implementationDomain,
+            string implementationName,
+            int maximumReadSize,
+            int maximumWriteSize)
+        {
+            ArgumentNullException.ThrowIfNull(configuration);
+            Nfs41StateOptions stateOptions = new Nfs41StateOptions(
+                leaseTime,
+                gracePeriod,
+                configuration.ServerOwner.GetMajorId(),
+                configuration.ServerOwner.MinorId,
+                configuration.ServerScope.ToArray(),
+                configuration.ForeChannelMaximums,
+                configuration.BackChannelMaximums,
+                implementationDomain,
+                implementationName);
+            TimeSpan sweep = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerSecond, leaseTime.Ticks / 4L));
+            return new Nfs41ServerOptions(stateOptions, (uint)maximumReadSize, (uint)maximumWriteSize, sweep);
+        }
+
+        internal static OpenNfsTcpNfs41ServerHost Start(
+            OpenNfsServer server,
+            Nfs41ServerOptions options,
+            string? listenerAddress,
+            int nfsPort,
+            Func<DateTimeOffset>? utcNow)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            ArgumentNullException.ThrowIfNull(options);
+            if (nfsPort < 0 || nfsPort > 65535)
+            {
+                throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4.1 listener port must be between 0 and 65535.");
+            }
+
+            IPAddress bindAddress = ResolveBindAddress(listenerAddress);
+            Nfs41CompoundService service = new Nfs41CompoundService(new Nfs41OperationServices(server, options, utcNow));
+            TcpListener listener = new TcpListener(bindAddress, nfsPort);
+            listener.Start();
+            OpenNfsServerInstrumentation.ListenerStarted(OpenNfsTelemetryNames.ListenerNfs41);
+            return new OpenNfsTcpNfs41ServerHost(server.Settings, listener, service);
+        }
+
+        internal static Nfs41RequestHandlerHost StartRequestHandler(
+            OpenNfsServer server,
+            Nfs41ServerOptions options,
+            Func<DateTimeOffset>? utcNow)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            ArgumentNullException.ThrowIfNull(options);
+            Nfs41CompoundService service = new Nfs41CompoundService(new Nfs41OperationServices(server, options, utcNow));
+            return new Nfs41RequestHandlerHost(service, CreateHandler(service));
+        }
+
+        internal static async Task RunLeaseLoopAsync(Nfs41CompoundService service, CancellationToken cancellationToken)
+        {
+            TimeSpan interval = service.Services.Options.LeaseSweepInterval;
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
+                    await service.SweepLeasesAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception exception) when (Nfs41OperationSupport.IsHostException(exception))
+                {
+                    // A host failure while releasing an expired client's locks must not stop lease expiry.
+                }
+            }
+        }
+
+        private static Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> CreateHandler(Nfs41CompoundService service)
+        {
+            return (request, connectionIdentity, cancellationToken) => OpenNfsServerInstrumentation.InstrumentHandler(
+                (message, token) => service.DispatchAsync(message, connectionIdentity, token),
+                connectionIdentity)(request, cancellationToken);
+        }
+
+        private static TimeSpan ComputeIdleTimeout(Nfs41ServerOptions options)
+        {
+            // NFSv4.1 clients keep connections open and idle between bursts (RFC 8881 2.10.11 expects the server to keep
+            // them); a connection is only dropped once it has been silent for several leases.
+            TimeSpan fourLeases = TimeSpan.FromTicks(options.StateOptions.LeaseTime.Ticks * 4L);
+            return fourLeases > _MinimumIdleTimeout ? fourLeases : _MinimumIdleTimeout;
         }
 
         private static IPAddress ResolveBindAddress(string? listenerAddress)
@@ -180,7 +309,7 @@ namespace OpenNFS.Server.Internal.V41
 
                 try
                 {
-                    client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+                    client = await _Listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -200,22 +329,18 @@ namespace OpenNFS.Server.Internal.V41
                     throw;
                 }
 
-                Task connectionTask = RpcTcpServerConnection.RunAsync(
-                    client,
-                    connectionOptions,
-                    (request, connectionIdentity, token) => DispatchAsync(request, connectionIdentity, token),
-                    cancellationToken);
-                lock (syncRoot)
+                Task connectionTask = HandleConnectionAsync(client, cancellationToken);
+                lock (_SyncRoot)
                 {
-                    connectionTasks.Add(connectionTask);
+                    _ConnectionTasks.Add(connectionTask);
                 }
 
                 _ = connectionTask.ContinueWith(
                     completedTask =>
                     {
-                        lock (syncRoot)
+                        lock (_SyncRoot)
                         {
-                            connectionTasks.Remove(completedTask);
+                            _ConnectionTasks.Remove(completedTask);
                         }
                     },
                     CancellationToken.None,
@@ -224,11 +349,31 @@ namespace OpenNFS.Server.Internal.V41
             }
         }
 
-        private Task<RpcMessageEnvelope> DispatchAsync(RpcMessageEnvelope request, string connectionIdentity, CancellationToken cancellationToken)
+        private async Task HandleConnectionAsync(TcpClient client, CancellationToken cancellationToken)
         {
-            return OpenNfsServerInstrumentation.InstrumentHandler(
-                (message, token) => service.DispatchAsync(message, connectionIdentity, token),
-                connectionIdentity)(request, cancellationToken);
+            // The shared connection loop (RPC-with-TLS, RFC 9289) names each connection by the client's address and
+            // port and attaches RpcConnectionInfo, with the TLS outcome, to every request.
+            string? connectionIdentity = null;
+            Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> handler = CreateHandler(_Service);
+            try
+            {
+                await RpcTcpServerConnection.RunAsync(
+                    client,
+                    _ConnectionOptions,
+                    (request, identity, token) =>
+                    {
+                        connectionIdentity = identity;
+                        return handler(request, identity, token);
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (connectionIdentity is not null)
+                {
+                    _Service.ConnectionClosed(connectionIdentity);
+                }
+            }
         }
     }
 }

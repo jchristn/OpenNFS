@@ -1043,10 +1043,19 @@ namespace OpenNFS.Server.Internal.V41
                     return new Nfs41LockOutcome(nfsstat4.NFS4ERR_DENIED, null, conflict);
                 }
 
-                Nfs41LockStateRecord target = lockState ?? FindLockStateUnlocked(open, owner) ?? CreateLockStateUnlocked(client, owner, open);
+                Nfs41LockStateRecord? target = lockState ?? FindLockStateUnlocked(open, owner);
+                if (target is null)
+                {
+                    // A new lock stateid starts at seqid 1 (RFC 8881 8.2.2).
+                    target = CreateLockStateUnlocked(client, owner, open);
+                }
+                else
+                {
+                    target.IncrementSequence();
+                }
+
                 previousLocks = new List<Nfs41ByteRangeLock>(target.Locks);
                 ApplyLock(target.Locks, offset, end, exclusive);
-                target.IncrementSequence();
                 grantedState = target;
                 return new Nfs41LockOutcome(nfsstat4.NFS4_OK, target.ToStateId(), null);
             }
@@ -1640,8 +1649,6 @@ namespace OpenNFS.Server.Internal.V41
             open.LockStates.Add(created);
             client.States[created.OtherKey] = created;
             GetOrCreate(_LocksByFile, open.FileKey).Add(created);
-
-            // The first LOCK on a new state returns seqid 1 after IncrementSequence; start one below.
             return created;
         }
 
