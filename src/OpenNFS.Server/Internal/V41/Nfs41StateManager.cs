@@ -33,8 +33,14 @@ namespace OpenNFS.Server.Internal.V41
         private const uint MinimumBackRequestSize = 64;
         private const uint MinimumBackResponseSize = 64;
 
+        // Reply-cache bytes reserved per slot when the negotiated ca_maxresponsesize_cached is smaller: the reply the
+        // slot always caches (an error reply such as NFS4ERR_REP_TOO_BIG_TO_CACHE) still takes this much.
+        private const long MinimumSlotReplyReservation = 512L;
+
         private readonly object _Gate = new object();
         private readonly Nfs41StateOptions _Options;
+        private readonly NfsStateLimits _Limits;
+        private long _ReplyCacheReservedBytes;
         private readonly Func<DateTimeOffset> _UtcNow;
         private readonly uint _BootEpoch;
         private const char FileKeySeparator = '\n';
@@ -60,6 +66,7 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(stateSettings);
             _Options = options;
+            _Limits = stateSettings.Limits;
             _UtcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
             _Bridge = new Nfs41StateStoreBridge(stateSettings, options.LeaseTime);
 
@@ -102,6 +109,68 @@ namespace OpenNFS.Server.Internal.V41
                 lock (_Gate)
                 {
                     return _Sessions.Count;
+                }
+            }
+        }
+
+        internal NfsStateLimits Limits => _Limits;
+
+        /// <summary>Gets the reply-cache bytes the live sessions have reserved (NfsStateLimits.MaximumSessionReplyCacheBytes).</summary>
+        internal long ReplyCacheReservedBytes
+        {
+            get
+            {
+                lock (_Gate)
+                {
+                    return _ReplyCacheReservedBytes;
+                }
+            }
+        }
+
+        /// <summary>Gets the number of open, lock, and delegation stateids held by every client.</summary>
+        internal int StateCount
+        {
+            get
+            {
+                lock (_Gate)
+                {
+                    int count = 0;
+                    foreach (Nfs41ClientRecord client in _ClientsById.Values)
+                    {
+                        count += client.States.Count;
+                    }
+
+                    return count;
+                }
+            }
+        }
+
+        /// <summary>Gets the number of open-owner and lock-owner records held by every client.</summary>
+        internal int OwnerCount
+        {
+            get
+            {
+                lock (_Gate)
+                {
+                    int count = 0;
+                    foreach (Nfs41ClientRecord client in _ClientsById.Values)
+                    {
+                        count += client.OpenOwners.Count + client.LockOwners.Count;
+                    }
+
+                    return count;
+                }
+            }
+        }
+
+        /// <summary>Gets the number of files with open or lock state in the per-file indexes.</summary>
+        internal int IndexedFileCount
+        {
+            get
+            {
+                lock (_Gate)
+                {
+                    return _OpensByFile.Count + _LocksByFile.Count;
                 }
             }
         }
@@ -465,6 +534,14 @@ namespace OpenNFS.Server.Internal.V41
                     RemoveClientUnlocked(unconfirmed, releaseHostLocks: false);
                 }
 
+                if (!MakeRoomForClientUnlocked(now))
+                {
+                    // NfsStateLimits.MaximumClients: every record is confirmed and live. RFC 8881 18.35 lists no
+                    // NFS4ERR_RESOURCE or NFS4ERR_NOSPC for EXCHANGE_ID; NFS4ERR_DELAY (15.1.1.3) has the client retry
+                    // once leases have run out and records have been reaped.
+                    return new EXCHANGE_ID4res { eir_status = nfsstat4.NFS4ERR_DELAY };
+                }
+
                 Nfs41ClientRecord created = new Nfs41ClientRecord(
                     AllocateClientIdUnlocked(),
                     (byte[])owner.co_ownerid.Clone(),
@@ -640,6 +717,13 @@ namespace OpenNFS.Server.Internal.V41
                     return new BIND_CONN_TO_SESSION4res { bctsr_status = nfsstat4.NFS4ERR_INVAL };
                 }
 
+                if (!boundFore && !boundBack && CountConnectionsUnlocked(session) >= _Limits.MaximumConnectionsPerSession)
+                {
+                    // NfsStateLimits.MaximumConnectionsPerSession. RFC 8881 18.34 lists no NFS4ERR_RESOURCE or
+                    // NFS4ERR_NOSPC; NFS4ERR_DELAY (15.1.1.3) lets the client retry once a bound connection closes.
+                    return new BIND_CONN_TO_SESSION4res { bctsr_status = nfsstat4.NFS4ERR_DELAY };
+                }
+
                 if (wantFore)
                 {
                     session.ForeConnections.Add(connectionId);
@@ -785,7 +869,12 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 // RFC 8881 18.34.3: with SP4_NONE a SEQUENCE implicitly associates the connection with the fore channel.
-                session.ForeConnections.Add(connectionId);
+                // Past NfsStateLimits.MaximumConnectionsPerSession the request is served without binding the connection.
+                if (session.ForeConnections.Contains(connectionId)
+                    || CountConnectionsUnlocked(session) < _Limits.MaximumConnectionsPerSession)
+                {
+                    session.ForeConnections.Add(connectionId);
+                }
                 Nfs41ClientRecord client = session.Client;
                 client.LeaseRenewedUtc = _UtcNow();
                 if (disposition == Nfs41SequenceDisposition.New)
@@ -1012,6 +1101,21 @@ namespace OpenNFS.Server.Internal.V41
             }
         }
 
+        /// <summary>
+        /// Checks NfsStateLimits.MaximumOpensPerClient and MaximumOpenOwnersPerClient before OPEN creates a file, so a
+        /// refused OPEN leaves nothing behind. CommitOpen checks again under the same lock that allocates the state.
+        /// </summary>
+        internal nfsstat4 CheckOpenCapacity(Nfs41ClientRecord client, byte[] owner, string fileKey)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(fileKey);
+            lock (_Gate)
+            {
+                return CheckOpenCapacityUnlocked(client, Convert.ToHexString(owner), fileKey);
+            }
+        }
+
         internal nfsstat4 CommitOpen(
             Nfs41ClientRecord client,
             byte[] owner,
@@ -1041,6 +1145,12 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 string ownerKey = Convert.ToHexString(owner);
+                nfsstat4 capacity = CheckOpenCapacityUnlocked(client, ownerKey, fileKey);
+                if (capacity != nfsstat4.NFS4_OK)
+                {
+                    return capacity;
+                }
+
                 if (!client.OpenOwners.TryGetValue(ownerKey, out Nfs41OpenOwnerRecord? openOwner))
                 {
                     openOwner = new Nfs41OpenOwnerRecord(client, (byte[])owner.Clone());
@@ -1162,30 +1272,58 @@ namespace OpenNFS.Server.Internal.V41
                     return new Nfs41LockOutcome(nfsstat4.NFS4ERR_OPENMODE, null, null);
                 }
 
-                Nfs41LockOwnerRecord owner;
+                Nfs41LockOwnerRecord? owner;
+                string ownerKey;
                 if (lockState is not null)
                 {
                     owner = lockState.Owner;
+                    ownerKey = owner.Key;
                 }
                 else
                 {
-                    string ownerKey = Convert.ToHexString(newLockOwner!);
-                    if (!client.LockOwners.TryGetValue(ownerKey, out Nfs41LockOwnerRecord? existingOwner))
-                    {
-                        existingOwner = new Nfs41LockOwnerRecord(client, (byte[])newLockOwner!.Clone());
-                        client.LockOwners[ownerKey] = existingOwner;
-                    }
-
-                    owner = existingOwner;
+                    ownerKey = Convert.ToHexString(newLockOwner!);
+                    client.LockOwners.TryGetValue(ownerKey, out owner);
                 }
 
-                Nfs41LockConflictInfo? conflict = FindLockConflictUnlocked(open.FileKey, client.ClientId, owner.Key, offset, end, exclusive);
+                Nfs41LockConflictInfo? conflict = FindLockConflictUnlocked(open.FileKey, client.ClientId, ownerKey, offset, end, exclusive);
                 if (conflict is not null)
                 {
                     return new Nfs41LockOutcome(nfsstat4.NFS4ERR_DENIED, null, conflict);
                 }
 
-                Nfs41LockStateRecord? target = lockState ?? FindLockStateUnlocked(open, owner);
+                // NfsStateLimits bounds, checked before anything is allocated. RFC 8881 18.10 lists neither
+                // NFS4ERR_RESOURCE nor NFS4ERR_NOSPC for LOCK; NFS4ERR_DELAY (15.1.1.3) is the error it allows for a
+                // server that cannot take the request now (NFS4ERR_DENIED would claim a conflicting lock).
+                Nfs41LockStateRecord? target = lockState ?? (owner is null ? null : FindLockStateUnlocked(open, owner));
+                if (owner is null && client.LockOwners.Count >= _Limits.MaximumLockOwnersPerClient)
+                {
+                    PruneIdleLockOwnersUnlocked(client);
+                    if (client.LockOwners.Count >= _Limits.MaximumLockOwnersPerClient)
+                    {
+                        return new Nfs41LockOutcome(nfsstat4.NFS4ERR_DELAY, null, null);
+                    }
+                }
+
+                if (target is null
+                    && client.States.Count >= _Limits.MaximumLockOwnersPerClient
+                    && CountStatesUnlocked<Nfs41LockStateRecord>(client) >= _Limits.MaximumLockOwnersPerClient)
+                {
+                    return new Nfs41LockOutcome(nfsstat4.NFS4ERR_DELAY, null, null);
+                }
+
+                List<Nfs41ByteRangeLock> projected = target is null ? new List<Nfs41ByteRangeLock>() : new List<Nfs41ByteRangeLock>(target.Locks);
+                ApplyLock(projected, offset, end, exclusive);
+                if (projected.Count > _Limits.MaximumLockRangesPerOwner)
+                {
+                    return new Nfs41LockOutcome(nfsstat4.NFS4ERR_DELAY, null, null);
+                }
+
+                if (owner is null)
+                {
+                    owner = new Nfs41LockOwnerRecord(client, (byte[])newLockOwner!.Clone());
+                    client.LockOwners[ownerKey] = owner;
+                }
+
                 if (target is null)
                 {
                     // A new lock stateid starts at seqid 1 (RFC 8881 8.2.2).
@@ -1197,7 +1335,8 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 previousLocks = new List<Nfs41ByteRangeLock>(target.Locks);
-                ApplyLock(target.Locks, offset, end, exclusive);
+                target.Locks.Clear();
+                target.Locks.AddRange(projected);
                 grantedState = target;
                 EnqueueLockOwnerUpsertUnlocked(target);
                 return new Nfs41LockOutcome(nfsstat4.NFS4_OK, target.ToStateId(), null);
@@ -2068,14 +2207,40 @@ namespace OpenNFS.Server.Internal.V41
                 return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_ENCR_ALG_UNSUPP };
             }
 
+            if (client.Sessions.Count >= _Limits.MaximumSessionsPerClient)
+            {
+                // NfsStateLimits.MaximumSessionsPerClient: RFC 8881 18.36.4 phase 4 answers a session the server has no
+                // room for with NFS4ERR_NOSPC.
+                return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_NOSPC };
+            }
+
             Nfs41ChannelAttributes serverFore = _Options.ForeChannelMaximums;
+            uint negotiatedCached = Math.Min(fore.ca_maxresponsesize_cached?.Value ?? 0U, serverFore.MaximumCachedResponseSize);
+
+            // RFC 8881 18.36.3: the server MAY lower ca_maxrequests. It is lowered to NfsStateLimits.MaximumSlotsPerSession
+            // and to what the reply-cache budget (NfsStateLimits.MaximumSessionReplyCacheBytes) still holds; with no room
+            // for one slot the reply cache cannot be allocated, which 18.36.4 phase 4 answers with NFS4ERR_NOSPC.
+            long perSlot = Math.Max(MinimumSlotReplyReservation, negotiatedCached);
+            long available = Math.Max(0L, _Limits.MaximumSessionReplyCacheBytes - _ReplyCacheReservedBytes);
+            uint slots = Math.Min(Math.Min(foreRequests, serverFore.MaximumRequests), (uint)_Limits.MaximumSlotsPerSession);
+            long affordable = available / perSlot;
+            if (affordable < slots)
+            {
+                slots = (uint)affordable;
+            }
+
+            if (slots == 0U)
+            {
+                return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_NOSPC };
+            }
+
             Nfs41ChannelAttributes negotiatedFore = new Nfs41ChannelAttributes(
                 headerPadSize: 0U,
                 maximumRequestSize: Math.Min(foreRequest, serverFore.MaximumRequestSize),
                 maximumResponseSize: Math.Min(foreResponse, serverFore.MaximumResponseSize),
-                maximumCachedResponseSize: Math.Min(fore.ca_maxresponsesize_cached?.Value ?? 0U, serverFore.MaximumCachedResponseSize),
+                maximumCachedResponseSize: negotiatedCached,
                 maximumOperations: Math.Min(foreOperations, serverFore.MaximumOperations),
-                maximumRequests: Math.Min(foreRequests, serverFore.MaximumRequests));
+                maximumRequests: slots);
             Nfs41ChannelAttributes serverBack = _Options.BackChannelMaximums;
             Nfs41ChannelAttributes negotiatedBack = new Nfs41ChannelAttributes(
                 headerPadSize: 0U,
@@ -2124,6 +2289,8 @@ namespace OpenNFS.Server.Internal.V41
                 session.WantsBackchannel = true;
             }
 
+            session.ReplyCacheReservation = perSlot * slots;
+            _ReplyCacheReservedBytes += session.ReplyCacheReservation;
             _Sessions[session.Key] = session;
             client.Sessions[session.Key] = session;
             client.LeaseRenewedUtc = now;
@@ -2262,8 +2429,172 @@ namespace OpenNFS.Server.Internal.V41
 
         private void RemoveSessionUnlocked(Nfs41SessionRecord session)
         {
-            _Sessions.Remove(session.Key);
+            if (_Sessions.Remove(session.Key))
+            {
+                _ReplyCacheReservedBytes -= session.ReplyCacheReservation;
+                session.ReplyCacheReservation = 0L;
+            }
+
             session.Client.Sessions.Remove(session.Key);
+
+            // The slot table holds the cached replies (RFC 8881 2.10.6.1); drop them with the session.
+            for (int index = 0; index < session.Slots.Length; index++)
+            {
+                session.Slots[index].CachedReply = null;
+            }
+
+            session.ForeConnections.Clear();
+            session.BackConnections.Clear();
+        }
+
+        private static int CountConnectionsUnlocked(Nfs41SessionRecord session)
+        {
+            int count = session.ForeConnections.Count;
+            foreach (string connection in session.BackConnections)
+            {
+                if (!session.ForeConnections.Contains(connection))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// Keeps the client table within NfsStateLimits.MaximumClients: expired clients are reaped first, then the oldest
+        /// unconfirmed record (which holds no state) gives way. Returns false when every record is confirmed and live.
+        /// </summary>
+        private bool MakeRoomForClientUnlocked(DateTimeOffset now)
+        {
+            if (_ClientsById.Count < _Limits.MaximumClients)
+            {
+                return true;
+            }
+
+            ExpireLeasesUnlocked(now);
+            while (_ClientsById.Count >= _Limits.MaximumClients)
+            {
+                Nfs41ClientRecord? oldest = null;
+                foreach (Nfs41ClientRecord candidate in _ClientsById.Values)
+                {
+                    if (!candidate.Confirmed
+                        && candidate.ActiveCompounds == 0
+                        && (oldest is null || candidate.CreatedUtc < oldest.CreatedUtc))
+                    {
+                        oldest = candidate;
+                    }
+                }
+
+                if (oldest is null)
+                {
+                    return false;
+                }
+
+                RemoveClientUnlocked(oldest, releaseHostLocks: false);
+            }
+
+            return true;
+        }
+
+        private static int CountStatesUnlocked<T>(Nfs41ClientRecord client)
+            where T : Nfs41StateRecord
+        {
+            int count = 0;
+            foreach (Nfs41StateRecord state in client.States.Values)
+            {
+                if (state is T)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// NfsStateLimits.MaximumOpensPerClient and MaximumOpenOwnersPerClient for an OPEN by the given owner on the given
+        /// file. An NFSv4.1 open-owner has no sequence state of its own (RFC 8881 8.13), so open-owners with no open
+        /// stateid are released to make room.
+        /// </summary>
+        private nfsstat4 CheckOpenCapacityUnlocked(Nfs41ClientRecord client, string ownerKey, string fileKey)
+        {
+            Nfs41OpenOwnerRecord? owner;
+            if (client.OpenOwners.TryGetValue(ownerKey, out owner) && FindOpenUnlocked(fileKey, owner) is not null)
+            {
+                // An upgrade of an open stateid the client already holds allocates nothing.
+                return nfsstat4.NFS4_OK;
+            }
+
+            if (client.States.Count >= _Limits.MaximumOpensPerClient
+                && CountStatesUnlocked<Nfs41OpenStateRecord>(client) >= _Limits.MaximumOpensPerClient)
+            {
+                // RFC 8881 18.16 lists NFS4ERR_NOSPC for OPEN (and no NFS4ERR_RESOURCE): the server has no room for the state.
+                return nfsstat4.NFS4ERR_NOSPC;
+            }
+
+            if (owner is null && client.OpenOwners.Count >= _Limits.MaximumOpenOwnersPerClient)
+            {
+                PruneIdleOpenOwnersUnlocked(client);
+                if (client.OpenOwners.Count >= _Limits.MaximumOpenOwnersPerClient)
+                {
+                    return nfsstat4.NFS4ERR_NOSPC;
+                }
+            }
+
+            return nfsstat4.NFS4_OK;
+        }
+
+        private static void PruneIdleOpenOwnersUnlocked(Nfs41ClientRecord client)
+        {
+            HashSet<string> inUse = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Nfs41StateRecord state in client.States.Values)
+            {
+                if (state is Nfs41OpenStateRecord open)
+                {
+                    inUse.Add(Convert.ToHexString(open.Owner.Owner));
+                }
+            }
+
+            List<string> idle = new List<string>();
+            foreach (string key in client.OpenOwners.Keys)
+            {
+                if (!inUse.Contains(key))
+                {
+                    idle.Add(key);
+                }
+            }
+
+            for (int index = 0; index < idle.Count; index++)
+            {
+                client.OpenOwners.Remove(idle[index]);
+            }
+        }
+
+        private static void PruneIdleLockOwnersUnlocked(Nfs41ClientRecord client)
+        {
+            HashSet<string> inUse = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Nfs41StateRecord state in client.States.Values)
+            {
+                if (state is Nfs41LockStateRecord lockState)
+                {
+                    inUse.Add(lockState.Owner.Key);
+                }
+            }
+
+            List<string> idle = new List<string>();
+            foreach (string key in client.LockOwners.Keys)
+            {
+                if (!inUse.Contains(key))
+                {
+                    idle.Add(key);
+                }
+            }
+
+            for (int index = 0; index < idle.Count; index++)
+            {
+                client.LockOwners.Remove(idle[index]);
+            }
         }
 
         private void RemoveOpenUnlocked(Nfs41OpenStateRecord open, bool releaseHostLocks)

@@ -148,6 +148,13 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, graceStatus);
             }
 
+            // NfsStateLimits: refuse before a file is created for an OPEN the state table has no room for.
+            nfsstat4 capacityStatus = _Services.State.CheckOpenCapacity(client, owner, target.Existing?.FileKey ?? string.Empty);
+            if (capacityStatus != nfsstat4.NFS4_OK)
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, capacityStatus);
+            }
+
             Nfs41ResolvedHandle exportAnchor = target.Existing ?? target.Directory!;
             bool wantsWrite = (access & (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WRITE) != 0U;
             if (exportAnchor.Export.ReadOnly && (wantsWrite || (create && target.Existing is null)))

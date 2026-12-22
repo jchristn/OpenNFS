@@ -15,6 +15,7 @@ namespace Test.Shared
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(HardeningLimitsV40Cases.CreateCases());
+            cases.AddRange(HardeningLimitsV41Cases.CreateCases());
             cases.AddRange(HardeningLimitsCacheCases.CreateCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
