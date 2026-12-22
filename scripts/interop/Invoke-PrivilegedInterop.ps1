@@ -26,6 +26,7 @@ $requiredCases = @(
     # Two Linux kernel NFSv4.0 clients on two OpenNFS instances sharing one state store:
     # an fcntl lock held through one instance refuses the other (docs/clustering.md).
     "ClusterStateSuites.LinuxClientsOnTwoInstancesShareFcntlLocks",
+    "LocalFileSystemSuites.LinuxV40ClientOnLocalFileSystemDeepPaths",
     # Linux kernel client → packaged sample artifact.
     "InteropSuites.LinuxKernelClientMountsSampleOpenNfsServerArtifact",
     # OpenNFS client → Linux kernel knfsd over NFSv3.
