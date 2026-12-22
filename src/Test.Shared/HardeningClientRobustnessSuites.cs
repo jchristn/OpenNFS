@@ -49,6 +49,7 @@ namespace Test.Shared
                 Case("ResetBeforeReplyFailsFast", "A connection reset (RST) after the call arrives fails the call at once with OpenNfsClientIoException", ExecuteResetBeforeReplyAsync),
                 Case("ResetDuringReplyFailsFast", "A connection reset in the middle of a reply fails the call at once with OpenNfsClientIoException", ExecuteResetDuringReplyAsync),
                 Case("RetryPolicyRecoversFromReset", "With three attempts an idempotent call survives a reset by reconnecting on the next attempt", ExecuteRetryRecoversAsync),
+                Case("CompletedCallsLeaveNoResponseTimersBehind", "300 successful calls with a 60 s response timeout leave no per-call timers queued (Timer.ActiveCount stays flat)", ExecuteNoTimerLeakAsync),
                 Case("V40CompoundWrongXidAndResetAndStall", "The NFSv4.0 COMPOUND path shares the pooled connection behavior: wrong xid, reset, and stall all fail cleanly and recover", ExecuteV40Async),
             };
             cases.AddRange(HardeningClientSessionCases.Create());
@@ -501,6 +502,31 @@ namespace Test.Shared
                     if (server.AcceptedCount != 2)
                     {
                         throw new InvalidOperationException("RetryRecoversFromReset: expected the retry on a second connection but the server accepted " + server.AcceptedCount + ".");
+                    }
+                },
+                cancellationToken);
+        }
+
+        private static Task ExecuteNoTimerLeakAsync(CancellationToken cancellationToken)
+        {
+            return RunAsync(
+                "NoTimerLeak",
+                (connection, call, token) => ReplyWellAsync(connection, call, token),
+                TimeSpan.FromSeconds(60),
+                1,
+                async (client, server, token) =>
+                {
+                    await NullV3Async(client, token).ConfigureAwait(false);
+                    long before = Timer.ActiveCount;
+                    for (int index = 0; index < 300; index++)
+                    {
+                        await NullV3Async(client, token).ConfigureAwait(false);
+                    }
+
+                    long growth = Timer.ActiveCount - before;
+                    if (growth > 50)
+                    {
+                        throw new InvalidOperationException("NoTimerLeak: 300 completed calls left " + growth + " more active timers; each call's response-timeout timer outlived the call.");
                     }
                 },
                 cancellationToken);
