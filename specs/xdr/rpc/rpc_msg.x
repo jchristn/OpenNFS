@@ -8,7 +8,8 @@ enum auth_flavor {
     AUTH_SYS = 1,
     AUTH_SHORT = 2,
     AUTH_DH = 3,
-    RPCSEC_GSS = 6
+    RPCSEC_GSS = 6,
+    AUTH_TLS = 7         /* RFC 9289 Section 7.1 */
 };
 
 struct opaque_auth {

@@ -2,6 +2,7 @@ namespace OpenNFS.Server
 {
     using System;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
@@ -299,6 +300,39 @@ namespace OpenNFS.Server
         /// Never null.
         /// </summary>
         public INfsWriteVerifierProvider WriteVerifierProvider { get; private set; } = new RandomNfsWriteVerifierProvider();
+
+        /// <summary>
+        /// Gets the RPC-with-TLS server options (RFC 9289), or null when TLS is not configured. When set, every TCP listener
+        /// answers the AUTH_TLS probe with STARTTLS and upgrades the connection in place.
+        /// Default value: null.
+        /// </summary>
+        public RpcTlsServerOptions? Tls { get; private set; }
+
+        /// <summary>
+        /// Gets the listeners that refuse RPC calls made before the connection upgrades to TLS. Such calls are rejected with
+        /// <c>AUTH_ERROR</c> and <c>AUTH_TOOWEAK</c>; only the AUTH_TLS probe is answered in cleartext.
+        /// Default value: <see cref="OpenNfsListeners.None"/>. Requires <see cref="Tls"/> when not <see cref="OpenNfsListeners.None"/>.
+        /// </summary>
+        public OpenNfsListeners TlsRequiredListeners { get; private set; }
+
+        internal OpenNfsServerSettings ApplyTlsOptions(RpcTlsServerOptions? tls, OpenNfsListeners requiredListeners)
+        {
+            if (requiredListeners != OpenNfsListeners.None && tls is null)
+            {
+                throw new ArgumentException(
+                    "Listeners '" + requiredListeners + "' require RPC-with-TLS, but no TLS server options were configured.",
+                    nameof(requiredListeners));
+            }
+
+            Tls = tls;
+            TlsRequiredListeners = requiredListeners;
+            return this;
+        }
+
+        internal bool IsTlsRequired(OpenNfsListeners listener)
+        {
+            return Tls is not null && (TlsRequiredListeners & listener) != 0;
+        }
 
         internal OpenNfsServerSettings ApplyIdentityOptions(OpenNfsServerIdentity? serverIdentity, INfsWriteVerifierProvider? writeVerifierProvider)
         {

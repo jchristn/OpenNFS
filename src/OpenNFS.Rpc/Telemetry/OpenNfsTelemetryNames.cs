@@ -119,6 +119,12 @@ namespace OpenNFS.Telemetry
         public const string ServerListenersActive = "opennfs.server.listeners.active";
 
         /// <summary>
+        /// Counter of RPC-with-TLS security mode selections (RFC 9289 Section 6.1). Labels: <c>opennfs.listener</c>, <c>opennfs.result</c>
+        /// (<c>established</c>, <c>failed</c>, <c>not_offered</c>, <c>cleartext_refused</c>).
+        /// </summary>
+        public const string ServerTlsHandshakes = "opennfs.server.tls.handshakes";
+
+        /// <summary>
         /// Histogram (seconds) of NFSv4.x COMPOUND operation duration. Labels: <c>nfs.minor_version</c>,
         /// <c>nfs.operation</c>, <c>opennfs.outcome</c>, <c>opennfs.status</c>.
         /// </summary>
@@ -469,6 +475,9 @@ namespace OpenNFS.Telemetry
         /// <summary>NFSv4.2 listener value.</summary>
         public const string ListenerNfs42 = "nfs4.2";
 
+        /// <summary>Single-port NFS listener value: NFSv3 and NFSv4.x on one port.</summary>
+        public const string ListenerNfs = "nfs";
+
         /// <summary>Stage: RPCSEC_GSS credential evaluation.</summary>
         public const string StageAuth = "auth";
 
@@ -556,6 +565,9 @@ namespace OpenNFS.Telemetry
         /// <summary>Connection close reason: the host is shutting down.</summary>
         public const string ReasonShutdown = "shutdown";
 
+        /// <summary>Connection close reason: the RPC-with-TLS handshake after the STARTTLS reply failed.</summary>
+        public const string ReasonTlsHandshakeFailed = "tls_handshake_failed";
+
         /// <summary>Pooled connection close reason: retired after sitting idle.</summary>
         public const string ReasonIdle = "idle";
 
@@ -594,6 +606,18 @@ namespace OpenNFS.Telemetry
 
         /// <summary>Result: credential rejected.</summary>
         public const string ResultRejected = "rejected";
+
+        /// <summary>TLS result: the connection upgraded to TLS.</summary>
+        public const string TlsResultEstablished = "established";
+
+        /// <summary>TLS result: the handshake after the STARTTLS reply failed.</summary>
+        public const string TlsResultFailed = "failed";
+
+        /// <summary>TLS result: a client probed, but TLS is not configured.</summary>
+        public const string TlsResultNotOffered = "not_offered";
+
+        /// <summary>TLS result: a cleartext call was refused on a listener that requires TLS.</summary>
+        public const string TlsResultCleartextRefused = "cleartext_refused";
 
         /// <summary>Result: an RPCSEC_GSS control call completed.</summary>
         public const string ResultCompleted = "completed";
@@ -642,6 +666,9 @@ namespace OpenNFS.Telemetry
 
         /// <summary>Credential flavor: RPCSEC_GSS.</summary>
         public const string AuthFlavorRpcSecGss = "rpcsec_gss";
+
+        /// <summary>Credential flavor: AUTH_TLS (RFC 9289).</summary>
+        public const string AuthFlavorTls = "tls";
 
         /// <summary>SEQUENCE slot state: a new request.</summary>
         public const string SlotStateFresh = "fresh";

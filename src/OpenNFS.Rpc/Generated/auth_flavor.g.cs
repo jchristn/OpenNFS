@@ -32,6 +32,11 @@ namespace OpenNFS.Rpc.Generated
         /// Represents the XDR enum member <c>RPCSEC_GSS</c>.
         /// </summary>
         RPCSEC_GSS = 6,
+
+        /// <summary>
+        /// Represents the XDR enum member <c>AUTH_TLS</c>.
+        /// </summary>
+        AUTH_TLS = 7,
     }
 }
 #pragma warning restore CS8981

@@ -26,14 +26,21 @@ namespace OpenNFS.Protocol.V40.Hosting
         private readonly TcpListener _listener;
         private readonly Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> _requestHandler;
         private readonly Task _acceptLoopTask;
+        private readonly RpcServerConnectionOptions _connectionOptions;
         private readonly object _syncRoot = new object();
 
         private OpenNfsTcpNfs40ServerHost(
+            OpenNfsServerSettings settings,
             TcpListener listener,
             Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> requestHandler)
         {
             _listener = listener;
             _requestHandler = requestHandler;
+            _connectionOptions = new RpcServerConnectionOptions(
+                OpenNfsTelemetryNames.ListenerNfs40,
+                settings.Tls,
+                settings.IsTlsRequired(OpenNfsListeners.Nfs40),
+                RpcServerConnectionOptions.CreateDefaultTransportOptions());
             _acceptLoopTask = AcceptLoopAsync(_listener, _requestHandler, _cancellationTokenSource.Token);
         }
 
@@ -62,12 +69,26 @@ namespace OpenNFS.Protocol.V40.Hosting
             }
 
             IPAddress bindAddress = ResolveBindAddress(listenerAddress ?? server.Settings.ListenerAddress);
-            Nfs40CompoundService service = new Nfs40CompoundService(server);
+            Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> requestHandler = CreateRequestHandler(server);
             TcpListener listener = new TcpListener(bindAddress, nfsPort);
             listener.Start();
 
             OpenNfsServerInstrumentation.ListenerStarted(OpenNfsTelemetryNames.ListenerNfs40);
-            return new OpenNfsTcpNfs40ServerHost(listener, OpenNfsServerInstrumentation.InstrumentHandler(service.DispatchAsync));
+            return new OpenNfsTcpNfs40ServerHost(server.Settings, listener, requestHandler);
+        }
+
+        /// <summary>
+        /// Creates the instrumented NFSv4.0 request handler without opening a listener, for a listener that serves NFSv4.0
+        /// together with other versions on one port.
+        /// </summary>
+        /// <param name="server">Configured OpenNFS server surface.</param>
+        /// <returns>The request handler.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="server"/> is null.</exception>
+        public static Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> CreateRequestHandler(OpenNfsServer server)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            Nfs40CompoundService service = new Nfs40CompoundService(server);
+            return OpenNfsServerInstrumentation.InstrumentHandler(service.DispatchAsync);
         }
 
         /// <inheritdoc />
@@ -108,23 +129,6 @@ namespace OpenNFS.Protocol.V40.Hosting
             }
             _cancellationTokenSource.Dispose();
             OpenNfsServerInstrumentation.ListenerStopped(OpenNfsTelemetryNames.ListenerNfs40);
-        }
-
-        private static bool TryCreateSystemErrorReply(
-            RpcMessageEnvelope request,
-            out RpcMessageEnvelope reply)
-        {
-            rpc_msg_body? body = request.Header.body;
-            if (body?.mtype != msg_type.CALL)
-            {
-                reply = null!;
-                return false;
-            }
-
-            reply = RpcMessageFactory.CreateAcceptedReply(
-                xid: request.Header.xid,
-                status: accept_stat.SYSTEM_ERR);
-            return true;
         }
 
         private static IPAddress ResolveBindAddress(string listenerAddress)
@@ -187,7 +191,11 @@ namespace OpenNFS.Protocol.V40.Hosting
                     throw;
                 }
 
-                Task connectionTask = HandleConnectionAsync(client, requestHandler, cancellationToken);
+                Task connectionTask = RpcTcpServerConnection.RunAsync(
+                    client,
+                    _connectionOptions,
+                    (request, connectionIdentity, token) => requestHandler(request, token),
+                    cancellationToken);
 
                 lock (_syncRoot)
                 {
@@ -205,96 +213,6 @@ namespace OpenNFS.Protocol.V40.Hosting
                     CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
-            }
-        }
-
-        private static async Task HandleConnectionAsync(
-            TcpClient client,
-            Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> requestHandler,
-            CancellationToken cancellationToken)
-        {
-            using (client)
-            using (NetworkStream stream = client.GetStream())
-            {
-                OpenNfsServerInstrumentation.BeginConnectionScope();
-                long connectionOpenedTimestamp = OpenNfsServerInstrumentation.ConnectionOpened(OpenNfsTelemetryNames.ListenerNfs40);
-                string closeReason = OpenNfsTelemetryNames.ReasonShutdown;
-                try
-                {
-                    string? requesterIdentity = client.Client.RemoteEndPoint?.ToString();
-                    RpcConnectionInfo connection = new RpcConnectionInfo(
-                        RpcTransportProtocol.Tcp,
-                        client.Client.RemoteEndPoint as IPEndPoint,
-                        client.Client.LocalEndPoint as IPEndPoint);
-                    RpcTcpTransport transport = new RpcTcpTransport(
-                        stream,
-                        new RpcTransportOptions(
-                            timeouts: new RpcTransportTimeouts(
-                                readTimeout: TimeSpan.FromSeconds(60),
-                                writeTimeout: TimeSpan.FromSeconds(60))));
-
-                    while (!cancellationToken.IsCancellationRequested)
-                    {
-                        RpcMessageEnvelope request;
-
-                        try
-                        {
-                            request = await transport.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-                        }
-                        catch (EndOfStreamException)
-                        {
-                            closeReason = OpenNfsTelemetryNames.ReasonClientClosed;
-                            break;
-                        }
-                        catch (IOException)
-                        {
-                            closeReason = OpenNfsTelemetryNames.ReasonIoError;
-                            break;
-                        }
-                        catch (TimeoutException)
-                        {
-                            closeReason = OpenNfsTelemetryNames.ReasonIdleTimeout;
-                            break;
-                        }
-
-                        RpcMessageEnvelope reply;
-
-                        try
-                        {
-                            request = new RpcMessageEnvelope(request.Header, request.ProcedurePayload, requesterIdentity, connection);
-
-                            reply = await requestHandler(request, cancellationToken).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception)
-                        {
-                            if (!TryCreateSystemErrorReply(request, out reply))
-                            {
-                                closeReason = OpenNfsTelemetryNames.ReasonProtocolError;
-                                break;
-                            }
-                        }
-
-                        try
-                        {
-                            long sendStartTimestamp = Stopwatch.GetTimestamp();
-                            await transport.SendAsync(reply, cancellationToken).ConfigureAwait(false);
-                            OpenNfsServerInstrumentation.RecordStage(request, OpenNfsTelemetryNames.StageSend, sendStartTimestamp);
-                        }
-                        catch (IOException)
-                        {
-                            closeReason = OpenNfsTelemetryNames.ReasonSendFailed;
-                            break;
-                        }
-                    }
-                }
-                finally
-                {
-                    OpenNfsServerInstrumentation.ConnectionClosed(OpenNfsTelemetryNames.ListenerNfs40, closeReason, connectionOpenedTimestamp);
-                }
             }
         }
     }
