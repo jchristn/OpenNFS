@@ -24,6 +24,7 @@ namespace OpenNFS.Server.Internal.State
         private readonly List<WeakReference<INfsFileStateParticipant>> _Participants = new List<WeakReference<INfsFileStateParticipant>>();
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, string> _Retained = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly NfsSourcePathLockTable _Names = new NfsSourcePathLockTable();
         private int _RetainedCount;
         private long _AppliedMoveSequence;
 
@@ -47,6 +48,22 @@ namespace OpenNFS.Server.Internal.State
                 _Participants.RemoveAll(static reference => !reference.TryGetTarget(out _));
                 _Participants.Add(new WeakReference<INfsFileStateParticipant>(participant));
             }
+        }
+
+        /// <summary>
+        /// Holds names while an OPEN resolves a name and records its state, or while a REMOVE or RENAME checks for open
+        /// state and removes or replaces the entry, so the two are serialized (see <see cref="NfsSourcePathLockTable"/>).
+        /// Holds nothing when removed files are not kept, because then no open keeps a removed file anyway.
+        /// </summary>
+        internal async Task<NfsSourcePathLock> LockNamesAsync(IReadOnlyList<string?> sourcePaths, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(sourcePaths);
+            if (_Retention is null)
+            {
+                return NfsSourcePathLock.None;
+            }
+
+            return await _Names.AcquireAsync(sourcePaths, cancellationToken).ConfigureAwait(false);
         }
 
         internal bool IsRetainedPath(string sourcePath)

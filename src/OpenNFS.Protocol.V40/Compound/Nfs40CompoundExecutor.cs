@@ -22,6 +22,7 @@ namespace OpenNFS.Protocol.V40.Compound
     internal sealed class Nfs40CompoundExecutor
     {
         private const string MinorVersionName = "0";
+        private const int MaximumOpenNameLockAttempts = 3;
 
         private readonly OpenNfsServer _server;
         private readonly Nfs40StateManager _stateManager;
@@ -2194,6 +2195,61 @@ namespace OpenNFS.Protocol.V40.Compound
         }
 
         private async Task<Nfs40CompoundOperationResult> HandleOpenAsync(
+            nfs_argop4 operation,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            OpenNFS.Server.Internal.State.NfsRemovedFileCoordinator? removedFiles = _server.Settings.RemovedFiles;
+            if (removedFiles is null || !removedFiles.RetainsRemovedFiles)
+            {
+                return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+            }
+
+            // RFC 7530 16.25: a REMOVE of an open file keeps it until the last CLOSE. The OPEN holds the name it opens from
+            // the lookup until its state is recorded, so a REMOVE on another connection either sees the open and keeps the
+            // file, or removes the name first and this OPEN gets NFS4ERR_NOENT; it never yields an open of a file that was
+            // removed without being kept.
+            for (int attempt = 0; attempt < MaximumOpenNameLockAttempts; attempt++)
+            {
+                string? name = await GetOpenNameAsync(operation.opopen, state, cancellationToken).ConfigureAwait(false);
+                using OpenNFS.Server.Internal.State.NfsSourcePathLock names =
+                    await removedFiles.LockNamesAsync(new string?[] { name }, cancellationToken).ConfigureAwait(false);
+                names.EnterFlow();
+                string? lockedName = await GetOpenNameAsync(operation.opopen, state, cancellationToken).ConfigureAwait(false);
+                if (name is null || string.Equals(name, lockedName, StringComparison.Ordinal) || attempt == MaximumOpenNameLockAttempts - 1)
+                {
+                    return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<string?> GetOpenNameAsync(OPEN4args? arguments, Nfs40CompoundState state, CancellationToken cancellationToken)
+        {
+            if (arguments?.claim?.claim is null || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle))
+            {
+                return null;
+            }
+
+            Nfs40CompoundResolvedHandle? refreshedHandle = (await TryRefreshResolvedHandleAsync(currentHandle!, cancellationToken).ConfigureAwait(false)).Item1;
+            if (refreshedHandle is null)
+            {
+                return null;
+            }
+
+            string sourcePath = refreshedHandle.Target.SourcePath;
+            if (arguments.claim.claim.Value != open_claim_type4.CLAIM_NULL)
+            {
+                return sourcePath;
+            }
+
+            return Nfs40MutationSupport.TryReadComponent(arguments.claim.file, out string entryName, out _)
+                ? OpenNFS.Server.Internal.NfsSourcePath.Combine(sourcePath, entryName)
+                : null;
+        }
+
+        private async Task<Nfs40CompoundOperationResult> HandleOpenUnderNameLockAsync(
             nfs_argop4 operation,
             Nfs40CompoundState state,
             CancellationToken cancellationToken)

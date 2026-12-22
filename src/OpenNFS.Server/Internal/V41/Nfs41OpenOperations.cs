@@ -16,6 +16,7 @@ namespace OpenNFS.Server.Internal.V41
     internal sealed class Nfs41OpenOperations
     {
         private const uint ShareAccessMask = 0xFFU;
+        private const int MaximumNameLockAttempts = 3;
         private const uint WantMask = (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WANT_DELEG_MASK;
         private const uint WantFlagMask =
             (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WANT_SIGNAL_DELEG_WHEN_RESRC_AVAIL
@@ -58,6 +59,58 @@ namespace OpenNFS.Server.Internal.V41
         }
 
         internal async Task<nfs_resop4> OpenAsync(OPEN4args? arguments, Nfs41CompoundEnvironment environment)
+        {
+            State.NfsRemovedFileCoordinator? removedFiles = _Services.RemovedFiles;
+            if (removedFiles is null || !removedFiles.RetainsRemovedFiles || environment.State.CurrentHandle is null)
+            {
+                return await OpenUnderNameLockAsync(arguments, environment).ConfigureAwait(false);
+            }
+
+            // RFC 8881 18.25: a REMOVE of an open file keeps it until the last CLOSE. The OPEN holds the name it opens from
+            // the lookup until its state is recorded, so a REMOVE on another connection either sees the open and keeps
+            // the file, or removes the name first and this OPEN gets NFS4ERR_NOENT; it never yields an open of a file
+            // that was removed without being kept.
+            for (int attempt = 0; attempt < MaximumNameLockAttempts; attempt++)
+            {
+                string? name = await GetOpenNameAsync(arguments, environment).ConfigureAwait(false);
+                using State.NfsSourcePathLock names = await removedFiles.LockNamesAsync(new string?[] { name }, environment.CancellationToken).ConfigureAwait(false);
+                names.EnterFlow();
+                string? lockedName = await GetOpenNameAsync(arguments, environment).ConfigureAwait(false);
+                if (name is null || string.Equals(name, lockedName, StringComparison.Ordinal) || attempt == MaximumNameLockAttempts - 1)
+                {
+                    return await OpenUnderNameLockAsync(arguments, environment).ConfigureAwait(false);
+                }
+            }
+
+            return await OpenUnderNameLockAsync(arguments, environment).ConfigureAwait(false);
+        }
+
+        private async Task<string?> GetOpenNameAsync(OPEN4args? arguments, Nfs41CompoundEnvironment environment)
+        {
+            Nfs41ResolvedHandle? current = environment.State.CurrentHandle;
+            if (current is null || arguments?.claim?.claim is null)
+            {
+                return null;
+            }
+
+            Nfs41HandleResolution refreshed = await _Services.Handles.RefreshAsync(current, environment.CancellationToken).ConfigureAwait(false);
+            if (refreshed.Handle is null)
+            {
+                return null;
+            }
+
+            string sourcePath = refreshed.Handle.Target.SourcePath;
+            if (arguments.claim.claim.Value != open_claim_type4.CLAIM_NULL)
+            {
+                return sourcePath;
+            }
+
+            return Nfs41OperationSupport.TryReadComponent(arguments.claim.file, out string entryName) == nfsstat4.NFS4_OK
+                ? NfsSourcePath.Combine(sourcePath, entryName)
+                : null;
+        }
+
+        private async Task<nfs_resop4> OpenUnderNameLockAsync(OPEN4args? arguments, Nfs41CompoundEnvironment environment)
         {
             CancellationToken cancellationToken = environment.CancellationToken;
             Nfs41ClientRecord? client = environment.Client;
