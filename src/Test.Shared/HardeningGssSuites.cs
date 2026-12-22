@@ -11,7 +11,8 @@ namespace Test.Shared
     /// RPCSEC_GSS version 1 (RFC 2203) end to end on every listener with a deterministic test mechanism: context creation,
     /// DATA under none, integrity and privacy for MOUNT, NFSv3 and NFSv4.0, 4.1, 4.2, the sequence window and replay
     /// discard, DESTROY, damaged bodies, mechanism failures, and the Kerberos V5 entries in MNT and SECINFO. Every reply
-    /// verifier and body is checked by a client written independently of the server code.
+    /// verifier and body is checked by a client written independently of the server code. One Docker case mounts the server
+    /// from the Linux kernel client with real Kerberos.
     /// </summary>
     internal static class HardeningGssSuites
     {
@@ -43,6 +44,13 @@ namespace Test.Shared
                     Case("ContextLimitEvictsLeastRecentlyUsed", "RpcSecGssServerOptions.MaximumContexts: past the limit the least recently used context is evicted and deleted in the mechanism", HardeningGssWindowCases.ContextLimitEvictsLeastRecentlyUsedAsync),
                     Case("DamagedBodiesGetGarbageArgs", "RFC 2203 Section 5.3.3.1: a body with another sequence number, a bad checksum or a bad wrap token gets GARBAGE_ARGS with a valid verifier", HardeningGssFaultCases.DamagedBodiesGetGarbageArgsAsync),
                     Case("MechanismFailuresWhileSealing", "RFC 2203 Section 5.3.3.4: GSS_GetMIC failing for the verifier gets CTXPROBLEM; failing for results, or GSS_Wrap failing, sends nothing", HardeningGssFaultCases.MechanismFailuresWhileSealingAsync),
+                    new TestCaseDescriptor(
+                        suiteId: SuiteId,
+                        caseId: "LinuxKernelMountsWithEachKerberosFlavor",
+                        displayName: "Docker: the Linux kernel client with rpc.gssd and an MIT KDC mounts NFSv3, 4.0 and 4.1 with sec=krb5, krb5i and krb5p and moves data both ways",
+                        tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
+                        skipReason: HardeningGssKerberosLab.SkipReason,
+                        executeAsync: HardeningGssKernelCases.LinuxKernelMountsWithEachKerberosFlavorAsync),
                 });
         }
 
