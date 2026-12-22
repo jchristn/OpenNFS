@@ -24,6 +24,7 @@ namespace Test.Shared.Compliance
                 Server("SameOwnerShareConflict", "RFC 7530 9.9: an OPEN that conflicts with a deny of the same open-owner is NFS4ERR_SHARE_DENIED", Names("OPEN"), Names("OPEN:NFS4ERR_SHARE_DENIED"), SameOwnerShareConflictAsync),
                 Server("OldStateIdAdvancesSeqid", "RFC 7530 9.1.7: CLOSE with an old stateid is NFS4ERR_OLD_STATEID and the open-owner seqid advances", Names("CLOSE"), Names("CLOSE:NFS4ERR_OLD_STATEID"), OldStateIdAdvancesSeqidAsync),
                 Server("ReadLockNeedsReadOpen", "RFC 7530 16.10.5: on a POSIX file system a READ_LT under an open for write only is NFS4ERR_OPENMODE", Names("LOCK"), Names("LOCK:NFS4ERR_OPENMODE"), ReadLockNeedsReadOpenAsync),
+                Server("OwnerLocksMerge", "RFC 7530 16.11: after an owner extends its lock with an overlapping LOCK, LOCKT by another owner is NFS4ERR_DENIED with the merged range", Names("LOCK", "LOCKT"), Names("LOCKT:NFS4ERR_DENIED"), OwnerLocksMergeAsync),
             };
         }
 
@@ -86,6 +87,18 @@ namespace Test.Shared.Compliance
             Nfs40OpenedFile writer = await client.OpenAsync(string.Empty, "file.txt", "write-only-locker", 0U, Nfs40Ops.AccessWrite, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
             Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(writer.Handle), Nfs40Ops.LockNew(nfs_lock_type4.READ_LT, 0UL, 5UL, writer.StateId, writer.NextSeqid++, client.ClientId, "write-only-lock", 0U)).ConfigureAwait(false), nfs_opnum4.OP_LOCK, nfsstat4.NFS4ERR_OPENMODE, "READ_LT under an open for WRITE only");
             Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(writer.Handle), Nfs40Ops.LockNew(nfs_lock_type4.WRITE_LT, 0UL, 5UL, writer.StateId, writer.NextSeqid++, client.ClientId, "write-only-lock-2", 0U)).ConfigureAwait(false), "WRITE_LT under an open for WRITE with the next open-owner seqid");
+        }
+
+        private static async Task OwnerLocksMergeAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
+        {
+            Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "merge-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
+            COMPOUND4res locked = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockNew(nfs_lock_type4.WRITE_LT, 25UL, 75UL, opened.StateId, opened.NextSeqid++, client.ClientId, "merge-locker", 0U)).ConfigureAwait(false);
+            Nfs40Check.Ok(locked, "LOCK [25, 100)");
+            stateid4 lockState = locked.resarray![1].oplock!.resok4!.lock_stateid!;
+            Nfs40Check.Ok(await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockExisting(nfs_lock_type4.WRITE_LT, 50UL, 75UL, lockState, 1U)).ConfigureAwait(false), "LOCK [50, 125) by the same owner");
+            COMPOUND4res tested = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockTest(nfs_lock_type4.WRITE_LT, 0UL, ulong.MaxValue, client.ClientId, "merge-tester")).ConfigureAwait(false);
+            LOCK4denied conflict = Nfs40Check.Fails(tested, nfs_opnum4.OP_LOCKT, nfsstat4.NFS4ERR_DENIED, "LOCKT of the whole file").oplockt!.denied!;
+            Nfs40Check.That(conflict.offset!.Value == 25UL && conflict.length!.Value == 100UL, "LOCKT reports the merged range [25, 125), got offset " + conflict.offset.Value + " length " + conflict.length!.Value + ".");
         }
     }
 }
