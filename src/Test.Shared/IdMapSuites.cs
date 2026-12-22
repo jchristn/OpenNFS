@@ -112,7 +112,6 @@ namespace Test.Shared
                         caseId: "LinuxMountedOwnerMappingRoundTrip",
                         displayName: "A Linux NFSv4.0 kernel client maps owner strings and round-trips chown against the sample server",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxMountedOwnerMappingRoundTripAsync),
 
@@ -121,7 +120,6 @@ namespace Test.Shared
                         caseId: "LinuxMountedOwnerMappingRequiresLocalPrincipals",
                         displayName: "A Linux NFSv4.0 kernel client does not surface friendly owner names when the local mapping principals are missing",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteLinuxMountedOwnerMappingRequiresLocalPrincipalsAsync),
 
@@ -468,7 +466,7 @@ namespace Test.Shared
                 "hello-idmap",
                 cancellationToken).ConfigureAwait(false);
 
-            string configurationJson = JsonSerializer.Serialize(
+            string configurationJson = TestJson.SerializeObject(
                 new
                 {
                     serverName = "IdMap Sample",

@@ -134,7 +134,6 @@ namespace Test.Shared
                         caseId: "ConformanceHarnessScriptsExecuteSyntheticSuites",
                         displayName: "Conformance harness scripts execute synthetic mounted-suite and pynfs roots against the sample server",
                         tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                        skip: !probe.IsAvailable,
                         skipReason: probe.SkipReason,
                         executeAsync: ExecuteConformanceHarnessScriptsExecuteSyntheticSuitesAsync),
 

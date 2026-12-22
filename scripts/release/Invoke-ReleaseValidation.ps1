@@ -47,9 +47,8 @@ $localCommands = @(
     "PowerShell ./scripts/Generate-Xdr.ps1 -Check",
     "PowerShell ./scripts/release/Assert-RepositoryHonesty.ps1",
     "PowerShell ./scripts/release/Assert-ConformanceArtifacts.ps1 -ResultsDirectory artifacts",
-    "dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework net8.0 -- --results artifacts/touchstone-results.json",
-    "dotnet test src/Test.Xunit/Test.Xunit.csproj -c Release --no-build",
-    "dotnet test src/Test.Nunit/Test.Nunit.csproj -c Release --no-build"
+    "dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework net8.0 -- --results artifacts/touchstone-results-net8.0.json",
+    "dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework net10.0 -- --results artifacts/touchstone-results-net10.0.json"
 )
 
 if ($IncludePack) {
@@ -93,14 +92,13 @@ try {
 
     & $generateXdrScriptPath -Check
 
-    & dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework net8.0 -- --results artifacts/touchstone-results.json
-    if ($LASTEXITCODE -ne 0) { throw "Touchstone automated runner failed." }
-
-    & dotnet test src/Test.Xunit/Test.Xunit.csproj -c Release --no-build
-    if ($LASTEXITCODE -ne 0) { throw "xUnit adapter failed." }
-
-    & dotnet test src/Test.Nunit/Test.Nunit.csproj -c Release --no-build
-    if ($LASTEXITCODE -ne 0) { throw "NUnit adapter failed." }
+    # The framework hosts (Test.Xunit3, Test.Nunit) run the same Test.Shared descriptors as
+    # Test.Automated. The solution build above compiles them; running them again would repeat
+    # the whole suite once per host without testing anything new.
+    foreach ($framework in @("net8.0", "net10.0")) {
+        & dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework $framework -- --results "artifacts/touchstone-results-$framework.json"
+        if ($LASTEXITCODE -ne 0) { throw "Touchstone automated runner failed on $framework." }
+    }
 
     if ($IncludePack) {
         & dotnet pack src/OpenNFS.Server/OpenNFS.Server.csproj -c Release

@@ -6,7 +6,7 @@ namespace Test.Shared.Infrastructure
 
     internal sealed class DockerInteropEnvironmentProbe
     {
-        private DockerInteropEnvironmentProbe(bool isAvailable, string? dockerServerVersion, string skipReason)
+        private DockerInteropEnvironmentProbe(bool isAvailable, string? dockerServerVersion, string? skipReason)
         {
             IsAvailable = isAvailable;
             DockerServerVersion = dockerServerVersion;
@@ -19,7 +19,7 @@ namespace Test.Shared.Infrastructure
 
         public bool IsAvailable { get; }
 
-        public string SkipReason { get; }
+        public string? SkipReason { get; }
 
         private static DockerInteropEnvironmentProbe Create()
         {
@@ -72,7 +72,7 @@ namespace Test.Shared.Infrastructure
                 return new DockerInteropEnvironmentProbe(
                     isAvailable: true,
                     dockerServerVersion: serverVersion,
-                    skipReason: string.Empty);
+                    skipReason: null);
             }
             catch (Exception exception)
             {

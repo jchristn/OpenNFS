@@ -96,10 +96,11 @@ RDMA remains out of scope for the current release line and may be evaluated as a
 |   |-- OpenNFS.TestServer/
 |   |-- OpenNFS.XdrGen/
 |   |-- Sample.OpenNfsServer/
+|   |-- Test.Aot/
 |   |-- Test.Automated/
 |   |-- Test.Nunit/
 |   |-- Test.Shared/
-|   `-- Test.Xunit/
+|   `-- Test.Xunit3/
 |-- CHANGELOG.md
 |-- LICENSE.md
 |-- README.md
@@ -118,23 +119,36 @@ powershell -ExecutionPolicy Bypass -File .\scripts\release\Assert-RepositoryHone
 powershell -ExecutionPolicy Bypass -File .\scripts\release\Invoke-ReleaseValidation.ps1 -PlanOnly -IncludePack
 dotnet run --project src\Test.Automated\Test.Automated.csproj -c Release --no-build --framework net10.0 -- --results artifacts\touchstone-results.json
 dotnet run --project src\Test.Automated\Test.Automated.csproj -c Release --no-build --framework net10.0 -- --suite MountSessionSuites --suite InteropMountSessionSuites --results artifacts\touchstone-targeted.json
-dotnet test src\Test.Xunit\Test.Xunit.csproj -c Release --no-build
+dotnet test src\Test.Xunit3\Test.Xunit3.csproj -c Release --no-build
 dotnet test src\Test.Nunit\Test.Nunit.csproj -c Release --no-build
+dotnet publish src\Test.Aot -c Release -r osx-arm64 -o out\aot
 ```
 
 When the local Docker daemon is reachable, the shared runners also execute the Docker-backed `InteropSuites`. When Docker is unavailable, those cases are skipped with an explicit reason instead of failing unrelated validation.
 
 On Linux and macOS, the script-driven cases (release validators, conformance harnesses, the Kerberos probe) need PowerShell 7 as `pwsh` on `PATH`, for example via `dotnet tool install --global PowerShell`. On Apple Silicon, the unfs3 peer image runs under amd64 emulation. Docker Desktop VMs that ship their own `nfsidmap` request-key handler resolve NFSv4 owner strings in the VM rather than in the client container, so `IdMapSuites/LinuxMountedOwnerMappingRoundTrip` sees `nobody:nobody` there; the case needs a Docker kernel whose idmapper falls back to the container's `rpc.idmapd`.
 
-`Test.Automated` is the exhaustive runner. It executes the full shared Touchstone catalog, including Docker-backed interop, packaged-consumer validation, and other heavyweight matrix cases. `Test.Xunit` and `Test.Nunit` are now adapter-smoke projects over the unit-tagged subset of that catalog so the same heavy matrix is not rerun three times.
+`Test.Automated` is the exhaustive runner. It executes the full shared Touchstone catalog, including Docker-backed interop, packaged-consumer validation, and other heavyweight matrix cases. `Test.Xunit3` and `Test.Nunit` expose the same full catalog to IDE test explorers (one run-all test, plus one row per case with tags as categories and skips as native skips); CI builds them but runs the suite once, through `Test.Automated`. `Test.Aot` runs the full catalog as a native AOT binary (see [AOT support](#aot-support)). The `Tests` GitHub Actions workflow (`.github/workflows/tests.yaml`) runs `Test.Automated` on `net8.0` and `net10.0` and `Test.Aot` on `ubuntu-latest`, `windows-latest`, and `macos-latest` on every push and pull request; Docker-backed cases run on `ubuntu-latest` and report Skipped elsewhere.
 
-`Test.Automated` now also accepts repeated `--suite <SuiteId>` filters (and `--case <CaseId>`) for targeted validation when you only need the suites touched by a slice instead of the full matrix. `Test.Automated` multi-targets `net8.0` and `net10.0`, so `dotnet run` needs `--framework`; the packaging and sample-artifact cases expect a prior `dotnet build src/OpenNFS.sln -c Release`.
+`Test.Automated` uses the Touchstone console runner, so it accepts `--suite <SuiteId>`, `--test <SuiteId.CaseId>`, `--tag`, `--exclude-tag`, `--results`, `--html`, and `--help` for targeted validation when you only need the suites touched by a slice instead of the full matrix. `Test.Automated` multi-targets `net8.0` and `net10.0`, so `dotnet run` needs `--framework`; the packaging and sample-artifact cases expect a prior `dotnet build src/OpenNFS.sln -c Release`.
 
 `MountSessionSuites` covers the mounted-session client surface, NFSv3 and NFSv4.0 `SETATTR`, the attribute-mutation capability, fault-injected short writes, write-verifier changes, restrictive `FSINFO` limits, `READDIRPLUS` fallback, and portmapper discovery against in-process servers. `InteropMountSessionSuites` runs the same mounted-session scenario matrix (including 1,500-entry listings and 32-way concurrency) against Docker Linux knfsd and NFS-Ganesha peers, portmapper discovery against knfsd's rpcbind, and Linux kernel client truncation over NFSv3 and NFSv4.0 against `Sample.OpenNfsServer`.
 
 The formal support-claim gate is tracked in [docs/release-checklist.md](./docs/release-checklist.md). The release scripts now validate that checklist, ban explicit skipped-test markers in source, validate that the repo still carries the required no-overclaim disclaimers and no placeholder markers in implementation code, and require fresh non-synthetic conformance manifests for `pjdfstest`, Connectathon, and `pynfs` before a support claim can advance.
 
 The shared compatibility coverage also compiles the canonical README client and server snippets against clean packaged consumer apps, while the packaged-consumer and sample/interop suites execute the equivalent runtime flows against real peers.
+
+## AOT support
+
+Supported. `OpenNFS.Server`, `OpenNFS.Client`, and the internal runtime assemblies they bundle (`OpenNFS.Rpc`, `OpenNFS.Protocol.V3`, `OpenNFS.Protocol.V40`, `OpenNFS.Protocol.V41`, `OpenNFS.Protocol.V42`) set `IsAotCompatible`, so the trim and AOT analyzers run on every build, and they publish under native AOT with no `IL2xxx` or `IL3xxx` warnings on `net10.0`. The libraries have no third-party dependencies, use no `Reflection.Emit` or runtime code generation, and serialize the persistent filehandle map with source-generated `System.Text.Json` metadata. `OpenNfsServerApplication` loads its protocol hosts by name from the bundled assemblies (they reference `OpenNFS.Server`, so the reference cannot go the other way); `DynamicDependency` attributes keep those host types through trimming.
+
+`src/Test.Aot` runs every suite in `OpenNfsSuites.All`, the same catalog `Test.Automated` runs, as a native binary built with `TreatWarningsAsErrors`. No descriptor is left out. The binary still needs the .NET SDK and a Release build of the solution on the machine, because the sample-server, packaging, and packaged-consumer cases start `Sample.OpenNfsServer` and clean consumer apps with `dotnet`.
+
+```bash
+dotnet build src/OpenNFS.sln -c Release
+dotnet publish src/Test.Aot -c Release -r linux-x64 -o out/aot   # osx-arm64, win-x64
+./out/aot/Test.Aot --results results-aot.json
+```
 
 ## Interactive test tools
 

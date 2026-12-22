@@ -56,7 +56,6 @@ namespace Test.Shared
                 caseId: caseId,
                 displayName: displayName,
                 tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                skip: !probe.IsAvailable,
                 skipReason: probe.SkipReason,
                 executeAsync: executeAsync);
         }

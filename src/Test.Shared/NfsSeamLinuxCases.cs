@@ -32,7 +32,6 @@ namespace Test.Shared
                     caseId: "LinuxKernelClientV3CallerPagingRename",
                     displayName: "Linux kernel NFSv3 client: uid 1000 WRITE denied and uid 0 allowed by the host, 5,000-entry ls/find, writes after renames",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: !probe.IsAvailable,
                     skipReason: probe.SkipReason,
                     executeAsync: ExecuteV3Async),
                 new TestCaseDescriptor(
@@ -40,7 +39,6 @@ namespace Test.Shared
                     caseId: "LinuxKernelClientV40CallerPagingRename",
                     displayName: "Linux kernel NFSv4.0 client: uid 1000 WRITE denied and uid 0 allowed by the host, 5,000-entry ls/find, open file survives renames",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: !probe.IsAvailable,
                     skipReason: probe.SkipReason,
                     executeAsync: ExecuteV40Async),
             };

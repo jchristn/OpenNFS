@@ -19,7 +19,6 @@ namespace Test.Shared
                     caseId: "OpenNfsClientReadsAndWritesAgainstLinuxKnfsdServer",
                     displayName: "OpenNFS.Client mounts, reads, writes, and commits against a real Linux kernel NFS server container",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: !probe.IsAvailable,
                     skipReason: probe.SkipReason,
                     executeAsync: ExecuteClientAgainstLinuxKnfsdServerAsync),
 
@@ -28,7 +27,6 @@ namespace Test.Shared
                     caseId: "OpenNfsClientReadsAndWritesAgainstLinuxKnfsdServerOverNfs40",
                     displayName: "OpenNFS.Client browses, opens, writes, and commits against a real Linux kernel NFSv4.0 server container",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: !probe.IsAvailable,
                     skipReason: probe.SkipReason,
                     executeAsync: ExecuteClientAgainstLinuxKnfsdServerOverNfs40Async),
 
@@ -37,7 +35,6 @@ namespace Test.Shared
                     caseId: "OpenNfsClientSurfacesNegativeResultsAgainstLinuxKnfsdServerOverNfs40",
                     displayName: "OpenNFS.Client surfaces negative NFSv4.0 lookup and state results against a real Linux kernel NFS server container",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
-                    skip: !probe.IsAvailable,
                     skipReason: probe.SkipReason,
                     executeAsync: ExecuteNegativeClientAgainstLinuxKnfsdServerOverNfs40Async),
             };

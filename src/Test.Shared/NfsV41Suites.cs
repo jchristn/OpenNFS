@@ -2358,7 +2358,7 @@ namespace Test.Shared
             }
         }
 
-        private static void EnsurePublicMethod(Type type, string methodName)
+        private static void EnsurePublicMethod([System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods)] Type type, string methodName)
         {
             ArgumentNullException.ThrowIfNull(type);
             ArgumentException.ThrowIfNullOrWhiteSpace(methodName);
@@ -2378,7 +2378,7 @@ namespace Test.Shared
                 "Type " + type.FullName + " must expose a public method named '" + methodName + "'.");
         }
 
-        private static void EnsurePublicProperty(Type type, string propertyName)
+        private static void EnsurePublicProperty([System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties)] Type type, string propertyName)
         {
             ArgumentNullException.ThrowIfNull(type);
             ArgumentException.ThrowIfNullOrWhiteSpace(propertyName);

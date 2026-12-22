@@ -1,17 +1,23 @@
 namespace Test.Shared
 {
     using System.Collections.Generic;
-    using System.Linq;
-    using Test.Shared.Infrastructure;
     using Touchstone.Core;
 
     /// <summary>
     /// Provides the shared Touchstone suite catalog for every OpenNFS test runner.
+    /// The xUnit v3 adapter creates this type by its public parameterless constructor to rebuild cases.
     /// </summary>
-    public static class OpenNfsSuites
+    public sealed class OpenNfsSuites : ITestSuiteProvider
     {
         /// <summary>
-        /// Gets every shared Touchstone suite currently defined for OpenNFS.
+        /// Initializes a new suite provider. The instance holds no state; <see cref="Suites"/> returns <see cref="All"/>.
+        /// </summary>
+        public OpenNfsSuites()
+        {
+        }
+
+        /// <summary>
+        /// Gets every shared Touchstone suite currently defined for OpenNFS, with fresh descriptors on each access.
         /// </summary>
         public static IReadOnlyList<TestSuiteDescriptor> All
         {
@@ -49,41 +55,13 @@ namespace Test.Shared
             }
         }
 
-        /// <summary>
-        /// Gets the fast adapter-smoke catalog used by xUnit and NUnit.
-        /// This excludes the heavier integration, interop, and privileged cases that are already covered
-        /// by the dedicated automated runner.
-        /// </summary>
-        public static IReadOnlyList<TestSuiteDescriptor> AdapterSmoke
+        /// <inheritdoc />
+        public IReadOnlyList<TestSuiteDescriptor> Suites
         {
             get
             {
-                return FilterCasesByTag(TestCategories.Unit);
+                return All;
             }
-        }
-
-        private static IReadOnlyList<TestSuiteDescriptor> FilterCasesByTag(string requiredTag)
-        {
-            List<TestSuiteDescriptor> filteredSuites = new List<TestSuiteDescriptor>();
-
-            foreach (TestSuiteDescriptor suite in All)
-            {
-                List<TestCaseDescriptor> filteredCases = suite.Cases
-                    .Where(testCase => testCase.Tags.Contains(requiredTag))
-                    .ToList();
-
-                if (filteredCases.Count == 0)
-                {
-                    continue;
-                }
-
-                filteredSuites.Add(new TestSuiteDescriptor(
-                    suiteId: suite.SuiteId,
-                    displayName: suite.DisplayName,
-                    cases: filteredCases));
-            }
-
-            return filteredSuites;
         }
     }
 }

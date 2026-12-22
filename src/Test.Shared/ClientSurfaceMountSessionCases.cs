@@ -61,7 +61,6 @@ namespace Test.Shared
                         caseId: "RpcSecGssAuthOnlyMountExecutesAgainstKerberosProbe",
                         displayName: "The public client establishes an auth-only RPCSEC_GSS Kerberos context and executes EXPORT, MNT, and mounted-session NFSv3 reads against a live KDC-backed probe",
                         tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
-                        skip: !KerberosProbeEnvironment.Current.IsAvailable,
                         skipReason: KerberosProbeEnvironment.Current.SkipReason,
                         executeAsync: ExecuteRpcSecGssAuthOnlyMountAgainstKerberosProbeAsync),
 

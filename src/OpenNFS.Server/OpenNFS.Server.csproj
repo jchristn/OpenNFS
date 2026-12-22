@@ -15,6 +15,7 @@
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeInternalRuntimeBuildOutputInPackage</TargetsForTfmSpecificBuildOutput>
     <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeInternalRuntimeDebugSymbolsInPackage</TargetsForTfmSpecificDebugSymbolsInPackage>
     <PackageIcon>icon.png</PackageIcon>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Internal\V42\**\*.cs" />

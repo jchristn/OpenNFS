@@ -1,0 +1,127 @@
+name: Tests
+
+# Runs the full shared Touchstone suite on every push to every branch and on every
+# pull request, once per OS through Test.Automated (net8.0 and net10.0), plus the
+# native AOT build of the same suite (Test.Aot). See
+# docs/release-checklist.md and the "AOT support" section of README.md.
+#
+# Docker-backed cases (Linux kernel NFS client and knfsd in privileged containers,
+# nfs-ganesha, unfs3, libnfs, the packed server image, the Kerberos KDC) run on
+# ubuntu-latest, which has a Linux Docker engine. On macos-latest (no Docker) and
+# windows-latest (Docker in Windows-container mode) the same cases report Skipped
+# with the probe's reason; nothing is filtered out.
+#
+# The framework hosts (Test.Xunit3, Test.Nunit) are compiled by the solution build
+# but not run: they execute the same descriptors as Test.Automated.
+
+on:
+  push:
+  pull_request:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  test:
+    name: Full suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore
+        run: dotnet restore src/OpenNFS.sln
+
+      # Release, because the sample-server and packaging cases start
+      # Sample.OpenNfsServer and pack the libraries from the Release build output.
+      - name: Build
+        run: dotnet build src/OpenNFS.sln -c Release --no-restore
+
+      - name: Start the Kerberos test KDC
+        if: runner.os == 'Linux'
+        run: docker compose -f scripts/interop/kerberos/docker-compose.yaml up -d --build --wait
+
+      - name: Run console tests (net8.0)
+        run: dotnet run --project src/Test.Automated -c Release --no-build -f net8.0 -- --no-color --results results-net8.0.json
+
+      # Runs after a net8.0 failure too, so both frameworks always report.
+      - name: Run console tests (net10.0)
+        if: success() || failure()
+        run: dotnet run --project src/Test.Automated -c Release --no-build -f net10.0 -- --no-color --results results-net10.0.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: results-*.json
+          if-no-files-found: warn
+
+      - name: Stop the Kerberos test KDC
+        if: always() && runner.os == 'Linux'
+        run: docker compose -f scripts/interop/kerberos/docker-compose.yaml down -v
+
+  aot:
+    name: AOT suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            exe: Test.Aot
+          - os: windows-latest
+            rid: win-x64
+            exe: Test.Aot.exe
+          - os: macos-latest
+            rid: osx-arm64
+            exe: Test.Aot
+    steps:
+      - uses: actions/checkout@v4
+
+      # The AOT binary runs the same descriptors, and the sample-server and packaging
+      # cases among them start Sample.OpenNfsServer with `dotnet run` on the runtime the
+      # binary reports (net10.0), so the SDKs and a Release build are needed here too.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Build
+        run: dotnet build src/OpenNFS.sln -c Release
+
+      - name: Publish native AOT
+        run: dotnet publish src/Test.Aot -c Release -r ${{ matrix.rid }} -o out/aot
+
+      - name: Start the Kerberos test KDC
+        if: runner.os == 'Linux'
+        run: docker compose -f scripts/interop/kerberos/docker-compose.yaml up -d --build --wait
+
+      - name: Run AOT tests
+        run: ./out/aot/${{ matrix.exe }} --no-color --results results-aot.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-aot-${{ matrix.os }}
+          path: results-aot.json
+          if-no-files-found: warn
+
+      - name: Stop the Kerberos test KDC
+        if: always() && runner.os == 'Linux'
+        run: docker compose -f scripts/interop/kerberos/docker-compose.yaml down -v

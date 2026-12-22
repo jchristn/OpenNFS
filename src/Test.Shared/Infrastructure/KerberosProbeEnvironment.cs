@@ -14,7 +14,7 @@ namespace Test.Shared.Infrastructure
     /// </remarks>
     internal sealed class KerberosProbeEnvironment
     {
-        private KerberosProbeEnvironment(bool isAvailable, string skipReason)
+        private KerberosProbeEnvironment(bool isAvailable, string? skipReason)
         {
             IsAvailable = isAvailable;
             SkipReason = skipReason;
@@ -24,7 +24,7 @@ namespace Test.Shared.Infrastructure
 
         internal bool IsAvailable { get; }
 
-        internal string SkipReason { get; }
+        internal string? SkipReason { get; }
 
         private static KerberosProbeEnvironment Create()
         {
@@ -59,7 +59,7 @@ namespace Test.Shared.Infrastructure
                         skipReason: "OpenNFS test KDC (opennfs-kdc) is not running. Start with 'docker compose up -d' in scripts/interop/kerberos/.");
                 }
 
-                return new KerberosProbeEnvironment(isAvailable: true, skipReason: string.Empty);
+                return new KerberosProbeEnvironment(isAvailable: true, skipReason: null);
             }
             catch (Exception failure)
             {
