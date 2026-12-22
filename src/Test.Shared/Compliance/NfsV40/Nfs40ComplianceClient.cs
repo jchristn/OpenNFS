@@ -169,6 +169,20 @@ namespace Test.Shared.Compliance
             return new Nfs40OpenedFile(handle, stateId, next, resok);
         }
 
+        /// <summary>
+        /// Opens the file again with the same open-owner, which upgrades the open (RFC 7530 9.11) and adds the mode to the
+        /// OPENs in effect an OPEN_DOWNGRADE may return to (16.19.4). Updates the stateid and seqid of <paramref name="opened"/>.
+        /// </summary>
+        internal async Task ReopenAsync(Nfs40OpenedFile opened, string directory, string name, string owner, uint access, uint deny, CancellationToken cancellationToken)
+        {
+            COMPOUND4res reopened = await SendAtAsync(
+                directory,
+                cancellationToken,
+                Nfs40Ops.Open(ClientId, owner, opened.NextSeqid++, access, deny, name, false)).ConfigureAwait(false);
+            Nfs40Check.Ok(reopened, "OPEN again of " + name);
+            opened.StateId = Nfs40Check.Find(reopened, nfs_opnum4.OP_OPEN).opopen!.resok4!.stateid!;
+        }
+
         /// <inheritdoc />
         public ValueTask DisposeAsync()
         {

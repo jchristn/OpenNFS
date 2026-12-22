@@ -104,7 +104,7 @@
                                         openConfirmResult.StateId!,
                                         3U,
                                         OpenNfsV40ShareAccess.Read,
-                                        OpenNfsV40ShareDeny.None,
+                                        OpenNfsV40ShareDeny.Write,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40StateIdResult closeResult = await client.Files.CloseV40Async(
                                         downgradeResult.StateId!,
@@ -205,6 +205,7 @@
                                         1U,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40StateIdResult badStateClose = await client.Files.CloseV40Async(
+                                        firstOpen.ObjectFileHandle.ToArray(),
                                         new OpenNfsV40StateId(confirmOpenA.StateId!.SequenceId, new byte[12]),
                                         3U,
                                         cancellationToken).ConfigureAwait(false);

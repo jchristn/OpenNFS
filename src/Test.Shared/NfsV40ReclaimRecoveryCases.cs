@@ -184,6 +184,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -201,7 +202,7 @@ namespace Test.Shared
                                 || reclaimLockResult.status != nfsstat4.NFS4_OK
                                 || unlockResult.status != nfsstat4.NFS4_OK
                                 || closeResult.status != nfsstat4.NFS4_OK
-                                || closeResult.resarray?[0].opclose?.open_stateid?.seqid != 2U)
+                                || closeResult.resarray?[1].opclose?.open_stateid?.seqid != 2U)
                             {
                                 throw new InvalidOperationException("Expected reclaim OPEN and LOCK to succeed during grace without requiring OPEN_CONFIRM, and to allow subsequent unlock and close.");
                             }

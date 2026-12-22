@@ -336,6 +336,7 @@ namespace OpenNFS.Protocol.V40.State
             Owner = owner;
             ShareAccess = shareAccess;
             ShareDeny = shareDeny;
+            OpenModes = Nfs40StateManager.CreateOpenModeBit(shareAccess, shareDeny);
             RequiresConfirmation = requiresConfirmation;
             DelegationStateKeys = new HashSet<string>(StringComparer.Ordinal);
             LockStateKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -346,6 +347,11 @@ namespace OpenNFS.Protocol.V40.State
         internal string FileKey { get; set; }
 
         internal HashSet<string> LockStateKeys { get; }
+
+        /// <summary>
+        /// The share_access and share_deny pairs of the OPENs in effect on this open, one bit per pair (RFC 7530 16.19.4).
+        /// </summary>
+        internal uint OpenModes { get; set; }
 
         internal OpenOwnerRecord Owner { get; }
 

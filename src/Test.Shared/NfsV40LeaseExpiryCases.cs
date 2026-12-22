@@ -174,6 +174,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -191,7 +192,7 @@ namespace Test.Shared
                                 || recoveredLockResult.status != nfsstat4.NFS4_OK
                                 || recoveredUnlockResult.status != nfsstat4.NFS4_OK
                                 || recoveredCloseResult.status != nfsstat4.NFS4_OK
-                                || recoveredCloseResult.resarray?[0].opclose?.open_stateid?.seqid != 3U)
+                                || recoveredCloseResult.resarray?[1].opclose?.open_stateid?.seqid != 3U)
                             {
                                 throw new InvalidOperationException("Expected lease-expired NFSv4.0 clients to recover by re-registering, reopening, and completing fresh lock and close flows.");
                             }

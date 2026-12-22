@@ -168,6 +168,7 @@ namespace Test.Shared
                                     0U,
                                     new[]
                                     {
+                                        CreatePutFileHandleArgop(notesHandle),
                                         new nfs_argop4
                                         {
                                             argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -182,7 +183,7 @@ namespace Test.Shared
                                         },
                                     }),
                                 cancellationToken).ConfigureAwait(false));
-                        stateid4 confirmedStateId = openConfirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+                        stateid4 confirmedStateId = openConfirmResult.resarray?[1].opopen_confirm?.resok4?.open_stateid
                             ?? throw new InvalidOperationException("Expected OPEN_CONFIRM to return the updated stateid.");
                         if (openConfirmResult.status != nfsstat4.NFS4_OK || confirmedStateId.seqid != 2U)
                         {
@@ -223,6 +224,7 @@ namespace Test.Shared
                                     0U,
                                     new[]
                                     {
+                                        CreatePutFileHandleArgop(notesHandle),
                                         new nfs_argop4
                                         {
                                             argop = nfs_opnum4.OP_OPEN_DOWNGRADE,
@@ -234,12 +236,12 @@ namespace Test.Shared
                                                     Value = 3U,
                                                 },
                                                 share_access = (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_READ,
-                                                share_deny = (uint)Nfs40Constants.OPEN4_SHARE_DENY_NONE,
+                                                share_deny = (uint)Nfs40Constants.OPEN4_SHARE_DENY_WRITE,
                                             },
                                         },
                                     }),
                                 cancellationToken).ConfigureAwait(false));
-                        stateid4 downgradedStateId = downgradeResult.resarray?[0].opopen_downgrade?.resok4?.open_stateid
+                        stateid4 downgradedStateId = downgradeResult.resarray?[1].opopen_downgrade?.resok4?.open_stateid
                             ?? throw new InvalidOperationException("Expected OPEN_DOWNGRADE to return the updated stateid.");
                         if (downgradeResult.status != nfsstat4.NFS4_OK || downgradedStateId.seqid != 3U)
                         {
@@ -254,6 +256,7 @@ namespace Test.Shared
                                     0U,
                                     new[]
                                     {
+                                        CreatePutFileHandleArgop(notesHandle),
                                         new nfs_argop4
                                         {
                                             argop = nfs_opnum4.OP_CLOSE,
@@ -269,7 +272,7 @@ namespace Test.Shared
                                     }),
                                 cancellationToken).ConfigureAwait(false));
                         if (closeResult.status != nfsstat4.NFS4_OK
-                            || closeResult.resarray?[0].opclose?.open_stateid?.seqid != 4U)
+                            || closeResult.resarray?[1].opclose?.open_stateid?.seqid != 4U)
                         {
                             throw new InvalidOperationException("Expected CLOSE to advance and return the terminal stateid.");
                         }

@@ -966,7 +966,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_CLOSE:
-                    return HandleClose(operation);
+                    return HandleClose(operation, state);
 
                 case nfs_opnum4.OP_CREATE:
                     return await HandleCreateAsync(operation, state, cancellationToken).ConfigureAwait(false);
@@ -1018,10 +1018,10 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleOpenAttributeAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_OPEN_CONFIRM:
-                    return HandleOpenConfirm(operation);
+                    return HandleOpenConfirm(operation, state);
 
                 case nfs_opnum4.OP_OPEN_DOWNGRADE:
-                    return HandleOpenDowngrade(operation);
+                    return HandleOpenDowngrade(operation, state);
 
                 case nfs_opnum4.OP_PUTFH:
                     return await HandlePutFileHandleAsync(operation, state, cancellationToken).ConfigureAwait(false);
@@ -1483,6 +1483,13 @@ namespace OpenNFS.Protocol.V40.Compound
 
             if (update.Size.HasValue)
             {
+                // RFC 7530 9.1.4.5, 9.1.6 and 16.32.4: a SETATTR that sets the size has the stateid checks of a WRITE.
+                nfsstat4 sizeStateStatus = _stateManager.ValidateIoState(arguments.stateid, BuildOpenFileKey(refreshedHandle), write: true);
+                if (sizeStateStatus != nfsstat4.NFS4_OK)
+                {
+                    return CreateSetAttrResult(sizeStateStatus);
+                }
+
                 nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                     arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Write, Math.Min(update.Size.Value, refreshedHandle.PathInfo.Length), 0UL, cancellationToken).ConfigureAwait(false);
                 if (graceStatus != nfsstat4.NFS4_OK)
@@ -1806,6 +1813,17 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(preparation.Status);
             }
 
+            // RFC 7530 16.10.5 leaves the open modes a lock needs to the exported file system; the files here follow POSIX
+            // fcntl, where a write lock needs an open for writing and a read lock an open for reading (NFS4ERR_OPENMODE).
+            // RFC 7530 9.1.7: NFS4ERR_OPENMODE advances the seqid like any refused LOCK.
+            uint openAccess = preparation.PendingOperation.OpenState.ShareAccess;
+            if ((exclusive && (openAccess & (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_WRITE) == 0U)
+                || (!exclusive && (openAccess & (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_READ) == 0U))
+            {
+                _stateManager.CommitLockRefused(preparation.PendingOperation);
+                return CreateLockResult(nfsstat4.NFS4ERR_OPENMODE);
+            }
+
             preparation.PendingOperation.Target = refreshedHandle.Target;
             preparation.PendingOperation.Offset = arguments.offset.Value;
             preparation.PendingOperation.Length = arguments.length.Value;
@@ -2095,7 +2113,7 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateLookupParentResult(nfsstat4.NFS4_OK);
         }
 
-        private Nfs40CompoundOperationResult HandleClose(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleClose(nfs_argop4 operation, Nfs40CompoundState state)
         {
             CLOSE4args? arguments = operation.opclose;
             if (arguments is null)
@@ -2103,8 +2121,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCloseResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateCloseResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
-                _stateManager.CloseOpen(arguments.open_stateid, arguments.seqid);
+                _stateManager.CloseOpen(arguments.open_stateid, arguments.seqid, fileKey);
             return CreateCloseResult(transition.Status, transition.StateId);
         }
 
@@ -2734,7 +2758,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 });
         }
 
-        private Nfs40CompoundOperationResult HandleOpenConfirm(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleOpenConfirm(nfs_argop4 operation, Nfs40CompoundState state)
         {
             OPEN_CONFIRM4args? arguments = operation.opopen_confirm;
             if (arguments is null)
@@ -2742,8 +2766,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenConfirmResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateOpenConfirmResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
-                _stateManager.ConfirmOpen(arguments.open_stateid, arguments.seqid);
+                _stateManager.ConfirmOpen(arguments.open_stateid, arguments.seqid, fileKey);
             return CreateOpenConfirmResult(
                 transition.Status,
                 transition.Status == nfsstat4.NFS4_OK
@@ -2754,7 +2784,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     : null);
         }
 
-        private Nfs40CompoundOperationResult HandleOpenDowngrade(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleOpenDowngrade(nfs_argop4 operation, Nfs40CompoundState state)
         {
             OPEN_DOWNGRADE4args? arguments = operation.opopen_downgrade;
             if (arguments is null)
@@ -2762,12 +2792,19 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenDowngradeResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateOpenDowngradeResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
                 _stateManager.DowngradeOpen(
                     arguments.open_stateid,
                     arguments.seqid,
                     arguments.share_access,
-                    arguments.share_deny);
+                    arguments.share_deny,
+                    fileKey);
             return CreateOpenDowngradeResult(
                 transition.Status,
                 transition.Status == nfsstat4.NFS4_OK
@@ -2776,6 +2813,28 @@ namespace OpenNFS.Protocol.V40.Compound
                         open_stateid = transition.StateId,
                     }
                     : null);
+        }
+
+        /// <summary>
+        /// RFC 7530 16.2.4, 16.18.4 and 16.19.4: CLOSE, OPEN_CONFIRM and OPEN_DOWNGRADE act on the open of the current
+        /// filehandle, so without one they are NFS4ERR_NOFILEHANDLE and on a directory NFS4ERR_ISDIR; the open stateid must
+        /// then belong to that file (9.1.4.4, NFS4ERR_BAD_STATEID otherwise).
+        /// </summary>
+        private nfsstat4 GetOpenStateFileKey(Nfs40CompoundState state, out string fileKey)
+        {
+            fileKey = string.Empty;
+            if (!state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle) || currentHandle is null)
+            {
+                return nfsstat4.NFS4ERR_NOFILEHANDLE;
+            }
+
+            if (currentHandle.PathInfo.Kind == NfsPathKind.Directory)
+            {
+                return nfsstat4.NFS4ERR_ISDIR;
+            }
+
+            fileKey = BuildOpenFileKey(currentHandle);
+            return nfsstat4.NFS4_OK;
         }
 
         private Nfs40CompoundOperationResult HandleRenew(nfs_argop4 operation)
@@ -2985,7 +3044,7 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             string fileKey = BuildOpenFileKey(refreshedHandle);
-            nfsstat4 stateStatus = _stateManager.ValidateWriteState(arguments.stateid, fileKey);
+            nfsstat4 stateStatus = _stateManager.ValidateIoState(arguments.stateid, fileKey, write: true);
             if (stateStatus == nfsstat4.NFS4_OK)
             {
                 stateStatus = await _stateManager.CheckGraceIoAsync(
@@ -3094,8 +3153,16 @@ namespace OpenNFS.Protocol.V40.Compound
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
+            // RFC 7530 9.1.4.4 and 9.1.6: READ validates its stateid like WRITE does.
+            string readFileKey = BuildOpenFileKey(refreshedHandle);
+            nfsstat4 readStateStatus = _stateManager.ValidateIoState(arguments.stateid, readFileKey, write: false);
+            if (readStateStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateReadResult(readStateStatus);
+            }
+
             nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
-                arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
+                arguments.stateid, readFileKey, NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
             if (graceStatus != nfsstat4.NFS4_OK)
             {
                 return CreateReadResult(graceStatus);
