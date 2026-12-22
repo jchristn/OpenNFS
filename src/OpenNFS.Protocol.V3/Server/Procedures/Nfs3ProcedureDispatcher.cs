@@ -115,6 +115,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 }
 
                 authenticatedCall = gssDisposition.AuthenticatedCall;
+
+                // Integrity and privacy DATA calls dispatch the verified or unwrapped arguments (RFC 2203 Section 5.3.2).
+                request = gssDisposition.ApplyTo(request);
             }
 
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(

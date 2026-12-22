@@ -20,6 +20,13 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
             AuthenticatedCall = authenticatedCall;
         }
 
+        private RpcSecGssCallDisposition(RpcSecGssAuthenticatedCall authenticatedCall, ReadOnlyMemory<byte> procedurePayload)
+            : this(continueProcessing: true, reply: null, authenticatedCall: authenticatedCall)
+        {
+            HasProcedurePayload = true;
+            ProcedurePayload = procedurePayload;
+        }
+
         /// <summary>
         /// Gets a value indicating whether the dispatcher should continue to procedure dispatch.
         /// When <c>true</c>, <see cref="Reply"/> is null. When <c>false</c>, <see cref="Reply"/> is the
@@ -37,6 +44,18 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         /// and the inbound credential was an RPCSEC_GSS DATA call. Null for non-RPCSEC_GSS calls.
         /// </summary>
         public RpcSecGssAuthenticatedCall? AuthenticatedCall { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether <see cref="ProcedurePayload"/> replaces the request's procedure payload: true
+        /// for an RPCSEC_GSS DATA call with the integrity or privacy service, whose procedure arguments are the verified or
+        /// unwrapped body with its sequence number removed (RFC 2203 Section 5.3.2).
+        /// </summary>
+        public bool HasProcedurePayload { get; }
+
+        /// <summary>
+        /// Gets the procedure arguments to dispatch when <see cref="HasProcedurePayload"/> is true; empty otherwise.
+        /// </summary>
+        public ReadOnlyMemory<byte> ProcedurePayload { get; }
 
         /// <summary>
         /// Builds a "continue to dispatch" disposition with no authenticated identity attached. Used
@@ -57,6 +76,33 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         {
             ArgumentNullException.ThrowIfNull(authenticatedCall);
             return new RpcSecGssCallDisposition(continueProcessing: true, reply: null, authenticatedCall: authenticatedCall);
+        }
+
+        /// <summary>
+        /// Builds a "continue to dispatch" disposition for an RPCSEC_GSS DATA call whose procedure arguments came out of an
+        /// integrity or privacy body.
+        /// </summary>
+        /// <param name="authenticatedCall">The authenticated call.</param>
+        /// <param name="procedurePayload">The procedure arguments to dispatch in place of the request's payload.</param>
+        /// <returns>The disposition.</returns>
+        public static RpcSecGssCallDisposition Continue(RpcSecGssAuthenticatedCall authenticatedCall, ReadOnlyMemory<byte> procedurePayload)
+        {
+            ArgumentNullException.ThrowIfNull(authenticatedCall);
+            return new RpcSecGssCallDisposition(authenticatedCall, procedurePayload);
+        }
+
+        /// <summary>
+        /// Returns <paramref name="request"/>, or a copy of it carrying <see cref="ProcedurePayload"/> when
+        /// <see cref="HasProcedurePayload"/> is true, for the dispatcher to decode.
+        /// </summary>
+        /// <param name="request">The call as received.</param>
+        /// <returns>The call to dispatch.</returns>
+        public RpcMessageEnvelope ApplyTo(RpcMessageEnvelope request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return HasProcedurePayload
+                ? new RpcMessageEnvelope(request.Header, ProcedurePayload, request.RequesterIdentity, request.Connection)
+                : request;
         }
 
         /// <summary>

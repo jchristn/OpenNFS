@@ -79,6 +79,9 @@ namespace OpenNFS.Protocol.V3.Mount
                 return disposition.Reply!;
             }
 
+            // Integrity and privacy DATA calls dispatch the verified or unwrapped arguments (RFC 2203 Section 5.3.2).
+            request = disposition.ApplyTo(request);
+
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, disposition.AuthenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
