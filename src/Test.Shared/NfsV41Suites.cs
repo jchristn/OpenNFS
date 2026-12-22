@@ -171,10 +171,10 @@ namespace Test.Shared
                             SEQUENCE4args misorderedArgs = BuildSequenceArguments(sessionIdBytes, slotId: 0, sequenceId: 99, cacheThis: false, highestSlotId: 3);
                             Nfs41SequenceOutcome misorderedOutcome = processor.ProcessSequence(misorderedArgs, context);
                             if (misorderedOutcome.State != Nfs41SlotState.Misordered
-                                || misorderedOutcome.Result.sr_status != nfsstat4.NFS4ERR_BAD_SEQID)
+                                || misorderedOutcome.Result.sr_status != nfsstat4.NFS4ERR_SEQ_MISORDERED)
                             {
                                 throw new InvalidOperationException(
-                                    "Out-of-range sequenceid must surface NFS4ERR_BAD_SEQID.");
+                                    "Out-of-range sequenceid must surface NFS4ERR_SEQ_MISORDERED (RFC 8881 2.10.6.1).");
                             }
 
                             SEQUENCE4args badSlotArgs = BuildSequenceArguments(sessionIdBytes, slotId: 999, sequenceId: 1, cacheThis: false, highestSlotId: 3);
