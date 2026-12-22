@@ -107,7 +107,8 @@ namespace OpenNFS.Server.Internal.V41
                     result.opsecinfo = new SECINFO4res { status = status };
                     break;
                 case nfs_opnum4.OP_SETATTR:
-                    result.opsetattr = new SETATTR4res { status = status };
+                    // RFC 8881 18.30.2: SETATTR4res is a struct, so attrsset is encoded with every status (empty on failure).
+                    result.opsetattr = new SETATTR4res { status = status, attrsset = new bitmap4 { Value = Array.Empty<uint>() } };
                     break;
                 case nfs_opnum4.OP_SETCLIENTID:
                     result.opsetclientid = new SETCLIENTID4res { status = status };
