@@ -168,7 +168,13 @@ namespace OpenNFS.Protocol.V41.Hosting
                         break;
                     }
 
-                    throw;
+                    // A failed accept (out of descriptors, a reset before the accept completed) must not end the listener.
+                    if (!await RpcAcceptLoopSupport.DelayAfterAcceptFailureAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 Task connectionTask = HandleConnectionAsync(client, cancellationToken);

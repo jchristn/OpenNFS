@@ -12,7 +12,8 @@ namespace OpenNFS.Rpc.Transport
             string listenerName,
             RpcTlsServerOptions? tls,
             bool requireTls,
-            RpcTransportOptions transportOptions)
+            RpcTransportOptions transportOptions,
+            RpcConnectionGate? connectionGate = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(listenerName);
             ArgumentNullException.ThrowIfNull(transportOptions);
@@ -25,7 +26,10 @@ namespace OpenNFS.Rpc.Transport
             Tls = tls;
             RequireTls = requireTls;
             TransportOptions = transportOptions;
+            ConnectionGate = connectionGate;
         }
+
+        internal RpcConnectionGate? ConnectionGate { get; }
 
         internal string ListenerName { get; }
 
@@ -37,10 +41,25 @@ namespace OpenNFS.Rpc.Transport
 
         internal static RpcTransportOptions CreateDefaultTransportOptions()
         {
-            return new RpcTransportOptions(
-                timeouts: new RpcTransportTimeouts(
-                    readTimeout: TimeSpan.FromSeconds(60),
-                    writeTimeout: TimeSpan.FromSeconds(60)));
+            return new RpcServerLimits().CreateTransportOptions(TimeSpan.Zero, 0);
+        }
+
+        internal static RpcServerConnectionOptions Create(
+            string listenerName,
+            RpcTlsServerOptions? tls,
+            bool requireTls,
+            RpcServerLimits? limits,
+            RpcConnectionGate? connectionGate,
+            TimeSpan minimumIdleTimeout,
+            int minimumRecordLength)
+        {
+            RpcServerLimits resolved = limits ?? new RpcServerLimits();
+            return new RpcServerConnectionOptions(
+                listenerName,
+                tls,
+                requireTls,
+                resolved.CreateTransportOptions(minimumIdleTimeout, minimumRecordLength),
+                connectionGate);
         }
     }
 }
