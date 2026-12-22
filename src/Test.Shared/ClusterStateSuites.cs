@@ -20,6 +20,8 @@ namespace Test.Shared
             cases.AddRange(ClusterStateV41Cases.CreateCases());
             cases.AddRange(ClusterStateNlmCases.CreateCases());
             cases.AddRange(ClusterStateIdentityCases.CreateCases());
+            cases.AddRange(ClusterStateGraceIoCases.CreateCases());
+            cases.AddRange(ClusterStateReclaimConflictCases.CreateCases());
             cases.AddRange(ClusterStateInteropCases.CreateCases());
             return new TestSuiteDescriptor(
                 suiteId: "ClusterStateSuites",

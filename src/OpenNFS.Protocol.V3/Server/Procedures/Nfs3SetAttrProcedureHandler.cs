@@ -10,6 +10,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// Handles NFSv3 <c>SETATTR</c> (RFC 1813 section 3.3.2).
@@ -120,6 +121,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     if (resolution.PathInfo.Kind != NfsPathKind.File)
                     {
                         return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentWcc);
+                    }
+
+                    if (await Nfs3GraceIoSupport.ShouldDeferAsync(
+                        _server, resolution.Target!, resolution.PathInfo, NfsStateIoKind.Write, Math.Min(size.Value, resolution.PathInfo.Length), 0UL, cancellationToken).ConfigureAwait(false))
+                    {
+                        return CreateFailureResult(nfsstat3.NFS3ERR_JUKEBOX, currentWcc);
                     }
                 }
 

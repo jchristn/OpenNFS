@@ -31,7 +31,8 @@ namespace Test.Shared
             CancellationToken cancellationToken,
             TimeSpan? leaseWindow = null,
             TimeSpan? gracePeriod = null,
-            Func<INfsLocking, INfsLocking>? wrapLocking = null)
+            Func<INfsLocking, INfsLocking>? wrapLocking = null,
+            bool attributeMutation = false)
         {
             CapabilityAwareDictionaryNfsFileSystem fileSystem = new CapabilityAwareDictionaryNfsFileSystem(
                 new Dictionary<string, NfsPathKind>(StringComparer.OrdinalIgnoreCase)
@@ -61,6 +62,11 @@ namespace Test.Shared
             if (wrapLocking is not null)
             {
                 builder.UseLocking(wrapLocking(fileSystem));
+            }
+
+            if (attributeMutation)
+            {
+                builder.UseAttributeMutation(new DictionaryNfsAttributeMutation(fileSystem));
             }
 
             OpenNfsServer server = builder.Build();

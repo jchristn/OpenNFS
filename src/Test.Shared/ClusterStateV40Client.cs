@@ -307,6 +307,60 @@ namespace Test.Shared
             return new ClusterStateOpenOutcome(nfsstat4.NFS4_OK, result.resarray![1].opopen_downgrade!.resok4!.open_stateid);
         }
 
+        internal static stateid4 AnonymousStateId => new stateid4 { seqid = 0U, other = new byte[12] };
+
+        internal async Task<nfsstat4> ReadAsync(stateid4 stateId, ulong offset, uint count, CancellationToken cancellationToken)
+        {
+            COMPOUND4res result = await SendAsync(
+                "read",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_READ,
+                    opread = new READ4args { stateid = stateId, offset = new offset4 { Value = offset }, count = new count4 { Value = count } },
+                },
+                cancellationToken).ConfigureAwait(false);
+            return StatusOf(result);
+        }
+
+        internal async Task<nfsstat4> WriteAsync(stateid4 stateId, ulong offset, byte[] data, CancellationToken cancellationToken)
+        {
+            COMPOUND4res result = await SendAsync(
+                "write",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_WRITE,
+                    opwrite = new WRITE4args { stateid = stateId, offset = new offset4 { Value = offset }, stable = stable_how4.FILE_SYNC4, data = data },
+                },
+                cancellationToken).ConfigureAwait(false);
+            return StatusOf(result);
+        }
+
+        internal async Task<nfsstat4> SetSizeAsync(stateid4 stateId, ulong size, CancellationToken cancellationToken)
+        {
+            byte[] value = new byte[8];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(value, size);
+            COMPOUND4res result = await SendAsync(
+                "setattr-size",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_SETATTR,
+                    opsetattr = new SETATTR4args
+                    {
+                        stateid = stateId,
+                        obj_attributes = new fattr4
+                        {
+                            attrmask = new bitmap4 { Value = new uint[] { 1U << (int)Nfs40Constants.FATTR4_SIZE } },
+                            attr_vals = new attrlist4 { Value = value },
+                        },
+                    },
+                },
+                cancellationToken).ConfigureAwait(false);
+            return StatusOf(result);
+        }
+
         // RFC 7530 section 9.1.7: the client advances the seqid after every reply except the listed errors.
         private static void AdvanceAfterError(Dictionary<string, uint> sequences, string owner, uint usedSequence, nfsstat4 status)
         {

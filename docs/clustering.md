@@ -95,7 +95,7 @@ await coordinator.ReportInstanceRestartedAsync("nfs-a", cancellationToken: ct);
 
 `BeginGraceAsync` (which both reports call) does the following in the store:
 
-1. Records the state each unexpired client of the named instances held (its opens and lock owners) as reclaim records, keyed by client identity.
+1. Records the state each unexpired client of the named instances held (its opens, lock owners, and byte-range locks with their ranges) as reclaim records, keyed by client identity. NLM locks of those instances are recorded too, under the identity `nlm:` plus the NLM caller name (`NfsStateClientIdentities.CreateNlm`).
 2. Removes that state, so it no longer blocks anyone.
 3. Starts a grace period, or extends the active one. If the previous grace period had already ended, its unused reclaim records are discarded first: a client that did not reclaim in one grace period cannot reclaim in the next (RFC 7530 section 9.6.3.4.2).
 
@@ -103,7 +103,12 @@ During the grace period every instance (RFC 7530 sections 9.6.2 and 9.6.3):
 
 - refuses non-reclaim OPEN, LOCK, and LOCKT with `NFS4ERR_GRACE`, and non-reclaim NLM LOCK and TEST with `LCK_DENIED_GRACE_PERIOD`;
 - accepts NFSv4.0 reclaims (OPEN with `CLAIM_PREVIOUS`, LOCK with `reclaim`) only for state the store's reclaim records say the client held. Anything else gets `NFS4ERR_RECLAIM_BAD`, and a reclaim that conflicts with state already granted gets `NFS4ERR_RECLAIM_CONFLICT`;
-- accepts NLM LOCK with `reclaim` set, arbitrated against the store like any other lock (NLM carries no record of prior state to check against).
+- accepts NLM LOCK with `reclaim` set, arbitrated against the store like any other lock (NLM carries no record of prior state to check against);
+- refuses NFSv4.0 READ, WRITE, and SETATTR that changes the size with `NFS4ERR_GRACE`, and NFSv3 READ, WRITE, and SETATTR of size with `NFS3ERR_JUKEBOX` (NFSv3 has no grace error; JUKEBOX tells the client to retry, RFC 1813 section 2.6), when a reclaim record of another client could conflict with them: a share reservation that denies the access, or a byte-range lock that overlaps the bytes and is exclusive (or any lock, for a write). A SETATTR of size covers every byte from the smaller of the old and new size to the end of the file. All other I/O is served. RFC 7530 section 9.6.2 (and RFC 8881 section 8.4.2) allow this when the server can show that no state reclaimed later would have prevented the I/O. OpenNFS does not enforce byte-range locks on I/O itself, but the host file system may, so locks are counted.
+
+The requesting client's own reclaim records never refuse its I/O. For NFSv4.0 the client is identified by its stateid; for NFSv3 by its AUTH_SYS machine name, which the Linux client sets to the same node name it sends as the NLM caller name. Records stay until the grace period ends or `CompleteReclaimAsync` drops the client's records, so another client's conflicting I/O stays refused for the rest of the grace period even after the owner has reclaimed.
+
+A store answers this through `INfsStateStore.HasReclaimableConflictAsync`. `InMemoryNfsStateStore` implements it from its reclaim records. The interface's default implementation, used by a store that does not override it, refuses all I/O while a grace period is active. That is correct but slow; a store that keeps lock ranges should override it.
 
 Outside a grace period a reclaim gets `NFS4ERR_NO_GRACE`.
 
@@ -126,7 +131,8 @@ The NFSv4.1 lease and the optional local grace period at start (`OpenNfsServerAp
 
 ## Limitations
 
-- During a grace period READ and WRITE are not refused. RFC 7530 section 9.6.2 asks the server to refuse them with `NFS4ERR_GRACE` unless it can tell they do not conflict with a reclaimable lock; OpenNFS does not do that check yet (this was already the case for a single server).
+- The grace I/O check covers NFSv4.0 and NFSv3. NFSv4.1 and NFSv4.2 READ and WRITE are not yet checked (see above).
+- A process that restarts with the default in-memory store has no reclaim records and starts no grace period of its own. Only a grace period begun through the store (`NfsClusterGraceCoordinator`) refuses I/O.
 - A client that moves to another instance while its first instance is still alive starts over there as a new client: its old state is held until its old lease ends.
 - Remote delegation recall is polled: an instance asks the store for recall requests on each request it handles while it holds delegations. An idle instance recalls only when its next request arrives, or when the delegation's lease ends.
 - NLM locks are reclaimed after a grace started by the host's report; OpenNFS does not detect a failed peer on its own. The host's health checks drive `ReportInstanceFailedAsync`.

@@ -8,6 +8,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Server;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     internal sealed class Nfs3ReadProcedureHandler : Nfs3ProcedureHandlerBase<READ3args, READ3res>
     {
@@ -63,6 +64,19 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
             ulong offset = arguments.offset?.Value?.Value ?? 0UL;
             uint count = arguments.count?.Value?.Value ?? 0U;
+
+            if (await Nfs3GraceIoSupport.ShouldDeferAsync(
+                _server, resolution.Target!, resolution.PathInfo, NfsStateIoKind.Read, offset, Math.Max(1UL, count), cancellationToken).ConfigureAwait(false))
+            {
+                return new READ3res
+                {
+                    status = nfsstat3.NFS3ERR_JUKEBOX,
+                    resfail = new READ3resfail
+                    {
+                        file_attributes = resolution.PostOperationAttributes,
+                    },
+                };
+            }
 
             NfsReadFileResponse readResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadFileAsync(

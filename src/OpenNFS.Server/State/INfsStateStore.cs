@@ -236,5 +236,48 @@ namespace OpenNFS.Server.State
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The number of client identities that still have reclaim records.</returns>
         Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Returns true when, during an active grace period, I/O on a file could conflict with state that a client may
+        /// still reclaim. The server then refuses the I/O with <c>NFS4ERR_GRACE</c> (NFSv4.0) or <c>NFS3ERR_JUKEBOX</c>
+        /// (NFSv3). RFC 7530 section 9.6.2 (and RFC 8881 section 8.4.2) let a server process READ and WRITE during the
+        /// grace period only when it can show that no lock or share reservation reclaimed later would have prevented
+        /// them.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A reclaim record of another client conflicts when it is a share reservation that denies the access (deny read
+        /// for <see cref="NfsStateIoKind.Read"/>, deny write for <see cref="NfsStateIoKind.Write"/>), or a byte-range lock
+        /// that overlaps the range and is exclusive, or any lock when the I/O is a write. Byte-range locks are advisory
+        /// to OpenNFS itself, but the host's file system may enforce them. Records of the requesting client do not
+        /// conflict.
+        /// </para>
+        /// <para>
+        /// To answer exactly, a store must keep the ranges of the locks it captures in
+        /// <see cref="BeginGraceAsync"/>, including NLM locks (identity <see cref="NfsStateClientIdentities.CreateNlm"/>).
+        /// The default implementation keeps no such records. It returns true for any I/O while the grace period is
+        /// active, which is the conservative behavior RFC 7530 section 9.6.2 describes as "the easiest method".
+        /// </para>
+        /// </remarks>
+        /// <param name="fileKey">The file key (see <see cref="NfsStateFileKeys"/>).</param>
+        /// <param name="requesterIdentity">The stable identity of the requesting client, or null when it is not known.</param>
+        /// <param name="kind">Whether the I/O reads or writes.</param>
+        /// <param name="offset">The first byte of the I/O.</param>
+        /// <param name="length">The number of bytes, or 0 for every byte from <paramref name="offset"/> to the end of the file.</param>
+        /// <param name="now">The current time, used to decide whether the grace period is active.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>True when the I/O must be refused.</returns>
+        async Task<bool> HasReclaimableConflictAsync(
+            string fileKey,
+            string? requesterIdentity,
+            NfsStateIoKind kind,
+            ulong offset,
+            ulong length,
+            DateTimeOffset now,
+            CancellationToken cancellationToken)
+        {
+            NfsGracePeriod? grace = await GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
+            return grace is not null && grace.IsActive(now);
+        }
     }
 }
