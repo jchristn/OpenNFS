@@ -329,9 +329,11 @@ namespace OpenNFS.Protocol.V41.Compound
 
                 case Nfs41SlotState.Misordered:
                 default:
+                    // RFC 8881 2.10.6.1 and 18.46.3: a sequence ID that is neither the cached one nor one more is
+                    // NFS4ERR_SEQ_MISORDERED (NFS4ERR_BAD_SEQID is for state seqids, not slot sequence IDs).
                     return Nfs41SequenceOutcome.Reject(
                         Nfs41SlotState.Misordered,
-                        new SEQUENCE4res { sr_status = nfsstat4.NFS4ERR_BAD_SEQID });
+                        new SEQUENCE4res { sr_status = nfsstat4.NFS4ERR_SEQ_MISORDERED });
             }
         }
 
