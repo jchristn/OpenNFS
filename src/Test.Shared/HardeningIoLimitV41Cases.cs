@@ -15,10 +15,12 @@ namespace Test.Shared
     /// </summary>
     internal static class HardeningIoLimitV41Cases
     {
-        // Nfs41WireTestServer advertises maxread and maxwrite of 64 KiB and accepts ca_maxrequestsize up to 1 MiB.
+        // Nfs41WireTestServer advertises maxread and maxwrite of 64 KiB; its listener record limit and fore channel
+        // ca_maxrequestsize are 64 KiB plus RpcServerLimits.RecordOverheadAllowance (128 KiB).
         private const int WireMaximumIoSize = 64 * 1024;
-        private const int WireMaximumRequestSize = 1024 * 1024;
         private const int BigFileLength = 200 * 1024;
+        private const int OversizedWriteLength = 100 * 1024;
+        private const uint NegotiatedRequestSize = 16 * 1024;
 
         internal static IReadOnlyList<TestCaseDescriptor> CreateCases()
         {
@@ -34,7 +36,7 @@ namespace Test.Shared
                     WriteAboveMaxwriteAsync),
                 HardeningIoLimitSuites.Case(
                     "V41RequestAboveMaxRequestSizeIsReqTooBig",
-                    "RFC 8881 2.10.6.4 and 18.46.3: a COMPOUND larger than the session's ca_maxrequestsize gets NFS4ERR_REQ_TOO_BIG on SEQUENCE, the slot stays usable, and the next request on it is served",
+                    "RFC 8881 2.10.6.4 and 18.46.3: the server never raises ca_maxrequestsize, a COMPOUND larger than it gets NFS4ERR_REQ_TOO_BIG on SEQUENCE without being executed, the slot stays usable, and the next request on it is served",
                     RequestTooBigAsync),
                 HardeningIoLimitSuites.Case(
                     "V41ReadDirMaxcountBelowEmptyReplyIsTooSmall",
@@ -78,7 +80,7 @@ namespace Test.Shared
             await File.WriteAllBytesAsync(server.ExportPath("w.bin"), Array.Empty<byte>(), cancellationToken).ConfigureAwait(false);
             await using Nfs41WireTestClient client = await ConnectAsync(server, "hardening-io-v41-write", cancellationToken).ConfigureAwait(false);
 
-            byte[] data = new byte[BigFileLength];
+            byte[] data = new byte[OversizedWriteLength];
             new Random(41).NextBytes(data);
             COMPOUND4res write = await client.SendInSessionAsync(
                 cancellationToken,
@@ -100,26 +102,45 @@ namespace Test.Shared
             await File.WriteAllBytesAsync(server.ExportPath("w.bin"), Array.Empty<byte>(), cancellationToken).ConfigureAwait(false);
             await using Nfs41WireTestClient client = await ConnectAsync(server, "hardening-io-v41-reqtoobig", cancellationToken).ConfigureAwait(false);
 
-            uint before = client.CurrentSlotSequence(0);
-            COMPOUND4res tooBig = await client.SendInSessionAsync(
-                cancellationToken,
-                Nfs41WireOps.PutRootFh(),
-                Nfs41WireOps.Lookup("w.bin"),
-                Nfs41WireOps.Write(Nfs41WireOps.Anonymous(), 0UL, new byte[WireMaximumRequestSize + 1], stable_how4.UNSTABLE4)).ConfigureAwait(false);
+            // A second session with a small ca_maxrequestsize, so a request above it still fits the transport record limit.
+            COMPOUND4res created = await client.SendAsync(
+                new[] { Nfs41WireOps.CreateSession(client.ClientId, client.CreateSessionSequence, 0U, 4U, NegotiatedRequestSize) },
+                cancellationToken).ConfigureAwait(false);
+            Nfs41WireAssert.Status(created, 0, nfsstat4.NFS4_OK, "CREATE_SESSION with ca_maxrequestsize 16 KiB");
+            CREATE_SESSION4resok session = created.resarray![0].opcreate_session!.csr_resok4!;
+            uint negotiated = session.csr_fore_chan_attrs!.ca_maxrequestsize!.Value;
+            Nfs41WireAssert.True(negotiated <= NegotiatedRequestSize, "RFC 8881 18.36.3: the server must not raise ca_maxrequestsize; got " + negotiated + ".");
+            byte[] sessionId = session.csr_sessionid!.Value!;
+
+            COMPOUND4res tooBig = await client.SendAsync(
+                new[]
+                {
+                    Nfs41WireOps.Sequence(sessionId, 0U, 1U, false),
+                    Nfs41WireOps.PutRootFh(),
+                    Nfs41WireOps.Lookup("w.bin"),
+                    Nfs41WireOps.Write(Nfs41WireOps.Anonymous(), 0UL, new byte[(int)negotiated + 1], stable_how4.UNSTABLE4),
+                },
+                cancellationToken).ConfigureAwait(false);
             Nfs41WireAssert.Compound(tooBig, nfsstat4.NFS4ERR_REQ_TOO_BIG, "COMPOUND above ca_maxrequestsize");
             Nfs41WireAssert.Status(tooBig, 0, nfsstat4.NFS4ERR_REQ_TOO_BIG, "SEQUENCE of a COMPOUND above ca_maxrequestsize");
             Nfs41WireAssert.ResultCount(tooBig, 1, "COMPOUND above ca_maxrequestsize");
             long length = new FileInfo(server.ExportPath("w.bin")).Length;
             Nfs41WireAssert.True(length == 0, "A COMPOUND refused with NFS4ERR_REQ_TOO_BIG must not write anything; the file holds " + length + " bytes.");
 
-            // RFC 8881 18.46.3: a failed SEQUENCE leaves the slot untouched, so the next request reuses the sequence id.
-            client.SetSlotSequence(0, before);
-            COMPOUND4res next = await client.SendInSessionAsync(
-                cancellationToken,
-                Nfs41WireOps.PutRootFh(),
-                Nfs41WireOps.Lookup("w.bin"),
-                Nfs41WireOps.Write(Nfs41WireOps.Anonymous(), 0UL, new byte[] { 1, 2, 3 }, stable_how4.FILE_SYNC4)).ConfigureAwait(false);
+            // RFC 8881 18.46.3: a failed SEQUENCE leaves the slot untouched, so the next request reuses sequence id 1.
+            COMPOUND4res next = await client.SendAsync(
+                new[]
+                {
+                    Nfs41WireOps.Sequence(sessionId, 0U, 1U, false),
+                    Nfs41WireOps.PutRootFh(),
+                    Nfs41WireOps.Lookup("w.bin"),
+                    Nfs41WireOps.Write(Nfs41WireOps.Anonymous(), 0UL, new byte[] { 1, 2, 3 }, stable_how4.FILE_SYNC4),
+                },
+                cancellationToken).ConfigureAwait(false);
             Nfs41WireAssert.Final(next, nfsstat4.NFS4_OK, "WRITE on the same slot after NFS4ERR_REQ_TOO_BIG");
+
+            COMPOUND4res firstSession = await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutRootFh()).ConfigureAwait(false);
+            Nfs41WireAssert.Final(firstSession, nfsstat4.NFS4_OK, "The client's first session keeps working");
         }
 
         private static async Task ReadDirectoryTooSmallAsync(CancellationToken cancellationToken)
