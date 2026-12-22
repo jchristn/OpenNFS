@@ -7,6 +7,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -48,6 +49,11 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                         dir_attributes = directoryResolution.PostOperationAttributes,
                     },
                 };
+            }
+
+            if (_server.Settings.InstrumentedDirectoryPaging is not null)
+            {
+                return await ReadPageAsync(arguments, directoryResolution, cancellationToken).ConfigureAwait(false);
             }
 
             NfsReadDirectoryResponse directoryResponse =
@@ -159,6 +165,96 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
 
             return CreateSuccessResult(directoryResolution.PostOperationAttributes, currentVerifier, selectedEntries, eof);
+        }
+
+        private async Task<READDIR3res> ReadPageAsync(
+            READDIR3args arguments,
+            Nfs3ObjectResolution directoryResolution,
+            CancellationToken cancellationToken)
+        {
+            // RFC 1813 3.3.16: cookies and the verifier are the host's, passed through unchanged; count bounds the reply.
+            uint maximumCount = arguments.count?.Value?.Value ?? 0U;
+            ulong requestedCookie = Nfs3DirectoryListingSupport.ReadCookie(arguments.cookie);
+            ulong suppliedVerifier = NfsDirectoryPagingSupport.ReadVerifier(
+                Nfs3DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf));
+            NfsReadDirectoryPageResponse page = await NfsDirectoryPagingSupport.ReadPageAsync(
+                _server.Settings.InstrumentedDirectoryPaging!,
+                directoryResolution.Target!.SourcePath,
+                requestedCookie,
+                suppliedVerifier,
+                maximumCount,
+                maximumCount,
+                cancellationToken).ConfigureAwait(false);
+            if (page.Status != NfsReadDirectoryPageStatus.Ok)
+            {
+                return CreateFailure(nfsstat3.NFS3ERR_BAD_COOKIE, directoryResolution);
+            }
+
+            byte[] currentVerifier = NfsDirectoryPagingSupport.WriteVerifier(page.CookieVerifier);
+            int emptyLength = Nfs3DirectoryListingSupport.MeasureReadDirectoryLength(
+                CreateSuccessResult(directoryResolution.PostOperationAttributes, currentVerifier, new List<entry3>(), page.EndOfDirectory));
+            if (maximumCount < emptyLength)
+            {
+                return CreateFailure(nfsstat3.NFS3ERR_TOOSMALL, directoryResolution);
+            }
+
+            List<entry3> selectedEntries = new List<entry3>();
+            long encodedLength = emptyLength;
+            for (int index = 0; index < page.Entries.Count; index++)
+            {
+                NfsDirectoryPageEntry pageEntry = page.Entries[index];
+                NfsFileHandleTarget childTarget = new NfsFileHandleTarget(
+                    directoryResolution.Target.ExportPath,
+                    pageEntry.PathInfo.Path,
+                    pageEntry.PathInfo.Identity);
+                entry3 entry = new entry3
+                {
+                    fileid = Nfs3MetadataResolver.CreateFileId(childTarget),
+                    name = new filename3
+                    {
+                        Value = pageEntry.Name,
+                    },
+                    cookie = new cookie3
+                    {
+                        Value = Nfs3MetadataResolver.CreateUInt64(pageEntry.Cookie),
+                    },
+                };
+
+                long entryLength = Nfs3DirectoryListingSupport.MeasureEntryLength(entry);
+                if (encodedLength + entryLength > maximumCount)
+                {
+                    break;
+                }
+
+                encodedLength += entryLength;
+                selectedEntries.Add(entry);
+            }
+
+            if (selectedEntries.Count == 0 && page.Entries.Count > 0)
+            {
+                return CreateFailure(nfsstat3.NFS3ERR_TOOSMALL, directoryResolution);
+            }
+
+            if (selectedEntries.Count == 0 && !page.EndOfDirectory)
+            {
+                // A page with no entries that is not the end would make the client loop forever.
+                return CreateFailure(nfsstat3.NFS3ERR_SERVERFAULT, directoryResolution);
+            }
+
+            bool eof = page.EndOfDirectory && selectedEntries.Count == page.Entries.Count;
+            return CreateSuccessResult(directoryResolution.PostOperationAttributes, currentVerifier, selectedEntries, eof);
+        }
+
+        private static READDIR3res CreateFailure(nfsstat3 status, Nfs3ObjectResolution directoryResolution)
+        {
+            return new READDIR3res
+            {
+                status = status,
+                resfail = new READDIR3resfail
+                {
+                    dir_attributes = directoryResolution.PostOperationAttributes,
+                },
+            };
         }
 
         protected override void WriteResult(READDIR3res result, XdrWriter writer)

@@ -2990,6 +2990,18 @@ namespace OpenNFS.Protocol.V40.Compound
                         : nfsstat4.NFS4ERR_NOTDIR);
             }
 
+            ulong requestedCookie = Nfs40DirectoryListingSupport.ReadCookie(arguments.cookie);
+            if (requestedCookie == 1UL || requestedCookie == 2UL)
+            {
+                // RFC 7530 16.24.4: cookies 1 and 2 are reserved and never returned, so a client cannot hold one.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
+            }
+
+            if (_server.Settings.InstrumentedDirectoryPaging is not null)
+            {
+                return await ReadDirectoryPageAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+            }
+
             NfsReadDirectoryResponse directoryResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
                     new NfsReadDirectoryRequest(
@@ -3000,11 +3012,19 @@ namespace OpenNFS.Protocol.V40.Compound
             byte[] currentVerifier = Nfs40DirectoryListingSupport.CreateCookieVerifier(
                 refreshedHandle.Target.SourcePath,
                 directoryEntries);
-            ulong requestedCookie = Nfs40DirectoryListingSupport.ReadCookie(arguments.cookie);
             byte[] suppliedVerifier = Nfs40DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf);
 
+            if (requestedCookie != 0UL
+                && !suppliedVerifier.AsSpan().SequenceEqual(currentVerifier))
+            {
+                // RFC 7530 16.24.4: a cookie verifier that no longer matches the directory is NFS4ERR_NOT_SAME.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_NOT_SAME);
+            }
+
+            // Entry i carries cookie i + 3: RFC 7530 16.24.4 reserves 0, 1 and 2. A cookie resumes after its entry.
+            ulong startPosition = requestedCookie == 0UL ? 0UL : requestedCookie - Nfs40DirectoryListingSupport.FirstEntryCookie + 1UL;
             if (!Nfs40DirectoryListingSupport.IsCookieValid(
-                requestedCookie,
+                startPosition,
                 suppliedVerifier,
                 currentVerifier,
                 directoryEntries.Count))
@@ -3016,7 +3036,7 @@ namespace OpenNFS.Protocol.V40.Compound
             READDIR4res emptyResult = CreateReadDirectorySuccessResult(
                 currentVerifier,
                 new List<entry4>(),
-                eof: requestedCookie >= (ulong)directoryEntries.Count);
+                eof: startPosition >= (ulong)directoryEntries.Count);
 
             if (maximumCount < Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(emptyResult))
             {
@@ -3026,7 +3046,7 @@ namespace OpenNFS.Protocol.V40.Compound
             List<entry4> selectedEntries = new List<entry4>();
             bool eof = true;
             bool appendedEntry = false;
-            int startIndex = checked((int)requestedCookie);
+            int startIndex = checked((int)startPosition);
 
             for (int index = startIndex; index < directoryEntries.Count; index++)
             {
@@ -3035,7 +3055,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         refreshedHandle.Target.ExportPath,
                         arguments.attr_request,
                         directoryEntries[index],
-                        (ulong)(index + 1),
+                        (ulong)index + Nfs40DirectoryListingSupport.FirstEntryCookie,
                         cancellationToken).ConfigureAwait(false);
                 selectedEntries.Add(candidateEntry);
 
@@ -3060,7 +3080,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 appendedEntry = true;
             }
 
-            if (requestedCookie >= (ulong)directoryEntries.Count)
+            if (startPosition >= (ulong)directoryEntries.Count)
             {
                 eof = true;
             }
@@ -3077,6 +3097,91 @@ namespace OpenNFS.Protocol.V40.Compound
                     {
                         entries = Nfs40DirectoryListingSupport.BuildEntryList(selectedEntries),
                         eof = eof,
+                    },
+                });
+        }
+
+        private async Task<Nfs40CompoundOperationResult> ReadDirectoryPageAsync(
+            READDIR4args arguments,
+            Nfs40CompoundResolvedHandle directoryHandle,
+            ulong requestedCookie,
+            CancellationToken cancellationToken)
+        {
+            uint maximumCount = arguments.maxcount!.Value;
+            uint directoryCount = arguments.dircount?.Value ?? 0U;
+            ulong suppliedVerifier = NfsDirectoryPagingSupport.ReadVerifier(
+                Nfs40DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf));
+            NfsReadDirectoryPageResponse page = await NfsDirectoryPagingSupport.ReadPageAsync(
+                _server.Settings.InstrumentedDirectoryPaging!,
+                directoryHandle.Target.SourcePath,
+                requestedCookie,
+                suppliedVerifier,
+                directoryCount > 0U ? Math.Min(directoryCount, maximumCount) : maximumCount,
+                maximumCount,
+                cancellationToken).ConfigureAwait(false);
+            if (page.Status == NfsReadDirectoryPageStatus.StaleCookieVerifier)
+            {
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_NOT_SAME);
+            }
+
+            if (page.Status != NfsReadDirectoryPageStatus.Ok)
+            {
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
+            }
+
+            byte[] currentVerifier = NfsDirectoryPagingSupport.WriteVerifier(page.CookieVerifier);
+            int emptyLength = Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(
+                CreateReadDirectorySuccessResult(currentVerifier, new List<entry4>(), page.EndOfDirectory));
+            if (maximumCount < emptyLength)
+            {
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
+            }
+
+            List<entry4> selectedEntries = new List<entry4>();
+            long encodedLength = emptyLength;
+            for (int index = 0; index < page.Entries.Count; index++)
+            {
+                NfsDirectoryPageEntry pageEntry = page.Entries[index];
+                entry4 entry = await CreateDirectoryEntryAsync(
+                    directoryHandle.Target.ExportPath,
+                    arguments.attr_request,
+                    new NfsDirectoryEntryInfo(pageEntry.Name, pageEntry.PathInfo),
+                    pageEntry.Cookie,
+                    cancellationToken).ConfigureAwait(false);
+                long entryLength = Nfs40DirectoryListingSupport.MeasureEntryLength(entry);
+                if (encodedLength + entryLength > maximumCount)
+                {
+                    break;
+                }
+
+                encodedLength += entryLength;
+                selectedEntries.Add(entry);
+            }
+
+            if (selectedEntries.Count == 0 && page.Entries.Count > 0)
+            {
+                // RFC 7530 16.24.4: NFS4ERR_TOOSMALL when not even one entry fits in maxcount.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
+            }
+
+            if (selectedEntries.Count == 0 && !page.EndOfDirectory)
+            {
+                // A page with no entries that is not the end would make the client loop forever.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_SERVERFAULT);
+            }
+
+            return CreateReadDirectoryResult(
+                nfsstat4.NFS4_OK,
+                new READDIR4resok
+                {
+                    cookieverf = new verifier4
+                    {
+                        Value = currentVerifier,
+                    },
+                    reply = new dirlist4
+                    {
+                        entries = Nfs40DirectoryListingSupport.BuildEntryList(selectedEntries),
+                        eof = page.EndOfDirectory && selectedEntries.Count == page.Entries.Count,
                     },
                 });
         }
