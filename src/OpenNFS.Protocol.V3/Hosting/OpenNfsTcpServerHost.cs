@@ -307,11 +307,7 @@ namespace OpenNFS.Protocol.V3.Hosting
 
         private RpcServerConnectionOptions CreateConnectionOptions(string listenerName, OpenNfsListeners listener)
         {
-            return new RpcServerConnectionOptions(
-                listenerName,
-                _settings.Tls,
-                _settings.IsTlsRequired(listener),
-                RpcServerConnectionOptions.CreateDefaultTransportOptions());
+            return _settings.CreateConnectionOptions(listenerName, listener, TimeSpan.Zero, 0);
         }
 
         private async Task AcceptLoopAsync(
@@ -343,7 +339,13 @@ namespace OpenNFS.Protocol.V3.Hosting
                         break;
                     }
 
-                    throw;
+                    // A failed accept (out of descriptors, a reset before the accept completed) must not end the listener.
+                    if (!await RpcAcceptLoopSupport.DelayAfterAcceptFailureAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 Task connectionTask = RpcTcpServerConnection.RunAsync(

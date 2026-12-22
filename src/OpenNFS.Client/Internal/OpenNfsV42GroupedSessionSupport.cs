@@ -46,7 +46,21 @@ namespace OpenNFS.Client.Internal
             ArgumentNullException.ThrowIfNull(decodeReply);
             ThrowIfDisposed();
 
-            SessionState state = await EnsureSessionAsync(cancellationToken).ConfigureAwait(false);
+            SessionState state;
+            try
+            {
+                state = await EnsureSessionAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is not OpenNfsClientException)
+            {
+                // Session setup (connect, EXCHANGE_ID, CREATE_SESSION) fails with the same client exception types as the
+                // sequenced call itself, not with raw transport or decoding exceptions.
+                throw OpenNfsClientExecutionEngine.TranslateExecutionException(operationName, exception);
+            }
             OpenNfsV41SequenceLease lease = state.SlotTable.AcquireLease();
             bool advanceSequence = false;
             bool invalidateSession = false;

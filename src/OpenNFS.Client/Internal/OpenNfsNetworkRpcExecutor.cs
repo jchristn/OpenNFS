@@ -29,8 +29,13 @@ namespace OpenNFS.Client.Internal
         }
 
         internal OpenNfsNetworkRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout, RpcTlsClientOptions? tls)
+            : this(maxConnectionsPerEndpoint, idleConnectionTimeout, tls, OpenNfsClientSettings.DefaultMaximumReplyRecordLength)
         {
-            _tcpRpcExecutor = new OpenNfsTcpRpcExecutor(maxConnectionsPerEndpoint, idleConnectionTimeout, tls);
+        }
+
+        internal OpenNfsNetworkRpcExecutor(int maxConnectionsPerEndpoint, TimeSpan idleConnectionTimeout, RpcTlsClientOptions? tls, int maximumReplyRecordLength)
+        {
+            _tcpRpcExecutor = new OpenNfsTcpRpcExecutor(maxConnectionsPerEndpoint, idleConnectionTimeout, tls, maximumReplyRecordLength);
             _tlsEnabled = tls is not null;
         }
 

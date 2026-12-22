@@ -35,7 +35,6 @@ namespace OpenNFS.Server.Internal.V41
         /// <summary>The default implementation name reported in EXCHANGE_ID eir_server_impl_id.</summary>
         public const string DefaultImplementationName = "OpenNFS NFSv4.1 server";
 
-        private static readonly TimeSpan _WriteTimeout = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan _MinimumIdleTimeout = TimeSpan.FromMinutes(5);
 
         private readonly Task _AcceptLoopTask;
@@ -51,14 +50,12 @@ namespace OpenNFS.Server.Internal.V41
         {
             _Listener = listener;
             _Service = service;
-            _ConnectionOptions = new RpcServerConnectionOptions(
+            Nfs41ServerOptions options = service.Services.Options;
+            _ConnectionOptions = settings.CreateConnectionOptions(
                 OpenNfsTelemetryNames.ListenerNfs41,
-                settings.Tls,
-                settings.IsTlsRequired(OpenNfsListeners.Nfs41),
-                new RpcTransportOptions(
-                    timeouts: new RpcTransportTimeouts(
-                        readTimeout: ComputeIdleTimeout(service.Services.Options),
-                        writeTimeout: _WriteTimeout)));
+                OpenNfsListeners.Nfs41,
+                ComputeIdleTimeout(options),
+                (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, (long)Math.Max(options.MaximumReadSize, options.MaximumWriteSize) + RpcServerLimits.RecordOverheadAllowance));
             _AcceptLoopTask = AcceptLoopAsync(_CancellationTokenSource.Token);
             _LeaseLoopTask = RunLeaseLoopAsync(service, _CancellationTokenSource.Token);
         }
@@ -327,7 +324,13 @@ namespace OpenNFS.Server.Internal.V41
                         break;
                     }
 
-                    throw;
+                    // A failed accept (out of descriptors, a reset before the accept completed) must not end the listener.
+                    if (!await RpcAcceptLoopSupport.DelayAfterAcceptFailureAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 Task connectionTask = HandleConnectionAsync(client, cancellationToken);
