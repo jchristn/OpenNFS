@@ -1,6 +1,7 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
+    using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
 
     /// <summary>
@@ -111,9 +112,6 @@ namespace OpenNFS.Server.Internal.V41
                 case nfs_opnum4.OP_FREE_STATEID:
                     return FreeStateId(arguments.opfree_stateid, environment);
 
-                case nfs_opnum4.OP_RECLAIM_COMPLETE:
-                    return ReclaimComplete(arguments.opreclaim_complete, environment);
-
                 default:
                     return Nfs41ResultFactory.CreateIllegal();
             }
@@ -181,8 +179,14 @@ namespace OpenNFS.Server.Internal.V41
             return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_FREE_STATEID, status);
         }
 
-        private nfs_resop4 ReclaimComplete(RECLAIM_COMPLETE4args? arguments, Nfs41CompoundEnvironment environment)
+        /// <summary>
+        /// RECLAIM_COMPLETE (RFC 8881 18.51): the client has reclaimed everything it will reclaim. A second one is
+        /// NFS4ERR_COMPLETE_ALREADY; the first also completes the client's reclaim in the shared state store, which ends
+        /// the cluster grace period early once no client has reclaim records left (RFC 8881 8.4.2).
+        /// </summary>
+        internal async Task<nfs_resop4> ReclaimCompleteAsync(RECLAIM_COMPLETE4args? arguments, Nfs41CompoundEnvironment environment)
         {
+            ArgumentNullException.ThrowIfNull(environment);
             if (arguments is null)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_RECLAIM_COMPLETE, nfsstat4.NFS4ERR_BADXDR);
@@ -197,6 +201,11 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             nfsstat4 status = _Services.State.ReclaimComplete(environment.Client!);
+            if (status == nfsstat4.NFS4_OK)
+            {
+                await _Services.State.CompleteReclaimInStoreAsync(environment.Client!, environment.CancellationToken).ConfigureAwait(false);
+            }
+
             return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_RECLAIM_COMPLETE, status);
         }
     }

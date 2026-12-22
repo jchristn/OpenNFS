@@ -35,7 +35,8 @@ namespace OpenNFS.Server.Internal.V41
         /// <summary>The default implementation name reported in EXCHANGE_ID eir_server_impl_id.</summary>
         public const string DefaultImplementationName = "OpenNFS NFSv4.1 server";
 
-        private static readonly TimeSpan _ConnectionTimeout = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan _WriteTimeout = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan _MinimumIdleTimeout = TimeSpan.FromMinutes(5);
 
         private readonly Task _AcceptLoopTask;
         private readonly Task _LeaseLoopTask;
@@ -44,7 +45,7 @@ namespace OpenNFS.Server.Internal.V41
         private readonly TcpListener _Listener;
         private readonly Nfs41CompoundService _Service;
         private readonly object _SyncRoot = new object();
-        private long _ConnectionCounter;
+        private readonly RpcServerConnectionOptions _ConnectionOptions;
 
         private OpenNfsTcpNfs41ServerHost(OpenNfsServerSettings settings, TcpListener listener, Nfs41CompoundService service)
         {

@@ -11,6 +11,7 @@ namespace Test.Shared.Infrastructure
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.FileHandles;
     using OpenNFS.Server.Internal.V41;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// In-process server-owned NFSv4.1 host (RFC 8881) over a temporary directory served by LocalNfsFileSystem,
@@ -71,6 +72,24 @@ namespace Test.Shared.Infrastructure
                 .Build();
             string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.Nfs41Wire", Guid.NewGuid().ToString("N"));
             return StartCore(server, TimeSpan.FromSeconds(90), TimeSpan.Zero, rootDirectory, rootDirectory);
+        }
+
+        /// <summary>
+        /// Starts the host over a caller-supplied file system exported at "/" with explicit state settings, as one instance
+        /// of a cluster that shares a state store (docs/clustering.md).
+        /// </summary>
+        internal static Nfs41WireTestServer Start(INfsFileSystem fileSystem, string exportSourceIdentifier, NfsStateSettings stateSettings, TimeSpan leaseTime)
+        {
+            ArgumentNullException.ThrowIfNull(fileSystem);
+            ArgumentNullException.ThrowIfNull(stateSettings);
+            OpenNfsServer server = new OpenNfsServerBuilder()
+                .WithServerName("opennfs-nfs41-wire")
+                .UseFileSystem(fileSystem)
+                .AddExport("/", exportSourceIdentifier)
+                .UseStateSettings(stateSettings)
+                .Build();
+            string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.Nfs41Wire", Guid.NewGuid().ToString("N"));
+            return StartCore(server, leaseTime, TimeSpan.Zero, rootDirectory, rootDirectory);
         }
 
         private static Nfs41WireTestServer StartCore(OpenNfsServer server, TimeSpan leaseTime, TimeSpan gracePeriod, string rootDirectory, string exportDirectory)

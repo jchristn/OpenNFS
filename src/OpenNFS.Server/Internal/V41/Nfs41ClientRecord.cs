@@ -57,6 +57,12 @@ namespace OpenNFS.Server.Internal.V41
         /// <summary>Pending SEQ4_STATUS revocation bits, cleared by FREE_STATEID of the revoked stateids.</summary>
         internal uint RevocationFlags { get; set; }
 
+        /// <summary>Gets or sets the client's key in the shared state store; set when the client ID is confirmed.</summary>
+        internal string? StoreKey { get; set; }
+
+        /// <summary>Gets or sets the lease expiry last written to the shared state store, or null before the first write.</summary>
+        internal DateTimeOffset? StoreExpiresUtc { get; set; }
+
         internal Dictionary<string, Nfs41SessionRecord> Sessions { get; } = new Dictionary<string, Nfs41SessionRecord>(StringComparer.Ordinal);
 
         internal Dictionary<string, Nfs41OpenOwnerRecord> OpenOwners { get; } = new Dictionary<string, Nfs41OpenOwnerRecord>(StringComparer.Ordinal);

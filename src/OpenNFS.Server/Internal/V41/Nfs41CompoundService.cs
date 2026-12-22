@@ -111,8 +111,29 @@ namespace OpenNFS.Server.Internal.V41
         internal async Task SweepLeasesAsync(CancellationToken cancellationToken)
         {
             IReadOnlyList<Nfs41HostLockRelease> releases = _Executor.Services.State.ExpireLeases();
+            await FlushStoreAsync(cancellationToken).ConfigureAwait(false);
             await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
+            releases = _Executor.Services.State.DrainHostReleases();
+            if (releases.Count > 0)
+            {
+                // Clients whose lease in the shared state store ended were removed by the flush.
+                await _Executor.Locks.ReleaseHostLocksAsync(releases, cancellationToken).ConfigureAwait(false);
+            }
+
             await _Executor.Services.RetainedObjects.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task FlushStoreAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await _Executor.Services.State.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+                // A failed write to the shared state store must not fail the reply already produced; the next flush
+                // renews the client records, and removals are idempotent.
+            }
         }
 
         internal void ConnectionClosed(string connectionId)
@@ -159,6 +180,7 @@ namespace OpenNFS.Server.Internal.V41
 
         private async Task ReleaseHostLocksAsync(CancellationToken cancellationToken)
         {
+            await FlushStoreAsync(cancellationToken).ConfigureAwait(false);
             IReadOnlyList<Nfs41HostLockRelease> releases = _Executor.Services.State.DrainHostReleases();
             if (releases.Count > 0)
             {

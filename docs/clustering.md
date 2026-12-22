@@ -47,7 +47,7 @@ Shared through the store:
 
 - Client records (`NfsStateClient`): client key, client identity (for NFSv4.0, `nfs4.0:` plus the hex of the `nfs_client_id4` id string), the owning instance, the protocol, and the lease expiry (`ExpiresUtc`).
 - Opens with their share access and deny bits (`NfsStateOpen`).
-- Byte-range locks (`NfsStateLock`) from NLM, NFSv4.0, and NFSv4.1 (the latter through the host lock path, see below), and NFSv4.0 lock owners (`UpsertLockOwnerAsync`), used for reclaim checks.
+- Byte-range locks (`NfsStateLock`) from NLM, NFSv4.0, and NFSv4.1 (the latter through the host lock path, see below), and NFSv4.0 and NFSv4.1 lock owners (`UpsertLockOwnerAsync`), used for reclaim checks.
 - Delegations (`NfsStateDelegation`) and recall requests.
 - Reclaim records: what each client held when its instance entered grace.
 - The grace period (`NfsGracePeriod`).
@@ -108,9 +108,20 @@ Outside a grace period a reclaim gets `NFS4ERR_NO_GRACE`.
 
 A client whose instance died reconnects through the load balancer to a surviving instance, sends `SETCLIENTID` with the same client id string, and reclaims there. The grace period ends at `EndsUtc`, or earlier when the host calls `EndGraceAsync`, or `CompleteClientReclaimAsync(identity, endGraceWhenAllComplete: true)` once every client with reclaim records is done (for NFSv4.0, the client's `RECLAIM_COMPLETE` equivalent is the host's decision; NFSv4.0 has no such operation).
 
-## NFSv4.1 and later
+## NFSv4.1
 
-NFSv4.1 byte-range locks already go through the same host lock path and so are arbitrated by the store. NFSv4.1 open state, `RECLAIM_COMPLETE` (RFC 8881 section 18.51), and the grace rules of RFC 8881 sections 8.4.2 and 8.4.3 are not yet wired to the store; the coordinator and store API are protocol neutral so that this can be added without changing them.
+NFSv4.1 (RFC 8881) shares the same state through the store:
+
+- Client records: written when `CREATE_SESSION` confirms the client ID, with the identity `nfs4.1:` plus the hex of `co_ownerid` and the protocol `nfs4.1`; renewed like NFSv4.0 leases (SEQUENCE renews the local lease) and removed on `DESTROY_CLIENTID`, on replacement by a new incarnation, and on lease expiry. The store client key is the instance id, `|`, and the host lock owner's caller name (`nfs41:` plus the client ID in hex), so byte-range locks that the host lock path records belong to the same client.
+- Opens and share reservations: an `OPEN` is checked and recorded with `TryAddOpenAsync` (an upgrade by the same open owner re-records the same open key with the combined bits); a conflict with another instance is `NFS4ERR_SHARE_DENIED`, `NFS4ERR_DELAY` for a delegation conflict, or `NFS4ERR_RECLAIM_CONFLICT` for a reclaim, and the local open is undone. `OPEN_DOWNGRADE` updates the record and `CLOSE` removes it. Files are keyed with `NfsStateFileKeys.Create`, by the opaque identity for hosts that implement `INfsObjectIdentity`.
+- Lock owners: recorded when a `LOCK` is granted, for reclaim checks.
+- Grace: the grace period is read from the store (`GetGracePeriodAsync`) before every `OPEN`, `LOCK`, `LOCKT`, and `RECLAIM_COMPLETE`. During grace non-reclaim `OPEN`, `LOCK`, and `LOCKT` get `NFS4ERR_GRACE` (RFC 8881 section 8.4.2).
+- Reclaims (`OPEN` with `CLAIM_PREVIOUS`, `LOCK` with `reclaim`): accepted during grace, before the client's `RECLAIM_COMPLETE`, only for state the store's reclaim records say the client held (`NFS4ERR_RECLAIM_BAD` otherwise); outside grace or after `RECLAIM_COMPLETE` they get `NFS4ERR_NO_GRACE` (RFC 8881 sections 8.4.3 and 18.51.3).
+- `RECLAIM_COMPLETE` (RFC 8881 section 18.51): completes the client's reclaim in the store (`CompleteReclaimAsync`), and when no client has reclaim records left it ends the cluster grace period, as `NfsClusterGraceCoordinator.CompleteClientReclaimAsync(identity, endGraceWhenAllComplete: true)` does.
+
+NFSv4.1 client IDs, stateids, and session IDs begin with a random 32-bit epoch, so they are unique across the instances of a cluster. Sessions, slots and their reply caches, and stateid sequence numbers stay per instance: a client that moves to another instance creates a new session there.
+
+The NFSv4.1 lease and the optional local grace period at start (`OpenNfsServerApplicationOptions.Nfs41LeaseTimeSeconds` and `Nfs41GracePeriodSeconds`) are per instance; a cluster grace period begun through the coordinator applies to NFSv4.1 on every instance.
 
 ## Limitations
 

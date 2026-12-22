@@ -1,6 +1,7 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// A filehandle resolved against its export, with the path information observed when it was resolved.
@@ -55,6 +56,14 @@ namespace OpenNFS.Server.Internal.V41
         internal string FileKey => OpaqueIdentity
             ? NfsObjectIdentitySupport.BuildStateKey(NfsObjectIdentitySupport.ResolveIdentity(Target, PathInfo))
             : Target.ExportPath + "\n" + Target.SourcePath;
+
+        /// <summary>
+        /// Gets the key of this object in the shared state store (docs/clustering.md): the stable identity for hosts with
+        /// opaque identity, otherwise the export path and the source path.
+        /// </summary>
+        internal string StoreFileKey => OpaqueIdentity
+            ? NfsStateFileKeys.Create(Identity)
+            : NfsStateFileKeys.Create(Target.ExportPath, Target.SourcePath);
 
         internal NfsFileHandleIdentity Identity => NfsObjectIdentitySupport.ResolveIdentity(Target, PathInfo);
 

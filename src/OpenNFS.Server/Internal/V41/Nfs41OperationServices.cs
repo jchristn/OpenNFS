@@ -1,7 +1,6 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
-    using System.Security.Cryptography;
 
     /// <summary>
     /// The per-server collaborators every NFSv4.1 operation handler shares.
@@ -14,18 +13,17 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(options);
             Options = options;
             Host = new Nfs41HostGateway(server);
-            State = new Nfs41StateManager(options.StateOptions, utcNow);
+            State = new Nfs41StateManager(options.StateOptions, server.Settings.State, utcNow);
             Handles = new Nfs41HandleResolver(Host);
             RetainedObjects = new Nfs41RetainedObjectTable(Host, State);
             AttributeOptions = new Nfs41AttributeOptions(
                 (uint)Math.Max(1.0, Math.Ceiling(options.StateOptions.LeaseTime.TotalSeconds)),
                 options.MaximumReadSize,
                 options.MaximumWriteSize);
-
-            // RFC 8881 18.32.3: the write verifier changes only when the server instance restarts.
-            WriteVerifier = new byte[8];
-            RandomNumberGenerator.Fill(WriteVerifier);
+            _Server = server;
         }
+
+        private readonly OpenNfsServer _Server;
 
         internal Nfs41ServerOptions Options { get; }
 
@@ -39,6 +37,10 @@ namespace OpenNFS.Server.Internal.V41
 
         internal Nfs41AttributeOptions AttributeOptions { get; }
 
-        internal byte[] WriteVerifier { get; }
+        /// <summary>
+        /// Gets the write verifier for WRITE and COMMIT (RFC 8881 18.32.3 and 18.3.3): the server-wide value shared with
+        /// NFSv3 and NFSv4.0, which the host can supply and which changes only when the server instance restarts.
+        /// </summary>
+        internal byte[] WriteVerifier => _Server.Settings.GetWriteVerifierBytes();
     }
 }

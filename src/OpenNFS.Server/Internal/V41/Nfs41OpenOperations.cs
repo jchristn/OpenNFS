@@ -7,6 +7,7 @@ namespace OpenNFS.Server.Internal.V41
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// OPEN, CLOSE, OPEN_DOWNGRADE and DELEGRETURN (RFC 8881 Sections 18.16, 18.2, 18.18 and 18.6).
@@ -138,7 +139,10 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_RECLAIM_BAD);
             }
 
-            nfsstat4 graceStatus = _Services.State.CheckLockingAllowed(client, reclaim, target.Existing?.FileKey);
+            await _Services.State.RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
+            nfsstat4 graceStatus = reclaim
+                ? await _Services.State.CheckReclaimAsync(client, true, owner, target.Existing, access, deny, cancellationToken).ConfigureAwait(false)
+                : _Services.State.CheckLockingAllowed(client);
             if (graceStatus != nfsstat4.NFS4_OK)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, graceStatus);
@@ -177,10 +181,22 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, typeStatus);
             }
 
-            nfsstat4 commitStatus = _Services.State.CommitOpen(client, owner, file, access, deny, out stateid4? stateId);
-            if (commitStatus != nfsstat4.NFS4_OK || stateId is null)
+            nfsstat4 commitStatus = _Services.State.CommitOpen(client, owner, file, access, deny, out stateid4? stateId, out Nfs41OpenCommit? commit);
+            if (commitStatus != nfsstat4.NFS4_OK || stateId is null || commit is null)
             {
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, commitStatus);
+                // RFC 8881 8.4.3: a reclaim that conflicts with state already granted is NFS4ERR_RECLAIM_CONFLICT.
+                nfsstat4 openStatus = reclaim && commitStatus == nfsstat4.NFS4ERR_SHARE_DENIED ? nfsstat4.NFS4ERR_RECLAIM_CONFLICT : commitStatus;
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, openStatus);
+            }
+
+            // The share reservation must also hold against the opens of other instances that share the state store.
+            NfsStateConflictKind storeConflict = await _Services.State.PublishOpenAsync(commit, cancellationToken).ConfigureAwait(false);
+            if (storeConflict != NfsStateConflictKind.None)
+            {
+                nfsstat4 conflictStatus = reclaim
+                    ? nfsstat4.NFS4ERR_RECLAIM_CONFLICT
+                    : storeConflict == NfsStateConflictKind.Delegation ? nfsstat4.NFS4ERR_DELAY : nfsstat4.NFS4ERR_SHARE_DENIED;
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, conflictStatus);
             }
 
             await _Services.RetainedObjects.RetainAsync(file, cancellationToken).ConfigureAwait(false);

@@ -5,13 +5,18 @@ namespace OpenNFS.Server.Internal.V41
     using System.Collections.Generic;
     using System.Security.Cryptography;
     using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Protocol.V41.Sessions;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// The NFSv4.1 client, session and locking state model (RFC 8881 Sections 2.10, 8, 9 and 18.33 to 18.51).
     /// Every public transition takes the single state gate, so the manager is safe to call from concurrent
-    /// COMPOUNDs; it never calls into the host.
+    /// COMPOUNDs; it never calls into the host. Client records, opens with their share reservations, lock owners,
+    /// reclaim records and the grace period are shared with other instances through the state store
+    /// (<see cref="Nfs41StateStoreBridge"/>, docs/clustering.md).
     /// </summary>
     internal sealed class Nfs41StateManager
     {
@@ -42,14 +47,28 @@ namespace OpenNFS.Server.Internal.V41
         private ulong _NextStateCounter;
         private ulong _NextSessionCounter;
         private DateTimeOffset? _GraceEndsUtc;
+        private readonly Nfs41StateStoreBridge _Bridge;
+        private readonly SemaphoreSlim _FlushGate = new SemaphoreSlim(1, 1);
+        private DateTimeOffset _LastStoreRenewScanUtc = DateTimeOffset.MinValue;
+        private DateTimeOffset _LastStoreExpirySweepUtc = DateTimeOffset.MinValue;
 
-        internal Nfs41StateManager(Nfs41StateOptions options, Func<DateTimeOffset>? utcNow)
+        internal Nfs41StateManager(Nfs41StateOptions options, NfsStateSettings stateSettings, Func<DateTimeOffset>? utcNow)
         {
             ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(stateSettings);
             _Options = options;
             _UtcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
-            uint epoch = (uint)(_UtcNow().ToUnixTimeSeconds() & 0xFFFFFFFFL);
-            _BootEpoch = epoch == 0U ? 1U : epoch;
+            _Bridge = new Nfs41StateStoreBridge(stateSettings, options.LeaseTime);
+
+            // Client IDs, stateids and session IDs start with a random non-zero epoch, so they are unique across instances
+            // that share a state store and across restarts (RFC 8881 2.4 and 8.2.2), as NFSv4.0 client IDs are.
+            uint epoch = 0U;
+            while (epoch == 0U)
+            {
+                epoch = BinaryPrimitives.ReadUInt32BigEndian(RandomNumberGenerator.GetBytes(4));
+            }
+
+            _BootEpoch = epoch;
             if (options.GracePeriod > TimeSpan.Zero)
             {
                 _GraceEndsUtc = _UtcNow() + options.GracePeriod;
@@ -59,6 +78,8 @@ namespace OpenNFS.Server.Internal.V41
         internal Nfs41StateOptions Options => _Options;
 
         internal uint BootEpoch => _BootEpoch;
+
+        internal Nfs41StateStoreBridge Store => _Bridge;
 
         internal int ClientCount
         {
@@ -871,30 +892,15 @@ namespace OpenNFS.Server.Internal.V41
         // ---------------------------------------------------------------- OPEN, CLOSE, OPEN_DOWNGRADE (RFC 8881 18.16, 18.2, 18.18)
 
         /// <summary>
-        /// Checks the grace-period and RECLAIM_COMPLETE rules for an OPEN or LOCK (RFC 8881 8.4.2, 18.51.3).
+        /// Checks the grace-period and RECLAIM_COMPLETE rules for a non-reclaim OPEN or LOCK (RFC 8881 8.4.2, 18.51.3);
+        /// reclaims are decided by <see cref="CheckReclaimAsync"/>.
         /// </summary>
-        internal nfsstat4 CheckLockingAllowed(Nfs41ClientRecord client, bool reclaim, string? fileKey)
+        internal nfsstat4 CheckLockingAllowed(Nfs41ClientRecord client)
         {
+            ArgumentNullException.ThrowIfNull(client);
             lock (_Gate)
             {
-                bool grace = IsGraceActiveUnlocked(_UtcNow());
-                if (reclaim)
-                {
-                    if (!grace || client.ReclaimComplete || !client.MayReclaim)
-                    {
-                        return nfsstat4.NFS4ERR_NO_GRACE;
-                    }
-
-                    if (fileKey is not null
-                        && (!_ReclaimableFilesByOwner.TryGetValue(client.OwnerKey, out HashSet<string>? files) || !files.Contains(fileKey)))
-                    {
-                        return nfsstat4.NFS4ERR_RECLAIM_BAD;
-                    }
-
-                    return nfsstat4.NFS4_OK;
-                }
-
-                if (grace || !client.ReclaimComplete)
+                if (IsGraceActiveUnlocked(_UtcNow()) || !client.ReclaimComplete)
                 {
                     return nfsstat4.NFS4ERR_GRACE;
                 }
@@ -917,12 +923,14 @@ namespace OpenNFS.Server.Internal.V41
             Nfs41ResolvedHandle handle,
             uint access,
             uint deny,
-            out stateid4? stateId)
+            out stateid4? stateId,
+            out Nfs41OpenCommit? commit)
         {
             ArgumentNullException.ThrowIfNull(client);
             ArgumentNullException.ThrowIfNull(owner);
             ArgumentNullException.ThrowIfNull(handle);
             stateId = null;
+            commit = null;
             string fileKey = handle.FileKey;
             lock (_Gate)
             {
@@ -947,6 +955,7 @@ namespace OpenNFS.Server.Internal.V41
                 Nfs41OpenStateRecord? existing = FindOpenUnlocked(fileKey, openOwner);
                 if (existing is not null)
                 {
+                    commit = new Nfs41OpenCommit(existing, false, existing.ShareAccess, existing.ShareDeny, existing.AccessHistory, existing.DenyHistory, existing.SequenceId, existing.Handle);
                     existing.ShareAccess |= access;
                     existing.ShareDeny |= deny;
                     existing.AccessHistory |= 1U << (int)access;
@@ -967,6 +976,7 @@ namespace OpenNFS.Server.Internal.V41
                 client.States[created.OtherKey] = created;
                 GetOrCreate(_OpensByFile, fileKey).Add(created);
                 stateId = created.ToStateId();
+                commit = new Nfs41OpenCommit(created, true, 0U, 0U, 0U, 0U, created.SequenceId, handle);
                 return nfsstat4.NFS4_OK;
             }
         }
@@ -1016,6 +1026,12 @@ namespace OpenNFS.Server.Internal.V41
                 open.DenyHistory |= 1U << (int)deny;
                 open.IncrementSequence();
                 stateId = open.ToStateId();
+                if (open.Client.StoreKey is not null)
+                {
+                    string openKey = _Bridge.CreateOpenKey(open.OtherKey);
+                    _Bridge.Enqueue(token => _Bridge.Store.UpdateOpenAsync(openKey, access, deny, token));
+                }
+
                 return nfsstat4.NFS4_OK;
             }
         }
@@ -1088,6 +1104,7 @@ namespace OpenNFS.Server.Internal.V41
                 previousLocks = new List<Nfs41ByteRangeLock>(target.Locks);
                 ApplyLock(target.Locks, offset, end, exclusive);
                 grantedState = target;
+                EnqueueLockOwnerUpsertUnlocked(target);
                 return new Nfs41LockOutcome(nfsstat4.NFS4_OK, target.ToStateId(), null);
             }
         }
@@ -1210,6 +1227,357 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 return nfsstat4.NFS4_OK;
+            }
+        }
+
+        // ---------------------------------------------------------------- shared state store (docs/clustering.md)
+
+        /// <summary>
+        /// Refreshes the cached cluster grace period from the state store; called before every grace decision
+        /// (OPEN, LOCK, LOCKT, RECLAIM_COMPLETE), so a grace period begun through another instance applies here at once.
+        /// </summary>
+        internal Task RefreshGraceAsync(CancellationToken cancellationToken)
+        {
+            return _Bridge.RefreshGraceAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Decides whether a reclaim (OPEN with CLAIM_PREVIOUS or LOCK with reclaim set) is allowed: outside a grace
+        /// period, or after the client's RECLAIM_COMPLETE, it is NFS4ERR_NO_GRACE (RFC 8881 8.4.3 and 18.51.3); during
+        /// grace it must match state the client held before the restart, from this instance's own restart record or from
+        /// the store's reclaim records, or it is NFS4ERR_RECLAIM_BAD (RFC 8881 8.4.3).
+        /// </summary>
+        internal async Task<nfsstat4> CheckReclaimAsync(
+            Nfs41ClientRecord client,
+            bool open,
+            byte[] owner,
+            Nfs41ResolvedHandle? file,
+            uint access,
+            uint deny,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            ArgumentNullException.ThrowIfNull(owner);
+            string identity;
+            lock (_Gate)
+            {
+                if (!IsGraceActiveUnlocked(_UtcNow()) || client.ReclaimComplete)
+                {
+                    return nfsstat4.NFS4ERR_NO_GRACE;
+                }
+
+                if (file is null)
+                {
+                    return client.MayReclaim ? nfsstat4.NFS4_OK : nfsstat4.NFS4ERR_RECLAIM_BAD;
+                }
+
+                if (client.MayReclaim
+                    && _ReclaimableFilesByOwner.TryGetValue(client.OwnerKey, out HashSet<string>? files)
+                    && files.Contains(file.FileKey))
+                {
+                    return nfsstat4.NFS4_OK;
+                }
+
+                identity = Nfs41StateStoreBridge.CreateIdentity(client);
+            }
+
+            string ownerKey = Convert.ToHexString(owner);
+            bool reclaimable = open
+                ? await _Bridge.Store.HasReclaimableOpenAsync(identity, ownerKey, file.StoreFileKey, access, deny, cancellationToken).ConfigureAwait(false)
+                : await _Bridge.Store.HasReclaimableLockAsync(identity, ownerKey, file.StoreFileKey, cancellationToken).ConfigureAwait(false);
+            return reclaimable ? nfsstat4.NFS4_OK : nfsstat4.NFS4ERR_RECLAIM_BAD;
+        }
+
+        /// <summary>
+        /// Records a committed OPEN in the state store, which checks it against the share reservations other instances
+        /// hold and records it in one atomic step (TryAddOpenAsync). On a conflict the local OPEN is undone and the
+        /// conflict is returned.
+        /// </summary>
+        internal async Task<NfsStateConflictKind> PublishOpenAsync(Nfs41OpenCommit commit, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(commit);
+            Nfs41OpenStateRecord record = commit.Record;
+            Nfs41ClientRecord client = record.Client;
+            DateTimeOffset now = _UtcNow();
+            NfsStateOpen open;
+            lock (_Gate)
+            {
+                if (client.StoreKey is null)
+                {
+                    return NfsStateConflictKind.None;
+                }
+
+                open = new NfsStateOpen(
+                    _Bridge.CreateOpenKey(record.OtherKey),
+                    record.Handle.StoreFileKey,
+                    client.StoreKey,
+                    record.Owner.Key,
+                    _Bridge.InstanceId,
+                    record.ShareAccess,
+                    record.ShareDeny);
+            }
+
+            NfsStateOpenResult result;
+            try
+            {
+                await EnsureClientRegisteredAsync(client, cancellationToken).ConfigureAwait(false);
+                result = await _Bridge.Store.TryAddOpenAsync(open, NfsStateConflictScope.OtherInstances, now, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                WithdrawOpen(commit);
+                throw;
+            }
+
+            if (!result.Succeeded)
+            {
+                WithdrawOpen(commit);
+                return result.ConflictKind;
+            }
+
+            lock (_Gate)
+            {
+                bool stillTracked = _ClientsById.ContainsKey(client.ClientId)
+                    && client.States.TryGetValue(record.OtherKey, out Nfs41StateRecord? current)
+                    && ReferenceEquals(current, record);
+                if (!stillTracked)
+                {
+                    // A CLOSE or a lease expiry ran while the store was being written: take the open out again.
+                    string openKey = open.OpenKey;
+                    _Bridge.Enqueue(token => _Bridge.Store.RemoveOpenAsync(openKey, token));
+                }
+            }
+
+            return NfsStateConflictKind.None;
+        }
+
+        /// <summary>
+        /// Completes the client's reclaim in the state store (RFC 8881 18.51.3): its reclaim records are discarded, and when
+        /// no client has reclaim records left the cluster grace period ends early (RFC 8881 8.4.2, the semantics of
+        /// <see cref="NfsClusterGraceCoordinator.CompleteClientReclaimAsync"/> with endGraceWhenAllComplete).
+        /// </summary>
+        internal async Task CompleteReclaimInStoreAsync(Nfs41ClientRecord client, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            string identity = Nfs41StateStoreBridge.CreateIdentity(client);
+            int remaining = await _Bridge.Store.CompleteReclaimAsync(identity, cancellationToken).ConfigureAwait(false);
+            if (remaining != 0)
+            {
+                return;
+            }
+
+            NfsGracePeriod? grace = await _Bridge.Store.GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
+            if (grace is not null && grace.IsActive(_UtcNow()))
+            {
+                _ = await _Bridge.Store.EndGraceAsync(grace.Generation, cancellationToken).ConfigureAwait(false);
+                _Bridge.ClearGrace(grace.Generation);
+            }
+        }
+
+        /// <summary>
+        /// Runs the queued store writes, renews this instance's client leases in the store, and removes clients whose store
+        /// lease ended (dropping their local state too, so host locks are released and retained objects let go).
+        /// Called after each COMPOUND and by the lease sweep.
+        /// </summary>
+        internal async Task FlushStoreAsync(CancellationToken cancellationToken)
+        {
+            await _FlushGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                Exception? firstFailure = null;
+                while (true)
+                {
+                    Func<CancellationToken, Task>[] work = _Bridge.DrainWork();
+                    if (work.Length == 0)
+                    {
+                        break;
+                    }
+
+                    for (int index = 0; index < work.Length; index++)
+                    {
+                        try
+                        {
+                            await work[index](cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (exception is not OperationCanceledException)
+                        {
+                            firstFailure ??= exception;
+                        }
+                    }
+                }
+
+                await RenewStoreLeasesAsync(cancellationToken).ConfigureAwait(false);
+                await SweepExpiredStoreClientsAsync(cancellationToken).ConfigureAwait(false);
+                if (firstFailure is not null)
+                {
+                    throw new InvalidOperationException("A write to the NFSv4.1 state store failed.", firstFailure);
+                }
+            }
+            finally
+            {
+                _FlushGate.Release();
+            }
+        }
+
+        private void WithdrawOpen(Nfs41OpenCommit commit)
+        {
+            lock (_Gate)
+            {
+                Nfs41OpenStateRecord record = commit.Record;
+                if (!record.Client.States.TryGetValue(record.OtherKey, out Nfs41StateRecord? current) || !ReferenceEquals(current, record))
+                {
+                    return;
+                }
+
+                if (commit.IsNew)
+                {
+                    RemoveOpenUnlocked(record, releaseHostLocks: false);
+                    return;
+                }
+
+                record.ShareAccess = commit.PreviousAccess;
+                record.ShareDeny = commit.PreviousDeny;
+                record.AccessHistory = commit.PreviousAccessHistory;
+                record.DenyHistory = commit.PreviousDenyHistory;
+                record.RestoreSequence(commit.PreviousSequenceId);
+                record.Handle = commit.PreviousHandle;
+            }
+        }
+
+        private void EnqueueClientRegistrationUnlocked(Nfs41ClientRecord client)
+        {
+            _Bridge.Enqueue(token => EnsureClientRegisteredAsync(client, token));
+        }
+
+        private void EnqueueLockOwnerUpsertUnlocked(Nfs41LockStateRecord lockState)
+        {
+            Nfs41ClientRecord client = lockState.Client;
+            if (client.StoreKey is null)
+            {
+                return;
+            }
+
+            NfsStateLockOwner record = new NfsStateLockOwner(client.StoreKey, lockState.Owner.Key, lockState.OpenState.Handle.StoreFileKey, _Bridge.InstanceId);
+            _Bridge.Enqueue(async token =>
+            {
+                await EnsureClientRegisteredAsync(client, token).ConfigureAwait(false);
+                await _Bridge.Store.UpsertLockOwnerAsync(record, token).ConfigureAwait(false);
+            });
+        }
+
+        private async Task EnsureClientRegisteredAsync(Nfs41ClientRecord client, CancellationToken cancellationToken)
+        {
+            DateTimeOffset expiresUtc;
+            string storeKey;
+            lock (_Gate)
+            {
+                if (client.StoreKey is null
+                    || client.StoreExpiresUtc.HasValue
+                    || !_ClientsById.TryGetValue(client.ClientId, out Nfs41ClientRecord? current)
+                    || !ReferenceEquals(current, client))
+                {
+                    return;
+                }
+
+                storeKey = client.StoreKey;
+                expiresUtc = client.LeaseRenewedUtc + _Bridge.LeaseTime + _Bridge.LeaseMargin;
+            }
+
+            await WriteClientRecordAsync(client, storeKey, expiresUtc, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task WriteClientRecordAsync(Nfs41ClientRecord client, string storeKey, DateTimeOffset expiresUtc, CancellationToken cancellationToken)
+        {
+            await _Bridge.Store.UpsertClientAsync(
+                new NfsStateClient(storeKey, Nfs41StateStoreBridge.CreateIdentity(client), _Bridge.InstanceId, Nfs41StateStoreBridge.ProtocolTag, expiresUtc),
+                cancellationToken).ConfigureAwait(false);
+            lock (_Gate)
+            {
+                if (!client.StoreExpiresUtc.HasValue || client.StoreExpiresUtc.Value < expiresUtc)
+                {
+                    client.StoreExpiresUtc = expiresUtc;
+                }
+            }
+        }
+
+        private async Task RenewStoreLeasesAsync(CancellationToken cancellationToken)
+        {
+            List<Nfs41ClientRecord> renewals = new List<Nfs41ClientRecord>();
+            List<DateTimeOffset> expirations = new List<DateTimeOffset>();
+            DateTimeOffset now = _UtcNow();
+            lock (_Gate)
+            {
+                if (now - _LastStoreRenewScanUtc < _Bridge.RenewScanInterval && now >= _LastStoreRenewScanUtc)
+                {
+                    return;
+                }
+
+                _LastStoreRenewScanUtc = now;
+                TimeSpan lagThreshold = TimeSpan.FromTicks(_Bridge.LeaseMargin.Ticks / 2L);
+                foreach (Nfs41ClientRecord client in _ClientsById.Values)
+                {
+                    if (!client.Confirmed || client.StoreKey is null || !client.StoreExpiresUtc.HasValue)
+                    {
+                        continue;
+                    }
+
+                    DateTimeOffset target = client.LeaseRenewedUtc + _Bridge.LeaseTime + _Bridge.LeaseMargin;
+                    if (target - client.StoreExpiresUtc.Value >= lagThreshold)
+                    {
+                        renewals.Add(client);
+                        expirations.Add(target);
+                    }
+                }
+            }
+
+            for (int index = 0; index < renewals.Count; index++)
+            {
+                await WriteClientRecordAsync(renewals[index], renewals[index].StoreKey!, expirations[index], cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task SweepExpiredStoreClientsAsync(CancellationToken cancellationToken)
+        {
+            DateTimeOffset now = _UtcNow();
+            lock (_Gate)
+            {
+                if (now - _LastStoreExpirySweepUtc < _Bridge.LeaseTime && now >= _LastStoreExpirySweepUtc)
+                {
+                    return;
+                }
+
+                _LastStoreExpirySweepUtc = now;
+            }
+
+            IReadOnlyList<NfsStateClient> removed = await _Bridge.Store.RemoveExpiredClientsAsync(now, cancellationToken).ConfigureAwait(false);
+            if (removed.Count == 0)
+            {
+                return;
+            }
+
+            lock (_Gate)
+            {
+                List<Nfs41ClientRecord> localClients = new List<Nfs41ClientRecord>();
+                for (int index = 0; index < removed.Count; index++)
+                {
+                    if (!string.Equals(removed[index].InstanceId, _Bridge.InstanceId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    foreach (Nfs41ClientRecord client in _ClientsById.Values)
+                    {
+                        if (string.Equals(client.StoreKey, removed[index].ClientKey, StringComparison.Ordinal))
+                        {
+                            localClients.Add(client);
+                        }
+                    }
+                }
+
+                for (int index = 0; index < localClients.Count; index++)
+                {
+                    RemoveClientUnlocked(localClients[index], releaseHostLocks: true);
+                }
             }
         }
 
@@ -1419,6 +1787,12 @@ namespace OpenNFS.Server.Internal.V41
 
         private bool IsGraceActiveUnlocked(DateTimeOffset now)
         {
+            if (_Bridge.GetActiveGrace(now) is not null)
+            {
+                // A cluster grace period recorded in the state store (an instance restarted or failed).
+                return true;
+            }
+
             if (!_GraceEndsUtc.HasValue)
             {
                 return false;
@@ -1589,6 +1963,8 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 client.Confirmed = true;
+                client.StoreKey = _Bridge.CreateClientKey(client.ClientId);
+                EnqueueClientRegistrationUnlocked(client);
             }
 
             uint resultFlags = wantBack ? (uint)Nfs41Constants.CREATE_SESSION4_FLAG_CONN_BACK_CHAN : 0U;
@@ -1737,6 +2113,11 @@ namespace OpenNFS.Server.Internal.V41
 
             client.States.Clear();
             _ClientsById.Remove(client.ClientId);
+            string? storeKey = client.StoreKey;
+            if (storeKey is not null)
+            {
+                _Bridge.Enqueue(token => _Bridge.Store.RemoveClientAsync(storeKey, token));
+            }
         }
 
         private void RemoveSessionUnlocked(Nfs41SessionRecord session)
@@ -1761,6 +2142,12 @@ namespace OpenNFS.Server.Internal.V41
         private void DetachOpenFromFileUnlocked(Nfs41OpenStateRecord open)
         {
             _OpenStateRemovalGeneration++;
+            if (open.Client.StoreKey is not null)
+            {
+                string openKey = _Bridge.CreateOpenKey(open.OtherKey);
+                _Bridge.Enqueue(token => _Bridge.Store.RemoveOpenAsync(openKey, token));
+            }
+
             if (_OpensByFile.TryGetValue(open.FileKey, out List<Nfs41OpenStateRecord>? opens))
             {
                 opens.Remove(open);
@@ -1786,6 +2173,13 @@ namespace OpenNFS.Server.Internal.V41
 
         private void DetachLockFromFileUnlocked(Nfs41LockStateRecord lockState)
         {
+            string? clientKey = lockState.Client.StoreKey;
+            if (clientKey is not null)
+            {
+                NfsStateLockOwner record = new NfsStateLockOwner(clientKey, lockState.Owner.Key, lockState.OpenState.Handle.StoreFileKey, _Bridge.InstanceId);
+                _Bridge.Enqueue(token => _Bridge.Store.RemoveLockOwnerAsync(record, token));
+            }
+
             if (_LocksByFile.TryGetValue(lockState.FileKey, out List<Nfs41LockStateRecord>? states))
             {
                 states.Remove(lockState);

@@ -3,7 +3,6 @@ namespace OpenNFS.Server.Internal.V41
     using System;
     using System.Buffers.Binary;
     using System.Collections.Generic;
-    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
@@ -127,7 +126,10 @@ namespace OpenNFS.Server.Internal.V41
                 lockState = resolvedLock;
             }
 
-            nfsstat4 graceStatus = _Services.State.CheckLockingAllowed(client, arguments.reclaim, current.FileKey);
+            await _Services.State.RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
+            nfsstat4 graceStatus = arguments.reclaim
+                ? await _Services.State.CheckReclaimAsync(client, false, lockState?.Owner.Owner ?? newOwner!, current, 0U, 0U, cancellationToken).ConfigureAwait(false)
+                : _Services.State.CheckLockingAllowed(client);
             if (graceStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockResult(graceStatus, null, null);
@@ -145,7 +147,9 @@ namespace OpenNFS.Server.Internal.V41
                 out List<Nfs41ByteRangeLock>? previous);
             if (outcome.Status != nfsstat4.NFS4_OK || granted is null || outcome.StateId is null)
             {
-                return CreateLockResult(outcome.Status, null, CreateDenied(outcome.Conflict));
+                // RFC 8881 8.4.3: a reclaim that conflicts with a lock already granted is NFS4ERR_RECLAIM_CONFLICT.
+                nfsstat4 lockStatus = arguments.reclaim && outcome.Status == nfsstat4.NFS4ERR_DENIED ? nfsstat4.NFS4ERR_RECLAIM_CONFLICT : outcome.Status;
+                return CreateLockResult(lockStatus, null, lockStatus == nfsstat4.NFS4ERR_DENIED ? CreateDenied(outcome.Conflict) : null);
             }
 
             if (_Services.Host.HasLocking)
@@ -172,6 +176,12 @@ namespace OpenNFS.Server.Internal.V41
                 {
                     _Services.State.RevertLock(granted, previous!);
                     nfsstat4 hostStatus = MapDisposition(hostResponse.Disposition);
+                    if (arguments.reclaim && hostStatus == nfsstat4.NFS4ERR_DENIED)
+                    {
+                        // The host or another instance (through the state store) holds a conflicting lock (RFC 8881 8.4.3).
+                        return CreateLockResult(nfsstat4.NFS4ERR_RECLAIM_CONFLICT, null, null);
+                    }
+
                     LOCK4denied? denied = hostStatus == nfsstat4.NFS4ERR_DENIED
                         ? CreateDenied(hostResponse.Conflict, arguments.offset.Value, arguments.length.Value, exclusive)
                         : null;
@@ -214,6 +224,7 @@ namespace OpenNFS.Server.Internal.V41
                 return CreateTestResult(rangeStatus, null);
             }
 
+            await _Services.State.RefreshGraceAsync(environment.CancellationToken).ConfigureAwait(false);
             if (_Services.State.IsGracePeriodActive())
             {
                 return CreateTestResult(nfsstat4.NFS4ERR_GRACE, null);
@@ -357,7 +368,9 @@ namespace OpenNFS.Server.Internal.V41
             byte[] handle = new byte[8 + owner.Length];
             BinaryPrimitives.WriteUInt64BigEndian(handle.AsSpan(0, 8), clientId);
             owner.CopyTo(handle.AsSpan(8));
-            return new NfsLockOwner("nfs4:" + clientId.ToString("x16", CultureInfo.InvariantCulture), handle, processId: 0);
+            // The caller name also forms the store client key of locks taken through the host lock path, so it matches
+            // the client record the state manager writes to the shared state store.
+            return new NfsLockOwner(Nfs41StateStoreBridge.CreateCallerName(clientId), handle, processId: 0);
         }
 
         private static nfsstat4 MapDisposition(NfsLockDisposition disposition)

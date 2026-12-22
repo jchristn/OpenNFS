@@ -43,6 +43,11 @@ namespace OpenNFS.Server.Internal.V41
             SequenceId = SequenceId == uint.MaxValue ? 1U : SequenceId + 1U;
         }
 
+        internal void RestoreSequence(uint sequenceId)
+        {
+            SequenceId = sequenceId;
+        }
+
         internal stateid4 ToStateId()
         {
             return new stateid4 { seqid = SequenceId, other = (byte[])Other.Clone() };

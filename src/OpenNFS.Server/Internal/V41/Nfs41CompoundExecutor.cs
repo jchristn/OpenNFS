@@ -408,8 +408,9 @@ namespace OpenNFS.Server.Internal.V41
                 case nfs_opnum4.OP_SET_SSV:
                 case nfs_opnum4.OP_TEST_STATEID:
                 case nfs_opnum4.OP_FREE_STATEID:
-                case nfs_opnum4.OP_RECLAIM_COMPLETE:
                     return _Sessions.Execute(operation, arguments, environment);
+                case nfs_opnum4.OP_RECLAIM_COMPLETE:
+                    return await _Sessions.ReclaimCompleteAsync(arguments.opreclaim_complete, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_DELEGPURGE:
                 case nfs_opnum4.OP_OPENATTR:
                 case nfs_opnum4.OP_GET_DIR_DELEGATION:
