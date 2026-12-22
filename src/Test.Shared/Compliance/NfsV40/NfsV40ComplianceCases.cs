@@ -22,6 +22,7 @@ namespace Test.Shared.Compliance
             cases.AddRange(Nfs40AttributeStrictComplianceCases.Create());
             cases.AddRange(Nfs40IoComplianceCases.Create());
             cases.AddRange(Nfs40ClientStateComplianceCases.Create());
+            cases.AddRange(Nfs40ClientIdentityComplianceCases.Create());
             cases.AddRange(Nfs40OpenComplianceCases.Create());
             cases.AddRange(Nfs40LockComplianceCases.Create());
             cases.AddRange(Nfs40DelegationComplianceCases.Create());

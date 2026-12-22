@@ -220,7 +220,9 @@ namespace Test.Shared
                                                 argop = nfs_opnum4.OP_CLOSE,
                                                 opclose = new CLOSE4args
                                                 {
-                                                    seqid = CreateSequenceId(3U),
+                                                    // RFC 7530 9.1.7: seqid 3 again would be a replay of the CLOSE and get its cached reply; seqid 4 is
+                                                    // the next one, so the closed stateid itself is checked.
+                                                    seqid = CreateSequenceId(4U),
                                                     open_stateid = confirmedOpenStateId,
                                                 },
                                             },

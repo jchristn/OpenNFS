@@ -60,8 +60,11 @@ namespace Test.Shared
             nfsstat4 held = await client.CloseAsync("c", open.StateId!, cancellationToken).ConfigureAwait(false);
             Expect(held == nfsstat4.NFS4ERR_LOCKS_HELD, "CLOSE with a lock held must get NFS4ERR_LOCKS_HELD, got " + held + ".");
             client.SetOpenSequence("c", before);
+            nfsstat4 replayed = await client.CloseAsync("c", open.StateId!, cancellationToken).ConfigureAwait(false);
+            Expect(replayed == nfsstat4.NFS4ERR_LOCKS_HELD, "Repeating the refused CLOSE with its seqid is a replay (RFC 7530 9.1.7) and must get the cached NFS4ERR_LOCKS_HELD, got " + replayed + ".");
+            client.SetOpenSequence("c", before - 1U);
             nfsstat4 stale = await client.CloseAsync("c", open.StateId!, cancellationToken).ConfigureAwait(false);
-            Expect(stale == nfsstat4.NFS4ERR_BAD_SEQID, "Reusing the seqid of the refused CLOSE must get NFS4ERR_BAD_SEQID, got " + stale + ".");
+            Expect(stale == nfsstat4.NFS4ERR_BAD_SEQID, "A seqid before the refused CLOSE's must get NFS4ERR_BAD_SEQID, got " + stale + ".");
 
             client.SetOpenSequence("c", before + 1U);
             Expect(await client.UnlockAsync("cl", nfs_lock_type4.WRITE_LT, 0UL, 4UL, cancellationToken).ConfigureAwait(false) == nfsstat4.NFS4_OK, "LOCKU should succeed.");

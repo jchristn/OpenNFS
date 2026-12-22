@@ -3299,7 +3299,9 @@ namespace Test.Shared
                                                 argop = nfs_opnum4.OP_CLOSE,
                                                 opclose = new CLOSE4args
                                                 {
-                                                    seqid = CreateSequenceId(3U),
+                                                    // RFC 7530 9.1.7: seqid 3 again would be a replay of the CLOSE and get its cached reply; seqid 4 is
+                                                    // the next one, so the closed stateid itself is checked.
+                                                    seqid = CreateSequenceId(4U),
                                                     open_stateid = confirmedOpenStateId,
                                                 },
                                             },
@@ -4085,7 +4087,7 @@ namespace Test.Shared
                     new TestCaseDescriptor(
                         suiteId: "NfsV40Suites",
                         caseId: "LeaseExpiryRecoveryNegative",
-                        displayName: "NFSv4.0 surfaces BAD_STATEID and STALE_CLIENTID results before lease-expiry recovery",
+                        displayName: "NFSv4.0 surfaces NFS4ERR_EXPIRED for the stateids and client ID of an expired lease (RFC 7530 9.6.3, 16.29.4)",
                         tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                         executeAsync: async cancellationToken =>
                         {
@@ -4208,12 +4210,15 @@ namespace Test.Shared
                                         }),
                                     cancellationToken).ConfigureAwait(false));
 
+                            // RFC 7530 9.6.3 and 16.29.4: the stateids and client ID of a client whose lease expired are
+                            // NFS4ERR_EXPIRED, also after the server purged its state.
                             if (initialLockResult.status != nfsstat4.NFS4_OK
-                                || expiredUnlockResult.status != nfsstat4.NFS4ERR_BAD_STATEID
-                                || expiredRenewResult.status != nfsstat4.NFS4ERR_STALE_CLIENTID
-                                || staleClientOpenResult.status != nfsstat4.NFS4ERR_STALE_CLIENTID)
+                                || expiredUnlockResult.status != nfsstat4.NFS4ERR_EXPIRED
+                                || expiredRenewResult.status != nfsstat4.NFS4ERR_EXPIRED
+                                || staleClientOpenResult.status != nfsstat4.NFS4ERR_EXPIRED)
                             {
-                                throw new InvalidOperationException("Expected lease-expired NFSv4.0 clients to surface BAD_STATEID and STALE_CLIENTID after expired state has been purged.");
+                                throw new InvalidOperationException("Expected lease-expired NFSv4.0 clients to surface NFS4ERR_EXPIRED after expired state has been purged, got LOCKU "
+                                    + expiredUnlockResult.status + ", RENEW " + expiredRenewResult.status + ", OPEN " + staleClientOpenResult.status + ".");
                             }
                         }),
 
