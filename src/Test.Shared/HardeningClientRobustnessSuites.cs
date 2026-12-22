@@ -544,7 +544,7 @@ namespace Test.Shared
                     if (connection.Index == 0)
                     {
                         // Do not read: the client's large write fills the socket buffers and blocks.
-                        await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromMilliseconds(1500), token).ConfigureAwait(false);
                         return;
                     }
 
@@ -562,14 +562,14 @@ namespace Test.Shared
                             token)).ConfigureAwait(false);
 
                     System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
-                    while (OpenPooledConnections(client) != 0 && waited.Elapsed < TimeSpan.FromSeconds(1))
+                    while (OpenPooledConnections(client) != 0 && waited.Elapsed < TimeSpan.FromMilliseconds(800))
                     {
                         await Task.Delay(20, cancellationToken).ConfigureAwait(false);
                     }
 
                     if (OpenPooledConnections(client) != 0)
                     {
-                        throw new InvalidOperationException(scenario + ": the connection with the half-written request was still open one second after the caller cancelled.");
+                        throw new InvalidOperationException(scenario + ": the connection with the half-written request was still open 800 ms after the caller cancelled.");
                     }
 
                     await ExpectFreshCallSucceedsAsync(scenario, client, cancellationToken).ConfigureAwait(false);

@@ -23,7 +23,7 @@ namespace Test.Shared
         /// <summary>
         /// Short per-call response timeout used by the timeout cases.
         /// </summary>
-        internal static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(600);
+        internal static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(300);
 
         /// <summary>
         /// Long per-call response timeout used by the fail-fast and cancellation cases (they must finish well before it).
