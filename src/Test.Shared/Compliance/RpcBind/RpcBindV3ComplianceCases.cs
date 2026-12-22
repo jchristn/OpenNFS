@@ -1,6 +1,5 @@
 namespace Test.Shared.Compliance
 {
-    using System;
     using System.Collections.Generic;
     using Touchstone.Core;
 
@@ -15,7 +14,7 @@ namespace Test.Shared.Compliance
         /// <returns>The cases.</returns>
         internal static IReadOnlyList<TestCaseDescriptor> Create()
         {
-            return Array.Empty<TestCaseDescriptor>();
+            return RpcBindVersionComplianceCases.Create(ComplianceProtocol.RpcBindV3, 3);
         }
     }
 }
