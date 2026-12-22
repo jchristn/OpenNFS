@@ -122,8 +122,6 @@ CID4d    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for diff
 CID4e    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 
 # Attribute handling: unknown, write-only and read-only attributes in GETATTR, CREATE, OPEN and SETATTR get the wrong error (RFC 7530 5.2, 16.7.5, 16.16.5, 16.32.5); ACCESS reports bits that were not requested (16.1.5); change does not move on SETATTR (5.8.1.4); READDIR with write-only attributes or maxcount 16 fails.
-SATT14   # attribute validation: change attribute not affected by SETATTR(mode)
-SATT15   # attribute validation: consecutive SETATTR(mode)'s don't all change change attribute
 SATT18   # attribute validation: Changing size from 0 to 10 and owner to b'65534' using stateid=0 should return NFS4_OK, instead got NFS4ERR...
 
 # Missing current filehandle checks: OPEN_CONFIRM, OPEN_DOWNGRADE and CLOSE without a filehandle succeed (RFC 7530 15.2, NFS4ERR_NOFILEHANDLE), and OPEN_DOWNGRADE to a mode never opened is accepted (16.19.4).

@@ -755,6 +755,11 @@ namespace OpenNFS.Server.FileSystems
                 bool isSymbolicLink = (attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
                 bool isDirectory = (attributes & FileAttributes.Directory) == FileAttributes.Directory;
 
+                // RFC 7530 5.8.1.4 and RFC 1813 2.3.5: the change attribute follows st_ctime where the host has one,
+                // so a chmod or chown also changes it.
+                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(sourcePath, out uint linkCount, out ulong fileId, out DateTimeOffset statChangeTimeUtc);
+                DateTimeOffset? changeTimeUtc = statted ? statChangeTimeUtc : null;
+
                 if (isSymbolicLink)
                 {
                     FileSystemInfo fileSystemInfo = CreateFileSystemInfo(sourcePath, isDirectory);
@@ -765,10 +770,11 @@ namespace OpenNFS.Server.FileSystems
                         (ulong)Encoding.UTF8.GetByteCount(targetPath),
                         CreateAccessTime(fileSystemInfo),
                         CreateModificationTime(fileSystemInfo),
-                        CreateChangeTime(fileSystemInfo),
+                        changeTimeUtc ?? CreateChangeTime(fileSystemInfo),
                         GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true))
                     {
-                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                        LinkCount = statted ? linkCount : null,
+                        FileId = statted ? fileId : null,
                     };
                 }
 
@@ -781,22 +787,22 @@ namespace OpenNFS.Server.FileSystems
                         0,
                         CreateAccessTime(directoryInfo),
                         CreateModificationTime(directoryInfo),
-                        CreateChangeTime(directoryInfo),
+                        changeTimeUtc ?? CreateChangeTime(directoryInfo),
                         GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false))
                     {
-                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                        LinkCount = statted ? linkCount : null,
+                        FileId = statted ? fileId : null,
                     };
                 }
 
                 FileInfo fileInfo = new FileInfo(sourcePath);
-                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(sourcePath, out uint linkCount, out ulong fileId);
                 return new NfsPathInfo(
                     sourcePath,
                     NfsPathKind.File,
                     (ulong)fileInfo.Length,
                     CreateAccessTime(fileInfo),
                     CreateModificationTime(fileInfo),
-                    CreateChangeTime(fileInfo),
+                    changeTimeUtc ?? CreateChangeTime(fileInfo),
                     GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
                 {
                     LinkCount = statted ? linkCount : null,

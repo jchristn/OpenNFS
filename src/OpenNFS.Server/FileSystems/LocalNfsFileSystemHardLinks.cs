@@ -83,7 +83,46 @@ namespace OpenNFS.Server.FileSystems
         internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId)
         {
             ArgumentException.ThrowIfNullOrEmpty(path);
-            return TryStat(path, null, out linkCount, out fileId);
+            return TryStat(path, null, out linkCount, out fileId, out _);
+        }
+
+        /// <summary>
+        /// Reads the link count, the object's number and the status change time (st_ctime, which chmod, chown, link
+        /// and writes all advance) with one lstat call.
+        /// </summary>
+        internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            return TryStat(path, null, out linkCount, out fileId, out changeTimeUtc);
+        }
+
+        /// <summary>
+        /// Tells whether lstat of the path fails with EACCES: a directory on the way may not be searched (mode 000),
+        /// which .NET reports the same way as a missing file. False on Windows and when lstat is unavailable.
+        /// </summary>
+        internal static bool IsSearchDenied(string path)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+            if (OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+
+            byte[] buffer = new byte[StatBufferSize];
+            try
+            {
+                bool inode64 = OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+                int result = inode64 ? lstat_inode64(path, buffer) : lstat(path, buffer);
+                return result != 0 && Marshal.GetLastWin32Error() == ErrorAccessDenied;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -92,7 +131,7 @@ namespace OpenNFS.Server.FileSystems
         internal static bool TryReadStat(SafeFileHandle handle, out uint linkCount, out ulong fileId)
         {
             ArgumentNullException.ThrowIfNull(handle);
-            return TryStat(null, handle, out linkCount, out fileId);
+            return TryStat(null, handle, out linkCount, out fileId, out _);
         }
 
         /// <summary>
@@ -125,10 +164,11 @@ namespace OpenNFS.Server.FileSystems
             }
         }
 
-        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId)
+        private static bool TryStat(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc)
         {
             linkCount = 0;
             fileId = 0;
+            changeTimeUtc = DateTimeOffset.UnixEpoch;
             if (OperatingSystem.IsWindows())
             {
                 return false;
@@ -157,8 +197,10 @@ namespace OpenNFS.Server.FileSystems
                     }
 
                     // struct stat (64-bit inode): st_dev int32, st_mode uint16, st_nlink uint16, st_ino uint64.
+                    // st_uid, st_gid and st_rdev follow, then st_atimespec at 32, st_mtimespec at 48, st_ctimespec at 64.
                     linkCount = BitConverter.ToUInt16(buffer, 6);
                     fileId = MixFileId(BitConverter.ToUInt32(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                    changeTimeUtc = ReadTimespec(buffer, MacOsChangeTimeOffset);
                     return true;
                 }
 
@@ -188,7 +230,9 @@ namespace OpenNFS.Server.FileSystems
                     return false;
                 }
 
+                // st_ctim is at 104 in both layouts.
                 fileId = MixFileId(BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, InodeOffset));
+                changeTimeUtc = ReadTimespec(buffer, LinuxChangeTimeOffset);
                 return true;
             }
             catch (EntryPointNotFoundException)
@@ -206,6 +250,18 @@ namespace OpenNFS.Server.FileSystems
                     handle!.DangerousRelease();
                 }
             }
+        }
+
+        private static DateTimeOffset ReadTimespec(byte[] buffer, int offset)
+        {
+            long seconds = BitConverter.ToInt64(buffer, offset);
+            long nanoseconds = BitConverter.ToInt64(buffer, offset + 8);
+            if (seconds < 0L || nanoseconds < 0L || nanoseconds > 999_999_999L)
+            {
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            return DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(nanoseconds / 100L);
         }
 
         private static ulong MixFileId(ulong device, ulong inode)
