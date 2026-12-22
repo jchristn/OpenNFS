@@ -43,7 +43,8 @@ namespace Test.Shared
                     ClientGroupedSuites.Create(),
                     MountSessionSuites.Create(),
                     InteropMountSessionSuites.Create(),
-                    TelemetrySuites.Create()
+                    TelemetrySuites.Create(),
+                    NfsSeamSuites.Create()
                 };
             }
         }

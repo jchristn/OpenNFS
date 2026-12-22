@@ -168,7 +168,12 @@ namespace OpenNFS.Server
         {
             get
             {
-                return _SessionId is null ? null : new ReadOnlyMemory<byte>(_SessionId);
+                if (_SessionId is null)
+                {
+                    return null;
+                }
+
+                return new ReadOnlyMemory<byte>(_SessionId);
             }
         }
 
