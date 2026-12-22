@@ -17,7 +17,16 @@ namespace OpenNFS.Protocol.V41.Generated
         public static limit_by4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (limit_by4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                    return (limit_by4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum limit_by4.", position);
+            }
         }
     }
 }

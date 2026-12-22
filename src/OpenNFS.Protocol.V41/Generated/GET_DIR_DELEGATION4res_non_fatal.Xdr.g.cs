@@ -47,6 +47,8 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (gddrnf4_status)1:
                     value.gddrnf_will_signal_deleg_avail = reader.ReadBoolean();
                     break;
+                default:
+                    throw new XdrDataException("The union GET_DIR_DELEGATION4res_non_fatal has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

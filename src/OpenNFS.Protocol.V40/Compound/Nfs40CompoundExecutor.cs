@@ -125,7 +125,16 @@ namespace OpenNFS.Protocol.V40.Compound
             }
         }
 
-        internal async Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        internal Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(arguments, null, nfsstat4.NFS4_OK, cancellationToken);
+        }
+
+        internal async Task<COMPOUND4res> ExecuteAsync(
+            COMPOUND4args arguments,
+            nfs_resop4? decodeFailure,
+            nfsstat4 decodeFailureStatus,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,6 +185,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     overallStatus = operationResult.Status;
                     break;
                 }
+            }
+
+            if (overallStatus == nfsstat4.NFS4_OK && decodeFailure is not null)
+            {
+                // RFC 7530 Section 15.2.4: the operation that could not be decoded ends the COMPOUND with its error.
+                results.Add(decodeFailure);
+                overallStatus = decodeFailureStatus;
             }
 
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
@@ -1002,7 +1018,16 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleReadAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_READDIR:
-                    return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Nfs40AttributeEncodingException exception)
+                    {
+                        // An entry's requested attributes could not be encoded: the operation fails with that status
+                        // instead of the exception escaping as SYSTEM_ERR.
+                        return CreateReadDirectoryResult(exception.Status);
+                    }
 
                 case nfs_opnum4.OP_READLINK:
                     return await HandleReadLinkAsync(state, cancellationToken).ConfigureAwait(false);
@@ -3019,7 +3044,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     new NfsReadFileRequest(
                         refreshedHandle.Target.SourcePath,
                         arguments.offset.Value,
-                        arguments.count.Value,
+                        Math.Min(arguments.count.Value, Nfs40CompoundReadIoOperations.MaximumReadCount),
                         cancellationToken)).ConfigureAwait(false);
 
             if (!readResponse.Found)
@@ -3569,10 +3594,26 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                 }
 
-                if (destinationIsDirectory
-                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
+                if (destinationIsDirectory)
                 {
-                    return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    bool empty;
+                    try
+                    {
+                        empty = await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_ACCESS);
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_IO);
+                    }
+
+                    if (!empty)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    }
                 }
             }
 
@@ -4159,8 +4200,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     cancellationToken).ConfigureAwait(false);
             if (attributeResult.Attributes is null)
             {
-                throw new InvalidDataException(
-                    "Unable to encode requested READDIR attributes due to status " + attributeResult.ErrorStatus.ToString() + ".");
+                throw new Nfs40AttributeEncodingException(attributeResult.ErrorStatus);
             }
 
             fattr4 attributes = attributeResult.Attributes;

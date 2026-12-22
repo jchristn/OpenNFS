@@ -59,6 +59,8 @@ namespace OpenNFS.Protocol.V40.Generated
                 case (open_claim_type4)3:
                     value.file_delegate_prev = component4.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union open_claim4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

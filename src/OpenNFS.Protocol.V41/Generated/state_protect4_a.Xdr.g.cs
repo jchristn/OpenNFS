@@ -47,6 +47,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (state_protect_how4)2:
                     value.spa_ssv_parms = ssv_sp_parms4.ReadFrom(reader);
                     break;
+                case (state_protect_how4)0:
+                    break;
+                default:
+                    throw new XdrDataException("The union state_protect4_a has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

@@ -179,8 +179,20 @@ namespace OpenNFS.Server.FileHandles
                 return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
             }
 
+            // The bytes come from the client: a handle whose fields could not have been written by CreateAsync (an empty or
+            // relative export path, an empty source path, half of a stable identity) names nothing.
+            bool hasScheme = !string.IsNullOrWhiteSpace(components[3]);
+            bool hasValue = !string.IsNullOrWhiteSpace(components[4]);
+            if (string.IsNullOrWhiteSpace(components[1])
+                || !components[1].StartsWith("/", StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(components[2])
+                || hasScheme != hasValue)
+            {
+                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
+            }
+
             NfsFileHandleIdentity? stableIdentity = null;
-            if (!string.IsNullOrWhiteSpace(components[3]) || !string.IsNullOrWhiteSpace(components[4]))
+            if (hasScheme)
             {
                 stableIdentity = new NfsFileHandleIdentity(components[3], components[4]);
             }

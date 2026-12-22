@@ -21,6 +21,12 @@ namespace OpenNFS.Server.Internal.V42
 
         private const string MinorVersionName = "2";
 
+        private const int MaximumNameLength = 255;
+
+        private const uint MaximumReadPlusCount = 1048576U;
+
+        private static readonly UTF8Encoding _StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
         private readonly Nfs42AdvisoryOperationsProcessor advisoryProcessor;
         private readonly Nfs42CopyCloneProcessor copyCloneProcessor;
         private readonly Nfs42SessionOperationProcessor sessionProcessor;
@@ -39,9 +45,22 @@ namespace OpenNFS.Server.Internal.V42
             advisoryProcessor = new Nfs42AdvisoryOperationsProcessor();
         }
 
+        internal Task<COMPOUND4res> ExecuteAsync(
+            COMPOUND4args arguments,
+            Nfs42OperationContext context,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(arguments);
+            uint declaredOperationCount = (uint)(arguments.argarray?.Length ?? 0);
+            return ExecuteAsync(arguments, context, declaredOperationCount, null, nfsstat4.NFS4_OK, cancellationToken);
+        }
+
         internal async Task<COMPOUND4res> ExecuteAsync(
             COMPOUND4args arguments,
             Nfs42OperationContext context,
+            uint declaredOperationCount,
+            nfs_resop4? decodeFailure,
+            nfsstat4 decodeFailureStatus,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(arguments);
@@ -133,7 +152,7 @@ namespace OpenNFS.Server.Internal.V42
                             };
                             break;
                         case nfs_opnum4.OP_SEQUENCE:
-                            Nfs42SequenceOutcome sequenceOutcome = sessionProcessor.ProcessSequence(operation.opsequence ?? new SEQUENCE4args(), context);
+                            Nfs42SequenceOutcome sequenceOutcome = sessionProcessor.ProcessSequence(operation.opsequence ?? new SEQUENCE4args(), context, declaredOperationCount);
                             OpenNfsServerInstrumentation.RecordSequenceResult(DescribeSlotState(sequenceOutcome.State));
                             hasObservedSequence = true;
                             result = new nfs_resop4
@@ -232,19 +251,22 @@ namespace OpenNFS.Server.Internal.V42
                         case nfs_opnum4.OP_CLONE:
                             result = await HandleCloneAsync(operation.opclone ?? new CLONE4args(), state, cancellationToken).ConfigureAwait(false);
                             break;
+                        case nfs_opnum4.OP_ILLEGAL:
+                            // RFC 8881 Section 15.1.3.4: OP_ILLEGAL itself, sent on purpose, is answered with NFS4ERR_OP_ILLEGAL.
+                            result = Nfs42CompoundDecoder.CreateStatusResult(nfs_opnum4.OP_ILLEGAL, nfsstat4.NFS4ERR_OP_ILLEGAL);
+                            break;
                         default:
-                            result = new nfs_resop4
-                            {
-                                resop = nfs_opnum4.OP_ILLEGAL,
-                                opillegal = new ILLEGAL4res { status = nfsstat4.NFS4ERR_NOTSUPP },
-                            };
+                            // A legal NFSv4.2 operation this listener does not implement: the result is that operation's own
+                            // result with NFS4ERR_NOTSUPP (RFC 8881 Section 15.1.1); OP_ILLEGAL is only for operation numbers
+                            // outside the minor version (RFC 8881 Section 15.1.3.4).
+                            result = Nfs42CompoundDecoder.CreateStatusResult(opnum ?? nfs_opnum4.OP_ILLEGAL, nfsstat4.NFS4ERR_NOTSUPP);
                             finalStatus = nfsstat4.NFS4ERR_NOTSUPP;
                             break;
                     }
 
                     results.Add(result);
 
-                    nfsstat4? operationStatus = ExtractStatus(result);
+                    nfsstat4? operationStatus = ExtractStatus(result) ?? (finalStatus == nfsstat4.NFS4ERR_NOTSUPP ? finalStatus : null);
                     telemetryStatus = (int)(operationStatus ?? nfsstat4.NFS4_OK);
                     if (operationStatus is not null && operationStatus.Value != nfsstat4.NFS4_OK)
                     {
@@ -268,6 +290,13 @@ namespace OpenNFS.Server.Internal.V42
                         OpenNfsServerInstrumentation.FailCompoundOperation(operationActivity, operationStartTimestamp, MinorVersionName, operationNumber, telemetryException);
                     }
                 }
+            }
+
+            if (finalStatus == nfsstat4.NFS4_OK && decodeFailure is not null)
+            {
+                // RFC 8881 Section 16.2.3: the operation that could not be decoded ends the COMPOUND with its error.
+                results.Add(decodeFailure);
+                finalStatus = decodeFailureStatus;
             }
 
             COMPOUND4res response = new COMPOUND4res
@@ -399,13 +428,13 @@ namespace OpenNFS.Server.Internal.V42
                 };
             }
 
-            string? entryName = TryDecodeComponent(arguments.objname);
-            if (string.IsNullOrWhiteSpace(entryName))
+            nfsstat4 nameStatus = TryReadComponent(arguments.objname, out string entryName);
+            if (nameStatus != nfsstat4.NFS4_OK)
             {
                 return new nfs_resop4
                 {
                     resop = nfs_opnum4.OP_LOOKUP,
-                    oplookup = new LOOKUP4res { status = nfsstat4.NFS4ERR_INVAL },
+                    oplookup = new LOOKUP4res { status = nameStatus },
                 };
             }
 
@@ -606,7 +635,17 @@ namespace OpenNFS.Server.Internal.V42
                 return new nfs_resop4 { resop = nfs_opnum4.OP_READ_PLUS, opread_plus = new READ_PLUS4res { rp_status = nfsstat4.NFS4ERR_GRACE } };
             }
 
-            READ_PLUS4res result = await sparseProcessor.ProcessReadPlusAsync(arguments, currentHandle.Target.SourcePath).ConfigureAwait(false);
+            // RFC 7862 Section 15.10.3 lets READ_PLUS return less than requested; cap the wire count so a hostile one
+            // cannot size the read.
+            READ_PLUS4args bounded = arguments.rpa_count is not null && arguments.rpa_count.Value > MaximumReadPlusCount
+                ? new READ_PLUS4args
+                {
+                    rpa_stateid = arguments.rpa_stateid,
+                    rpa_offset = arguments.rpa_offset,
+                    rpa_count = new count4 { Value = MaximumReadPlusCount },
+                }
+                : arguments;
+            READ_PLUS4res result = await sparseProcessor.ProcessReadPlusAsync(bounded, currentHandle.Target.SourcePath).ConfigureAwait(false);
             return new nfs_resop4
             {
                 resop = nfs_opnum4.OP_READ_PLUS,
@@ -747,15 +786,45 @@ namespace OpenNFS.Server.Internal.V42
             };
         }
 
-        private static string? TryDecodeComponent(component4? component)
+        private static nfsstat4 TryReadComponent(component4? component, out string name)
         {
+            // RFC 8881 Section 14.5: a component that is not valid UTF-8 is NFS4ERR_INVAL; decoding it with replacement
+            // characters instead would let distinct wire names alias one file. Empty names are NFS4ERR_INVAL, names with a
+            // slash, a NUL, or "." and ".." are NFS4ERR_BADNAME, as on the NFSv4.1 listener.
+            name = string.Empty;
             byte[]? bytes = component?.Value?.Value?.Value;
-            if (bytes is null || bytes.Length == 0)
+            if (bytes is null)
             {
-                return null;
+                return nfsstat4.NFS4ERR_BADXDR;
             }
 
-            return Encoding.UTF8.GetString(bytes);
+            if (bytes.Length == 0)
+            {
+                return nfsstat4.NFS4ERR_INVAL;
+            }
+
+            string decoded;
+            try
+            {
+                decoded = _StrictUtf8.GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                return nfsstat4.NFS4ERR_INVAL;
+            }
+
+            if (bytes.Length > MaximumNameLength)
+            {
+                return nfsstat4.NFS4ERR_NAMETOOLONG;
+            }
+
+            if (decoded.IndexOf('/') >= 0 || decoded.IndexOf('\0') >= 0 || decoded == "." || decoded == "..")
+            {
+                return nfsstat4.NFS4ERR_BADNAME;
+            }
+
+            name = decoded;
+            return nfsstat4.NFS4_OK;
         }
 
         private static nfsstat4? ExtractStatus(nfs_resop4 result)

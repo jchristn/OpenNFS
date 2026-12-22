@@ -17,7 +17,23 @@ namespace OpenNFS.Protocol.V42.Generated
         public static nfs_ftype4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (nfs_ftype4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                case 7:
+                case 8:
+                case 9:
+                    return (nfs_ftype4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum nfs_ftype4.", position);
+            }
         }
     }
 }

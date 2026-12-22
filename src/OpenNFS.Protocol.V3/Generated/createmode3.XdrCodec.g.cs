@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V3.Generated
         public static createmode3 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (createmode3)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                    return (createmode3)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum createmode3.", position);
+            }
         }
     }
 }

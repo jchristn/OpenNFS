@@ -37,8 +37,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     cancellationToken).ConfigureAwait(false);
             if (attributeResult.Attributes is null)
             {
-                throw new InvalidDataException(
-                    "Unable to encode requested READDIR attributes due to status " + attributeResult.ErrorStatus.ToString() + ".");
+                throw new Nfs40AttributeEncodingException(attributeResult.ErrorStatus);
             }
 
             fattr4 attributes = attributeResult.Attributes;

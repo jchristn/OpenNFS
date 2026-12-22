@@ -9,7 +9,10 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
     internal sealed class Nfs3FsInfoProcedureHandler : Nfs3ProcedureHandlerBase<FSINFO3args, FSINFO3res>
     {
-        private const uint DefaultTransferMaximum = 1048576;
+        /// <summary>
+        /// The rtmax and wtmax FSINFO advertises (RFC 1813 Section 3.3.19); READ never returns more than this many bytes.
+        /// </summary>
+        internal const uint DefaultTransferMaximum = 1048576;
         private const uint DefaultTransferPreferred = 65536;
         private const uint DefaultTransferMultiple = 4096;
         private const uint DefaultDirectoryPreferred = 32768;

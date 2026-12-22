@@ -17,7 +17,18 @@ namespace OpenNFS.Protocol.V40.Generated
         public static open_claim_type4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (open_claim_type4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                    return (open_claim_type4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum open_claim_type4.", position);
+            }
         }
     }
 }

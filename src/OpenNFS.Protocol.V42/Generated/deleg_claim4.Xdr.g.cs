@@ -41,6 +41,11 @@ namespace OpenNFS.Protocol.V42.Generated
                 case (open_claim_type4)1:
                     value.dc_delegate_type = open_delegation_type4_XdrCodec.Read(reader);
                     break;
+                case (open_claim_type4)4:
+                case (open_claim_type4)6:
+                    break;
+                default:
+                    throw new XdrDataException("The union deleg_claim4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

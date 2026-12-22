@@ -215,6 +215,17 @@ namespace OpenNFS.Protocol.V40.Generated
                 case (nfs_opnum4)39:
                     value.oprelease_lockowner = RELEASE_LOCKOWNER4args.ReadFrom(reader);
                     break;
+                case (nfs_opnum4)10:
+                case (nfs_opnum4)16:
+                case (nfs_opnum4)23:
+                case (nfs_opnum4)24:
+                case (nfs_opnum4)27:
+                case (nfs_opnum4)31:
+                case (nfs_opnum4)32:
+                case (nfs_opnum4)10044:
+                    break;
+                default:
+                    throw new XdrDataException("The union nfs_argop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

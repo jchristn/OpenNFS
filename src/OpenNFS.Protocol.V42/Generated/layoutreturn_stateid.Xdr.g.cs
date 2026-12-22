@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V42.Generated
                 case true:
                     value.lrs_stateid = stateid4.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union layoutreturn_stateid has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V41.Generated
         public static state_protect_how4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (state_protect_how4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                    return (state_protect_how4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum state_protect_how4.", position);
+            }
         }
     }
 }

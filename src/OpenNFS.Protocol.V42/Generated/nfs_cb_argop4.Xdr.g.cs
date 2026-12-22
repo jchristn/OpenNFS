@@ -113,6 +113,10 @@ namespace OpenNFS.Protocol.V42.Generated
                 case (nfs_cb_opnum4)15:
                     value.opcboffload = CB_OFFLOAD4args.ReadFrom(reader);
                     break;
+                case (nfs_cb_opnum4)10044:
+                    break;
+                default:
+                    throw new XdrDataException("The union nfs_cb_argop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

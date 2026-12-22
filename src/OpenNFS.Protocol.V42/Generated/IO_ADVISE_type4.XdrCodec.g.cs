@@ -17,7 +17,25 @@ namespace OpenNFS.Protocol.V42.Generated
         public static IO_ADVISE_type4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (IO_ADVISE_type4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                case 7:
+                case 8:
+                case 9:
+                case 10:
+                    return (IO_ADVISE_type4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum IO_ADVISE_type4.", position);
+            }
         }
     }
 }

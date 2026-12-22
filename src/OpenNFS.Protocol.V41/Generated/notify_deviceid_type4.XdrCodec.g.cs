@@ -17,7 +17,16 @@ namespace OpenNFS.Protocol.V41.Generated
         public static notify_deviceid_type4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (notify_deviceid_type4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                    return (notify_deviceid_type4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum notify_deviceid_type4.", position);
+            }
         }
     }
 }

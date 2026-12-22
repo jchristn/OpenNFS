@@ -67,6 +67,8 @@ namespace OpenNFS.XdrGen
                     string outputProjectPath = ResolvePath(configurationDirectory, ReadRequiredString(projectElement, "outputProjectPath"));
                     string outputNamespace = ReadRequiredString(projectElement, "outputNamespace");
                     List<string> configuredEntryPointFiles = ReadRequiredStringArray(projectElement, "entryPointFiles");
+                    bool strictDecoding = ReadOptionalBoolean(projectElement, "strictDecoding");
+                    List<string> openEnumTypes = ReadOptionalStringArray(projectElement, "openEnums");
 
                     if (!Directory.Exists(inputDirectory))
                     {
@@ -138,7 +140,9 @@ namespace OpenNFS.XdrGen
                         outputNamespace: outputNamespace,
                         generatedDirectoryPath: generatedDirectoryPath,
                         sourceFiles: sourceFiles,
-                        entryPointFiles: entryPointFiles);
+                        entryPointFiles: entryPointFiles,
+                        strictDecoding: strictDecoding,
+                        openEnumTypes: openEnumTypes);
 
                     mappings.Add(mapping);
                     ensuredDirectories.Add(generatedDirectoryPath);
@@ -296,6 +300,31 @@ namespace OpenNFS.XdrGen
             }
 
             return value;
+        }
+
+        private static bool ReadOptionalBoolean(JsonElement parent, string propertyName)
+        {
+            if (!parent.TryGetProperty(propertyName, out JsonElement propertyValue))
+            {
+                return false;
+            }
+
+            if (propertyValue.ValueKind != JsonValueKind.True && propertyValue.ValueKind != JsonValueKind.False)
+            {
+                throw new InvalidDataException("The XDR generator configuration property '" + propertyName + "' must be a boolean.");
+            }
+
+            return propertyValue.GetBoolean();
+        }
+
+        private static List<string> ReadOptionalStringArray(JsonElement parent, string propertyName)
+        {
+            if (!parent.TryGetProperty(propertyName, out _))
+            {
+                return new List<string>();
+            }
+
+            return ReadRequiredStringArray(parent, propertyName);
         }
 
         private static List<string> ReadRequiredStringArray(JsonElement parent, string propertyName)

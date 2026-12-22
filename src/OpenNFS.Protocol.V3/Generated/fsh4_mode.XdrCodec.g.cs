@@ -17,7 +17,18 @@ namespace OpenNFS.Protocol.V3.Generated
         public static fsh4_mode Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (fsh4_mode)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                    return (fsh4_mode)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum fsh4_mode.", position);
+            }
         }
     }
 }

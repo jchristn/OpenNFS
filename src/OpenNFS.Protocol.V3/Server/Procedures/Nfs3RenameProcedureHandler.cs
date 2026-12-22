@@ -165,10 +165,22 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     return CreateFailureResult(nfsstat3.NFS3ERR_ISDIR, currentFromDirectoryWcc, currentToDirectoryWcc);
                 }
 
-                if (toChildPathInfo.Kind == NfsPathKind.Directory
-                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, toChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
+                if (toChildPathInfo.Kind == NfsPathKind.Directory)
                 {
-                    return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentFromDirectoryWcc, currentToDirectoryWcc);
+                    bool empty;
+                    try
+                    {
+                        empty = await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, toChildPathInfo.Path, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is UnauthorizedAccessException || exception is System.IO.IOException)
+                    {
+                        return CreateFailureResult(Nfs3DirectoryMutationSupport.MapRenameException(exception), currentFromDirectoryWcc, currentToDirectoryWcc);
+                    }
+
+                    if (!empty)
+                    {
+                        return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentFromDirectoryWcc, currentToDirectoryWcc);
+                    }
                 }
             }
 

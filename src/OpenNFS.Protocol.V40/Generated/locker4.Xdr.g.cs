@@ -47,6 +47,8 @@ namespace OpenNFS.Protocol.V40.Generated
                 case false:
                     value.lock_owner = exist_lock_owner4.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union locker4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

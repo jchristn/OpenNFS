@@ -526,7 +526,7 @@ namespace OpenNFS.XdrGen.Emission
                 writer.AppendLine("#pragma warning restore CS8981");
 
                 AddGeneratedFile(typeName, writer.ToString());
-                EmitEnumCodecType(typeName);
+                EmitEnumCodecType(typeName, enumTypeSpecifier);
             }
 
             private void EmitStructType(string typeName, XdrStructTypeSpecifier structTypeSpecifier)
@@ -592,11 +592,17 @@ namespace OpenNFS.XdrGen.Emission
                     arms.Add(new UnionArmDefinition(armProperty, arm.CaseLabels, arm.IsDefault));
                 }
 
+                bool hasDefaultArm = unionTypeSpecifier.Arms.Any(arm => arm.IsDefault);
+                List<string> voidCaseLabels = unionTypeSpecifier.Arms
+                    .Where(arm => arm.Declaration is null && !arm.IsDefault)
+                    .SelectMany(arm => arm.CaseLabels)
+                    .ToList();
+
                 EmitClassType(
                     typeName,
                     "Represents the XDR union <c>" + EscapeXml(typeName) + "</c>.",
                     properties);
-                EmitUnionCodecPartial(typeName, discriminantProperty, arms);
+                EmitUnionCodecPartial(typeName, discriminantProperty, arms, hasDefaultArm, voidCaseLabels);
             }
 
             private void EmitAliasType(string typeName, XdrTypeSpecifier typeSpecifier, XdrDeclarator declarator)
@@ -770,7 +776,12 @@ namespace OpenNFS.XdrGen.Emission
                 };
             }
 
-            private void EmitEnumCodecType(string typeName)
+            private bool IsStrictEnum(string typeName)
+            {
+                return mapping.StrictDecoding && !mapping.OpenEnumTypes.Contains(typeName, StringComparer.Ordinal);
+            }
+
+            private void EmitEnumCodecType(string typeName, XdrEnumTypeSpecifier enumTypeSpecifier)
             {
                 string codecTypeName = typeName + "_XdrCodec";
                 CodeWriter writer = new CodeWriter();
@@ -793,7 +804,33 @@ namespace OpenNFS.XdrGen.Emission
                 writer.AppendLine("        public static " + EscapeIdentifier(typeName) + " Read(XdrReader reader)");
                 writer.AppendLine("        {");
                 writer.AppendLine("            ArgumentNullException.ThrowIfNull(reader);");
-                writer.AppendLine("            return (" + EscapeIdentifier(typeName) + ")reader.ReadInt32();");
+                if (IsStrictEnum(typeName))
+                {
+                    // RFC 4506 Section 4.3: an enum value outside the declared members is not a valid encoding.
+                    writer.AppendLine("            int position = reader.Position;");
+                    writer.AppendLine("            int value = reader.ReadInt32();");
+                    writer.AppendLine("            switch (value)");
+                    writer.AppendLine("            {");
+                    HashSet<long> emittedValues = new HashSet<long>();
+                    foreach (XdrEnumMember member in enumTypeSpecifier.Members)
+                    {
+                        long memberValue = unchecked((int)ResolveExpressionValue(member.ValueExpression));
+                        if (emittedValues.Add(memberValue))
+                        {
+                            writer.AppendLine("                case " + memberValue.ToString(CultureInfo.InvariantCulture) + ":");
+                        }
+                    }
+
+                    writer.AppendLine("                    return (" + EscapeIdentifier(typeName) + ")value;");
+                    writer.AppendLine("                default:");
+                    writer.AppendLine("                    throw new XdrDataException(\"The encoded value \" + value + \" is not a member of the XDR enum " + EscapeIdentifier(typeName) + ".\", position);");
+                    writer.AppendLine("            }");
+                }
+                else
+                {
+                    writer.AppendLine("            return (" + EscapeIdentifier(typeName) + ")reader.ReadInt32();");
+                }
+
                 writer.AppendLine("        }");
                 writer.AppendLine("    }");
                 writer.AppendLine("}");
@@ -864,7 +901,12 @@ namespace OpenNFS.XdrGen.Emission
                 AddGeneratedFile(typeName + "_XdrMethods", typeName + ".Xdr.g.cs", writer.ToString());
             }
 
-            private void EmitUnionCodecPartial(string typeName, PropertyDefinition discriminantProperty, IReadOnlyList<UnionArmDefinition> arms)
+            private void EmitUnionCodecPartial(
+                string typeName,
+                PropertyDefinition discriminantProperty,
+                IReadOnlyList<UnionArmDefinition> arms,
+                bool hasDefaultArm,
+                IReadOnlyList<string> voidCaseLabels)
             {
                 CodeWriter writer = CreateCodecWriter();
                 writer.AppendLine("    public sealed partial class " + EscapeIdentifier(typeName));
@@ -920,7 +962,9 @@ namespace OpenNFS.XdrGen.Emission
                 writer.AppendLine("            " + discriminantTypeName + " discriminant = " + BuildReadScalarExpression(discriminantProperty, "reader") + ";");
                 writer.AppendLine("            value." + EscapeIdentifier(discriminantProperty.Name) + " = discriminant;");
 
-                if (arms.Count > 0)
+                // RFC 4506 Section 4.15: a discriminant that matches no arm of a union without a default arm is invalid.
+                bool rejectUnmatched = mapping.StrictDecoding && !hasDefaultArm;
+                if (arms.Count > 0 || rejectUnmatched)
                 {
                     writer.AppendLine("            switch (discriminant)");
                     writer.AppendLine("            {");
@@ -941,6 +985,22 @@ namespace OpenNFS.XdrGen.Emission
 
                         EmitReadMember(writer, "value." + EscapeIdentifier(arm.Property.Name), arm.Property, "reader", 5);
                         writer.AppendLine("                    break;");
+                    }
+
+                    if (rejectUnmatched)
+                    {
+                        if (voidCaseLabels.Count > 0)
+                        {
+                            foreach (string caseLabel in voidCaseLabels)
+                            {
+                                writer.AppendLine("                case " + ResolveUnionCaseLabel(discriminantProperty, caseLabel) + ":");
+                            }
+
+                            writer.AppendLine("                    break;");
+                        }
+
+                        writer.AppendLine("                default:");
+                        writer.AppendLine("                    throw new XdrDataException(\"The union " + EscapeIdentifier(typeName) + " has no arm for discriminant \" + discriminant + \".\", reader.Position);");
                     }
 
                     writer.AppendLine("            }");

@@ -63,7 +63,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
 
             ulong offset = arguments.offset?.Value?.Value ?? 0UL;
-            uint count = arguments.count?.Value?.Value ?? 0U;
+            // RFC 1813 Section 3.3.6: the server may return fewer bytes than requested; never more than rtmax, so a hostile
+            // count cannot size the read.
+            uint count = Math.Min(arguments.count?.Value?.Value ?? 0U, Nfs3FsInfoProcedureHandler.DefaultTransferMaximum);
 
             if (await Nfs3GraceIoSupport.ShouldDeferAsync(
                 _server, resolution.Target!, resolution.PathInfo, NfsStateIoKind.Read, offset, Math.Max(1UL, count), cancellationToken).ConfigureAwait(false))
@@ -78,13 +80,32 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
-            NfsReadFileResponse readResponse =
-                await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
-                    new NfsReadFileRequest(
-                        resolution.Target!.SourcePath,
-                        offset,
-                        count,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsReadFileResponse readResponse;
+            try
+            {
+                readResponse =
+                    await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
+                        new NfsReadFileRequest(
+                            resolution.Target!.SourcePath,
+                            offset,
+                            count,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException || exception is System.IO.IOException)
+            {
+                // A host error (no permission, an I/O failure, the file gone) is a READ3 status, not SYSTEM_ERR
+                // (RFC 1813 Section 3.3.6 lists NFS3ERR_ACCES and NFS3ERR_IO).
+                return new READ3res
+                {
+                    status = exception is UnauthorizedAccessException ? nfsstat3.NFS3ERR_ACCES
+                        : exception is System.IO.FileNotFoundException || exception is System.IO.DirectoryNotFoundException ? nfsstat3.NFS3ERR_STALE
+                        : nfsstat3.NFS3ERR_IO,
+                    resfail = new READ3resfail
+                    {
+                        file_attributes = resolution.PostOperationAttributes,
+                    },
+                };
+            }
 
             if (!readResponse.Found)
             {
