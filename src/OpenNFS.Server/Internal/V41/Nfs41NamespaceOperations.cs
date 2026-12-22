@@ -74,7 +74,8 @@ namespace OpenNFS.Server.Internal.V41
                 _Services.Host.Capabilities,
                 null,
                 out Nfs41SetAttributeUpdate? update,
-                out nfsstat4 attributeStatus) || update is null)
+                out nfsstat4 attributeStatus,
+                environment.MinorVersion) || update is null)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_CREATE, attributeStatus);
             }

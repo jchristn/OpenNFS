@@ -158,7 +158,7 @@ namespace OpenNFS.Server.Internal.V41
             Nfs41OpenCreation creation;
             if (create)
             {
-                creation = await CreateOrOpenAsync(target, how!, cancellationToken).ConfigureAwait(false);
+                creation = await CreateOrOpenAsync(target, how!, environment.MinorVersion, cancellationToken).ConfigureAwait(false);
             }
             else if (target.Existing is null)
             {
@@ -437,7 +437,7 @@ namespace OpenNFS.Server.Internal.V41
             return new Nfs41OpenTarget(nfsstat4.NFS4_OK, null, null, refreshed.Handle);
         }
 
-        private async Task<Nfs41OpenCreation> CreateOrOpenAsync(Nfs41OpenTarget target, createhow4 how, CancellationToken cancellationToken)
+        private async Task<Nfs41OpenCreation> CreateOrOpenAsync(Nfs41OpenTarget target, createhow4 how, uint minorVersion, CancellationToken cancellationToken)
         {
             createmode4 mode = how.mode!.Value;
             Nfs41ResolvedHandle? directory = target.Directory;
@@ -466,7 +466,7 @@ namespace OpenNFS.Server.Internal.V41
                 case createmode4.EXCLUSIVE4_1:
                     verifier = how.ch_createboth?.cva_verf?.Value;
                     attributes = how.ch_createboth?.cva_attrs;
-                    allowed = Nfs41AttributeEncoder.GetExclusiveCreateAttributeIds(_Services.Host.Capabilities);
+                    allowed = Nfs41AttributeEncoder.GetExclusiveCreateAttributeIds(_Services.Host.Capabilities, minorVersion);
                     if (attributes is null)
                     {
                         return Nfs41OpenCreation.Failure(nfsstat4.NFS4ERR_BADXDR);
@@ -486,7 +486,7 @@ namespace OpenNFS.Server.Internal.V41
             Nfs41SetAttributeUpdate? update = null;
             if (attributes is not null)
             {
-                if (!Nfs41AttributeDecoder.TryDecodeSettable(attributes, _Services.Host.Capabilities, allowed, out update, out nfsstat4 attributeStatus) || update is null)
+                if (!Nfs41AttributeDecoder.TryDecodeSettable(attributes, _Services.Host.Capabilities, allowed, out update, out nfsstat4 attributeStatus, minorVersion) || update is null)
                 {
                     return Nfs41OpenCreation.Failure(attributeStatus);
                 }

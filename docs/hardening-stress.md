@@ -24,7 +24,6 @@ Containers are named `onfs-hard-stress-*` and labelled `org.opennfs.test=hardeni
 | `OPENNFS_STRESS_SEED` | Fixes the fsx, fsstress and integrity seeds so a failure can be replayed. Every case prints the seed it used. |
 | `OPENNFS_STRESS_TRACE` | A file path. The in-process server appends one line per NFSv4 operation (time, xid, minor version, operation, status). |
 | `OPENNFS_STRESS_MOUNT_OPTIONS` | Extra kernel mount options appended to every mount of the in-process server (letters, digits and `, = _ : .` only), for example `noresvport`. |
-| `OPENNFS_STRESS_V42` | Set to `1` to run the vers=4.2 kernel cases, which otherwise skip (the NFSv4.2 server does not yet serve the RFC 8881 operations a Linux client needs to mount). |
 
 ## Cases
 

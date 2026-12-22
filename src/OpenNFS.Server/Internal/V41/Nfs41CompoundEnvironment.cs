@@ -9,12 +9,24 @@ namespace OpenNFS.Server.Internal.V41
     /// </summary>
     internal sealed class Nfs41CompoundEnvironment
     {
-        internal Nfs41CompoundEnvironment(Nfs41RequestContext request, CancellationToken cancellationToken)
+        internal Nfs41CompoundEnvironment(Nfs41RequestContext request, uint minorVersion, Nfs41AttributeOptions attributeOptions, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(attributeOptions);
             Request = request;
+            MinorVersion = minorVersion;
+            AttributeOptions = attributeOptions;
             CancellationToken = cancellationToken;
         }
+
+        /// <summary>The COMPOUND's minor version: 1, or 2 (RFC 7862, which keeps every NFSv4.1 rule).</summary>
+        internal uint MinorVersion { get; }
+
+        /// <summary>The attribute options for this minor version (what supported_attrs reports).</summary>
+        internal Nfs41AttributeOptions AttributeOptions { get; }
+
+        /// <summary>The minor version as the telemetry label of each operation span.</summary>
+        internal string MinorVersionName => MinorVersion == 2U ? "2" : "1";
 
         internal Nfs41RequestContext Request { get; }
 

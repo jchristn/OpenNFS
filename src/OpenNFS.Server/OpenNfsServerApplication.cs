@@ -29,7 +29,7 @@ namespace OpenNFS.Server
         private const string Nfs40AssemblyName = "OpenNFS.Protocol.V40";
         private const string Nfs40HostTypeName = "OpenNFS.Protocol.V40.Hosting.OpenNfsTcpNfs40ServerHost";
         private const string Nfs42AssemblyName = "OpenNFS.Protocol.V42";
-        private const string Nfs42HostTypeName = "OpenNFS.Server.Internal.V42.OpenNfsTcpNfs42ServerHost";
+        private const string Nfs42ExtensionTypeName = "OpenNFS.Server.Internal.V42.Nfs42MinorVersionExtension";
         private readonly SemaphoreSlim _lifecycleGate = new SemaphoreSlim(1, 1);
         private readonly OpenNfsServerApplicationOptions _options;
         private readonly OpenNfsServer _server;
@@ -379,29 +379,41 @@ namespace OpenNFS.Server
                 Nfs40Port = ReadRequiredIntProperty(nfs40Host, nameof(NfsPort));
             }
 
+            if (!_options.EnableNfs41 && !_options.EnableNfs42)
+            {
+                return;
+            }
+
+            // RFC 7862 Sections 1.2 and 13: NFSv4.2 is NFSv4.1 plus OPTIONAL operations, and RFC 8881 Section 2.4 lets a
+            // client use one client ID with every minor version, so both listeners share one set of client IDs, sessions
+            // and state. Each listener serves only its own minor version.
+            Internal.V41.Nfs41OperationServices services = new Internal.V41.Nfs41OperationServices(_server, CreateNfs41Options(sessionProcessor!), null);
             if (_options.EnableNfs41)
             {
                 Internal.V41.OpenNfsTcpNfs41ServerHost nfs41Host = Internal.V41.OpenNfsTcpNfs41ServerHost.Start(
                     _server,
-                    CreateNfs41Options(sessionProcessor!),
+                    new Internal.V41.Nfs41CompoundService(services, null, servesMinorVersion1: true),
+                    OpenNfsTelemetryNames.ListenerNfs41,
+                    OpenNfsListeners.Nfs41,
                     ListenerAddress,
                     _options.Nfs41Port,
-                    null);
+                    runLeaseLoop: true);
                 startedHosts.Add(nfs41Host);
                 Nfs41Port = nfs41Host.NfsPort;
             }
 
             if (_options.EnableNfs42)
             {
-                object nfs42Host = StartHost(
-                    Nfs42AssemblyName,
-                    Nfs42HostTypeName,
+                Internal.V41.OpenNfsTcpNfs41ServerHost nfs42Host = Internal.V41.OpenNfsTcpNfs41ServerHost.Start(
                     _server,
-                    sessionProcessor!,
+                    new Internal.V41.Nfs41CompoundService(services, CreateNfs42Extension(services), servesMinorVersion1: false),
+                    OpenNfsTelemetryNames.ListenerNfs42,
+                    OpenNfsListeners.Nfs42,
                     ListenerAddress,
-                    _options.Nfs42Port);
-                startedHosts.Add(RequireAsyncDisposable(nfs42Host, Nfs42HostTypeName));
-                Nfs42Port = ReadRequiredIntProperty(nfs42Host, nameof(NfsPort));
+                    _options.Nfs42Port,
+                    runLeaseLoop: !_options.EnableNfs41);
+                startedHosts.Add(nfs42Host);
+                Nfs42Port = nfs42Host.NfsPort;
             }
         }
 
@@ -440,23 +452,21 @@ namespace OpenNFS.Server
                     _server);
             }
 
-            if (_options.EnableNfs41)
+            if (_options.EnableNfs41 || _options.EnableNfs42)
             {
-                Internal.V41.Nfs41RequestHandlerHost nfs41RequestHost = Internal.V41.OpenNfsTcpNfs41ServerHost.StartRequestHandler(
-                    _server,
-                    CreateNfs41Options(sessionProcessor!),
-                    null);
-                startedHosts.Add(nfs41RequestHost);
-                nfs41Handler = nfs41RequestHost.Handler;
-            }
-
-            if (_options.EnableNfs42)
-            {
-                nfs42Handler = InvokeRequiredFactory<Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>>>(
-                    Nfs42AssemblyName,
-                    Nfs42HostTypeName,
-                    _server,
-                    sessionProcessor!);
+                // One dispatcher serves minor versions 1 and 2 over shared state (RFC 7862 Section 1.2, RFC 8881 Section 2.4);
+                // the router answers a minor version that is not enabled with NFS4ERR_MINOR_VERS_MISMATCH before it gets here.
+                Internal.V41.Nfs41OperationServices services = new Internal.V41.Nfs41OperationServices(_server, CreateNfs41Options(sessionProcessor!), null);
+                Internal.V41.Nfs41CompoundService service = new Internal.V41.Nfs41CompoundService(
+                    services,
+                    _options.EnableNfs42 ? CreateNfs42Extension(services) : null,
+                    _options.EnableNfs41);
+                Internal.V41.Nfs41RequestHandlerHost requestHost = new Internal.V41.Nfs41RequestHandlerHost(
+                    service,
+                    Internal.V41.OpenNfsTcpNfs41ServerHost.CreateHandler(service));
+                startedHosts.Add(requestHost);
+                nfs41Handler = _options.EnableNfs41 ? requestHost.Handler : null;
+                nfs42Handler = _options.EnableNfs42 ? requestHost.Handler : null;
             }
 
             NfsProgramVersionRouter router = new NfsProgramVersionRouter(nfsV3Handler, nfs40Handler, nfs41Handler, nfs42Handler);
@@ -492,7 +502,6 @@ namespace OpenNFS.Server
         }
 
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs40HostTypeName, Nfs40AssemblyName)]
-        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs42HostTypeName, Nfs42AssemblyName)]
         [UnconditionalSuppressMessage(
             "Trimming",
             "IL2026",
@@ -569,7 +578,6 @@ namespace OpenNFS.Server
 
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, NfsV3HostTypeName, NfsV3AssemblyName)]
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs40HostTypeName, Nfs40AssemblyName)]
-        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs42HostTypeName, Nfs42AssemblyName)]
         [UnconditionalSuppressMessage(
             "Trimming",
             "IL2026",
@@ -626,6 +634,45 @@ namespace OpenNFS.Server
             Nfs41Port = 0;
             Nfs42Port = 0;
             SingleNfsPort = 0;
+        }
+
+        // The NFSv4.2 operations live in an assembly that references OpenNFS.Server, so the extension is created by name.
+        // The DynamicDependency attribute keeps its internal factory through trimming and native AOT.
+        [DynamicDependency(DynamicallyAccessedMemberTypes.NonPublicMethods, Nfs42ExtensionTypeName, Nfs42AssemblyName)]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2026",
+            Justification = "The extension type is rooted by the DynamicDependency attribute on this method.")]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "The extension type is rooted with its non-public methods by the DynamicDependency attribute on this method.")]
+        private static Internal.V41.INfs41MinorVersionExtension CreateNfs42Extension(Internal.V41.Nfs41OperationServices services)
+        {
+            try
+            {
+                Assembly assembly = Assembly.Load(new AssemblyName(Nfs42AssemblyName));
+                Type extensionType = assembly.GetType(Nfs42ExtensionTypeName, throwOnError: true)!;
+                MethodInfo? factory = extensionType.GetMethod("Create", BindingFlags.NonPublic | BindingFlags.Static);
+                if (factory?.Invoke(null, new object[] { services }) is not Internal.V41.INfs41MinorVersionExtension extension)
+                {
+                    throw new OpenNfsServerStateException("The internal type '" + Nfs42ExtensionTypeName + "' did not expose a usable Create factory.");
+                }
+
+                return extension;
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException is not null)
+            {
+                ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
+                throw;
+            }
+            catch (FileNotFoundException exception)
+            {
+                throw new OpenNfsServerStateException(
+                    "The internal runtime assembly '" + Nfs42AssemblyName + "' is not available. Ensure the OpenNFS server package includes its bundled protocol runtime assemblies.",
+                    OpenNfsServerErrorCategory.Unsupported,
+                    exception);
+            }
         }
 
         private Internal.V41.Nfs41ServerOptions CreateNfs41Options(Nfs41SessionOperationProcessor sessionProcessor)

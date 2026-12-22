@@ -9,9 +9,11 @@ namespace OpenNFS.Server.Internal.V41
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
+    using OpenNFS.Server.Internal.SinglePort;
 
     /// <summary>
-    /// The NFSv4 program (100003, version 4) dispatcher for minor version 1: NULL and COMPOUND.
+    /// The NFSv4 program (100003, version 4) dispatcher for minor version 1, and for minor version 2 when it is built with
+    /// the NFSv4.2 extension (RFC 7862 Section 1.2): NULL and COMPOUND.
     /// </summary>
     internal sealed class Nfs41CompoundService
     {
@@ -22,9 +24,18 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Nfs41CompoundExecutor _Executor;
 
         internal Nfs41CompoundService(Nfs41OperationServices services)
+            : this(services, null, true)
+        {
+        }
+
+        /// <summary>
+        /// Creates a dispatcher over shared services, so several listeners (and minor versions 1 and 2) see the same client
+        /// IDs, sessions and state (RFC 8881 Section 2.4).
+        /// </summary>
+        internal Nfs41CompoundService(Nfs41OperationServices services, INfs41MinorVersionExtension? extension, bool servesMinorVersion1)
         {
             ArgumentNullException.ThrowIfNull(services);
-            _Executor = new Nfs41CompoundExecutor(services);
+            _Executor = new Nfs41CompoundExecutor(services, extension, servesMinorVersion1);
         }
 
         internal Nfs41OperationServices Services => _Executor.Services;
@@ -92,8 +103,11 @@ namespace OpenNFS.Server.Internal.V41
                         await _Executor.Services.RemovedFiles.ApplyMovesOfOtherInstancesAsync(cancellationToken).ConfigureAwait(false);
                     }
 
+                    int minorVersion = NfsProgramVersionRouter.TryReadMinorVersion(request.ProcedurePayload, out uint wireMinorVersion)
+                        ? (int)Math.Min(wireMinorVersion, (uint)int.MaxValue)
+                        : 1;
                     using (NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
-                        NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: 1, cancellationToken)))
+                        NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: minorVersion, cancellationToken)))
                     {
                         reply = await _Executor.ExecuteAsync(request.ProcedurePayload, context, cancellationToken).ConfigureAwait(false);
                     }

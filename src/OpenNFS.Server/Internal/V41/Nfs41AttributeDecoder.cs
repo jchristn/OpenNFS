@@ -22,7 +22,8 @@ namespace OpenNFS.Server.Internal.V41
             NfsServerCapabilities capabilities,
             IReadOnlyCollection<int>? allowedAttributeIds,
             out Nfs41SetAttributeUpdate? update,
-            out nfsstat4 status)
+            out nfsstat4 status,
+            uint minorVersion = 1U)
         {
             ArgumentNullException.ThrowIfNull(capabilities);
             update = null;
@@ -34,7 +35,7 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             List<int> attributeIds = Nfs41AttributeEncoder.GetRequestedAttributeIds(attributes.attrmask);
-            HashSet<int> supported = new HashSet<int>(Nfs41AttributeEncoder.GetSupportedAttributeIds(capabilities));
+            HashSet<int> supported = new HashSet<int>(Nfs41AttributeEncoder.GetSupportedAttributeIds(capabilities, minorVersion));
             HashSet<int> settable = new HashSet<int>(Nfs41AttributeEncoder.GetSettableAttributeIds(capabilities));
             HashSet<int>? allowed = allowedAttributeIds is null ? null : new HashSet<int>(allowedAttributeIds);
 
@@ -306,6 +307,13 @@ namespace OpenNFS.Server.Internal.V41
                     break;
                 case (int)Nfs41Constants.FATTR4_MOUNTED_ON_FILEID:
                     fattr4_mounted_on_fileid.ReadFrom(reader).WriteTo(writer);
+                    break;
+                case Nfs41AttributeEncoder.CloneBlockSizeAttributeId:
+                case Nfs41AttributeEncoder.ChangeAttributeTypeAttributeId:
+                    writer.WriteUInt32(reader.ReadUInt32());
+                    break;
+                case Nfs41AttributeEncoder.SpaceFreedAttributeId:
+                    writer.WriteUInt64(reader.ReadUInt64());
                     break;
                 default:
                     throw new InvalidOperationException("Attempted to decode unsupported NFSv4.1 attribute id " + attributeId + ".");
