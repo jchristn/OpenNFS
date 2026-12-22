@@ -12,8 +12,8 @@ namespace Test.Shared
 
     /// <summary>
     /// Decode-hardening regression cases over a <see cref="OpenNFS.Server.FileSystems.LocalNfsFileSystem"/> export: names
-    /// a host path cannot hold, attributes a READDIR entry cannot encode are NFS statuses, never an exception the connection
-    /// loop turns into SYSTEM_ERR.
+    /// a host path cannot hold, attributes a READDIR entry cannot encode, and host permission errors are NFS statuses, never
+    /// an exception the connection loop turns into SYSTEM_ERR.
     /// </summary>
     internal static class HardeningDecodeHostErrorCases
     {
@@ -28,6 +28,26 @@ namespace Test.Shared
         private const int Nfs4ErrInval = 22;
         private const int Nfs4ErrNoEnt = 2;
         private const int Nfs4ErrAttrNotSupp = 10032;
+        private const int Nfs3ErrAcces = 13;
+
+        /// <summary>Why the host-permission case cannot run here, or null when it can.</summary>
+        internal static string? PermissionSkipReason
+        {
+            get
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    return "Removing read permission with a Unix file mode needs Linux or macOS.";
+                }
+
+                if (string.Equals(Environment.UserName, "root", StringComparison.Ordinal))
+                {
+                    return "The superuser can read a file without read permission, so no permission error would occur.";
+                }
+
+                return null;
+            }
+        }
 
         internal static async Task NamesTheHostCannotHoldAreBadNameAsync(CancellationToken cancellationToken)
         {
@@ -118,6 +138,66 @@ namespace Test.Shared
             ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp);
         }
 
+        internal static async Task HostPermissionErrorsAreAccesAsync(CancellationToken cancellationToken)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(true, cancellationToken).ConfigureAwait(false);
+            string file = Path.Combine(harness.ExportSource, "hello.txt");
+            string directory = Path.Combine(harness.ExportSource, "dir");
+            UnixFileMode fileMode = File.GetUnixFileMode(file);
+            UnixFileMode directoryMode = File.GetUnixFileMode(directory);
+            try
+            {
+                File.SetUnixFileMode(file, UnixFileMode.None);
+                File.SetUnixFileMode(directory, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+                // READ of a file the server process cannot open (RFC 1813 Section 3.3.6: NFS3ERR_ACCES).
+                XdrWriter read = new XdrWriter();
+                read.WriteVariableOpaque(harness.FileHandle);
+                read.WriteUInt64(0UL);
+                read.WriteUInt32(16U);
+                int readStatus = await CallNfs3Async(harness, 6U, read.ToArray(), "NFSv3 READ of an unreadable file", cancellationToken).ConfigureAwait(false);
+                ExpectStatus(readStatus, "NFSv3 READ of an unreadable file", Nfs3ErrAcces);
+
+                // RMDIR of a directory the server cannot list to see whether it is empty (RFC 1813 Section 3.3.13).
+                XdrWriter rmdir = new XdrWriter();
+                rmdir.WriteVariableOpaque(harness.RootHandle);
+                rmdir.WriteString("dir");
+                int rmdirStatus = await CallNfs3Async(harness, 13U, rmdir.ToArray(), "NFSv3 RMDIR of an unlistable directory", cancellationToken).ConfigureAwait(false);
+                ExpectStatus(rmdirStatus, "NFSv3 RMDIR of an unlistable directory", Nfs3ErrAcces);
+
+                // READDIRPLUS of that directory: the handler does not map the error itself, the procedure base does.
+                XdrWriter lookup = new XdrWriter();
+                lookup.WriteVariableOpaque(harness.RootHandle);
+                lookup.WriteString("dir");
+                RpcMessageEnvelope lookupReply = await CallNfs3ReplyAsync(harness, 3U, lookup.ToArray(), "NFSv3 LOOKUP of an unlistable directory", cancellationToken).ConfigureAwait(false);
+                XdrReader lookupReader = new XdrReader(lookupReply.ProcedurePayload);
+                if (lookupReader.ReadInt32() != 0)
+                {
+                    throw new InvalidOperationException("NFSv3 LOOKUP of a directory without read permission must still succeed.");
+                }
+
+                byte[] directoryHandle = lookupReader.ReadVariableOpaque();
+                XdrWriter readDirPlus = new XdrWriter();
+                readDirPlus.WriteVariableOpaque(directoryHandle);
+                readDirPlus.WriteUInt64(0UL);
+                readDirPlus.WriteFixedOpaque(new byte[8]);
+                readDirPlus.WriteUInt32(4096U);
+                readDirPlus.WriteUInt32(8192U);
+                int readDirPlusStatus = await CallNfs3Async(harness, 17U, readDirPlus.ToArray(), "NFSv3 READDIRPLUS of an unlistable directory", cancellationToken).ConfigureAwait(false);
+                ExpectStatus(readDirPlusStatus, "NFSv3 READDIRPLUS of an unlistable directory", Nfs3ErrAcces);
+            }
+            finally
+            {
+                File.SetUnixFileMode(file, fileMode);
+                File.SetUnixFileMode(directory, directoryMode);
+            }
+        }
+
         private static async Task<int> RunSecondOperationAsync(
             HardeningDecodeHarness harness,
             byte[] operation,
@@ -157,6 +237,20 @@ namespace Test.Shared
             }
 
             return reader.ReadInt32();
+        }
+
+        private static async Task<int> CallNfs3Async(HardeningDecodeHarness harness, uint procedure, byte[] payload, string context, CancellationToken cancellationToken)
+        {
+            RpcMessageEnvelope reply = await CallNfs3ReplyAsync(harness, procedure, payload, context, cancellationToken).ConfigureAwait(false);
+            return new XdrReader(reply.ProcedurePayload).ReadInt32();
+        }
+
+        private static async Task<RpcMessageEnvelope> CallNfs3ReplyAsync(HardeningDecodeHarness harness, uint procedure, byte[] payload, string context, CancellationToken cancellationToken)
+        {
+            RpcMessageEnvelope request = harness.CreateCall(NfsProgram, 3U, procedure, payload);
+            RpcMessageEnvelope reply = await HardeningDecodeHarness.CallAsync(token => harness.NfsV3(request, token), context, cancellationToken).ConfigureAwait(false);
+            HardeningDecodeProgramCases.ExpectAccept(reply, accept_stat.SUCCESS, context);
+            return reply;
         }
 
         private static void ExpectStatus(int actual, string context, params int[] allowed)

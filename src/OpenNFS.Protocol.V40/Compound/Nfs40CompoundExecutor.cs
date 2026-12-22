@@ -3594,10 +3594,26 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                 }
 
-                if (destinationIsDirectory
-                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
+                if (destinationIsDirectory)
                 {
-                    return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    bool empty;
+                    try
+                    {
+                        empty = await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_ACCESS);
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_IO);
+                    }
+
+                    if (!empty)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    }
                 }
             }
 

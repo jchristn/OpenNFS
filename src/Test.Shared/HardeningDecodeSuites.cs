@@ -53,6 +53,13 @@ namespace Test.Shared
                     Case("MalformedIntrinsicHandlesNameNothing", "A client-written intrinsic handle with an empty source path, a relative export path, or half a stable identity is NFS3ERR_STALE / NFS4ERR_STALE or BADHANDLE, never an exception (RFC 1813 Section 2.6, RFC 8881 Section 15.1.2.1)", HardeningDecodeHandleCases.MalformedIntrinsicHandlesNameNothingAsync),
                     Case("NamesTheHostCannotHoldAreBadName", "NFSv4.0 CREATE, REMOVE, OPEN, and LOOKUP of a name with a NUL or only whitespace on a local export are NFS4ERR_BADNAME (or INVAL / NOENT), never SYSTEM_ERR (RFC 7530 Section 12.7)", HardeningDecodeHostErrorCases.NamesTheHostCannotHoldAreBadNameAsync),
                     Case("ReadDirAttributesItCannotEncodeAreAStatus", "NFSv4.0 READDIR asking for attributes an entry cannot encode is NFS4ERR_ATTRNOTSUPP or success, never SYSTEM_ERR (RFC 7530 Section 16.24.4)", HardeningDecodeHostErrorCases.ReadDirAttributesItCannotEncodeAreAStatusAsync),
+                    new TestCaseDescriptor(
+                        suiteId: SuiteId,
+                        caseId: "HostPermissionErrorsAreAcces",
+                        displayName: "NFSv3 READ of an unreadable file and RMDIR / READDIRPLUS of an unlistable directory on a local export are NFS3ERR_ACCES, never SYSTEM_ERR (RFC 1813 Section 3.3.6, 3.3.13, 3.3.17)",
+                        tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
+                        skipReason: HardeningDecodeHostErrorCases.PermissionSkipReason,
+                        executeAsync: HardeningDecodeHostErrorCases.HostPermissionErrorsAreAccesAsync),
                     Case("V4TrailingBytesAndBadHeaderAreGarbageArgs", "Bytes after the last declared operation, and a COMPOUND header that cannot be decoded, are GARBAGE_ARGS (RFC 5531 Section 9)", HardeningDecodeCompoundCases.TrailingBytesAndBadHeaderAreGarbageArgsAsync),
                 });
         }
