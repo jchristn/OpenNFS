@@ -651,7 +651,10 @@ namespace OpenNFS.Client.Sessions
 
             try
             {
-                COMPOUND4args destroyCompound = new COMPOUND4args
+                // RFC 8881 18.37.3 and 18.50.3: without SEQUENCE, DESTROY_SESSION and DESTROY_CLIENTID must each be
+                // the only operation of its COMPOUND (otherwise NFS4ERR_NOT_ONLY_OP), and DESTROY_CLIENTID succeeds only
+                // once the client ID has no sessions, so the session goes first in a COMPOUND of its own.
+                COMPOUND4args destroySessionCompound = new COMPOUND4args
                 {
                     tag = MakeTag("client-destroy-session"),
                     minorversion = 1,
@@ -665,6 +668,14 @@ namespace OpenNFS.Client.Sessions
                                 dsa_sessionid = new sessionid4 { Value = sessionId },
                             },
                         },
+                    },
+                };
+                COMPOUND4args destroyClientIdCompound = new COMPOUND4args
+                {
+                    tag = MakeTag("client-destroy-clientid"),
+                    minorversion = 1,
+                    argarray = new[]
+                    {
                         new nfs_argop4
                         {
                             argop = nfs_opnum4.OP_DESTROY_CLIENTID,
@@ -677,7 +688,8 @@ namespace OpenNFS.Client.Sessions
                 };
 
                 using CancellationTokenSource teardownCts = new CancellationTokenSource(callTimeout);
-                await connection.SendCompoundAsync(destroyCompound, teardownCts.Token).ConfigureAwait(false);
+                await connection.SendCompoundAsync(destroySessionCompound, teardownCts.Token).ConfigureAwait(false);
+                await connection.SendCompoundAsync(destroyClientIdCompound, teardownCts.Token).ConfigureAwait(false);
             }
             catch (Exception)
             {
