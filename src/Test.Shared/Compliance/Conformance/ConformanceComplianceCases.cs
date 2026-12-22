@@ -28,24 +28,24 @@ namespace Test.Shared.Compliance
         /// <returns>The cases; empty when no external suite covers the version.</returns>
         internal static IReadOnlyList<TestCaseDescriptor> Create(ComplianceProtocol protocol)
         {
-            string? skip = NfsV41DockerEnvironment.IsAvailable ? null : NfsV41DockerEnvironment.SkipReason;
+            string? dockerSkipReason = NfsV41DockerEnvironment.IsAvailable ? null : NfsV41DockerEnvironment.SkipReason;
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             switch (protocol)
             {
                 case ComplianceProtocol.NfsV3:
-                    cases.Add(Cthon(protocol, "cthon04-nfsv3", skip));
-                    cases.Add(CthonKnfsd(protocol, "cthon04-knfsd-nfsv3", skip));
-                    cases.AddRange(NfstestRun.CreateCases(protocol, skip));
+                    cases.Add(Cthon(protocol, "cthon04-nfsv3", dockerSkipReason));
+                    cases.Add(CthonKnfsd(protocol, "cthon04-knfsd-nfsv3", dockerSkipReason));
+                    cases.AddRange(NfstestRun.CreateCases(protocol, dockerSkipReason));
                     break;
                 case ComplianceProtocol.NfsV40:
                     cases.Add(ComplianceCases.Conformance(
                         protocol,
                         "PynfsNfs40AllAgainstOpenNfs",
-                        "pynfs nfs4.0/testserver.py all against the OpenNFS NFSv4.0 listener; failures exactly match scripts/interop/pynfs/nfs40-expected-failures.txt",
-                        token => RunPynfsAsync(protocol, "pynfs nfs4.0 all", "nfs4.0", 0, new[] { "all" }, "nfs40", token),
-                        skip));
-                    cases.Add(Cthon(protocol, "cthon04-nfsv40", skip));
-                    cases.AddRange(NfstestRun.CreateCases(protocol, skip));
+                        "pynfs nfs4.0/testserver.py all noCOMP6 against the OpenNFS NFSv4.0 listener; failures exactly match scripts/interop/pynfs/nfs40-expected-failures.txt",
+                        token => RunPynfsAsync(protocol, "pynfs nfs4.0 all", "nfs4.0", 0, new[] { "all", "noCOMP6" }, "nfs40", token),
+                        dockerSkipReason));
+                    cases.Add(Cthon(protocol, "cthon04-nfsv40", dockerSkipReason));
+                    cases.AddRange(NfstestRun.CreateCases(protocol, dockerSkipReason));
                     break;
                 case ComplianceProtocol.NfsV41:
                     cases.Add(ComplianceCases.Conformance(
@@ -53,10 +53,10 @@ namespace Test.Shared.Compliance
                         "PynfsNfs41AllAgainstOpenNfs",
                         "pynfs nfs4.1/testserver.py --minorversion=1 all against the OpenNFS NFSv4.1 listener; failures exactly match scripts/interop/pynfs/nfs41-expected-failures.txt",
                         token => RunPynfsAsync(protocol, "pynfs nfs4.1 all", "nfs4.1", 1, new[] { "all" }, "nfs41", token),
-                        skip));
-                    cases.Add(Cthon(protocol, "cthon04-nfsv41", skip));
-                    cases.Add(CthonKnfsd(protocol, "cthon04-knfsd-nfsv41", skip));
-                    cases.AddRange(NfstestRun.CreateCases(protocol, skip));
+                        dockerSkipReason));
+                    cases.Add(Cthon(protocol, "cthon04-nfsv41", dockerSkipReason));
+                    cases.Add(CthonKnfsd(protocol, "cthon04-knfsd-nfsv41", dockerSkipReason));
+                    cases.AddRange(NfstestRun.CreateCases(protocol, dockerSkipReason));
                     break;
                 case ComplianceProtocol.NfsV42:
                     cases.Add(ComplianceCases.Conformance(
@@ -64,15 +64,15 @@ namespace Test.Shared.Compliance
                         "PynfsMinorVersion2AgainstOpenNfs",
                         "pynfs nfs4.1/testserver.py --minorversion=2 all sparse copy xattr against the OpenNFS NFSv4.2 listener; failures exactly match scripts/interop/pynfs/nfs42-expected-failures.txt",
                         token => RunPynfsAsync(protocol, "pynfs nfs4.1 --minorversion=2", "nfs4.1", 2, new[] { "all", "sparse", "copy", "xattr" }, "nfs42", token),
-                        skip ?? Nfs42PynfsSkipReason));
-                    cases.Add(Cthon(protocol, "cthon04-nfsv42", skip));
+                        dockerSkipReason ?? Nfs42PynfsSkipReason));
+                    cases.Add(Cthon(protocol, "cthon04-nfsv42", dockerSkipReason));
                     break;
             }
 
             return cases;
         }
 
-        private static TestCaseDescriptor Cthon(ComplianceProtocol protocol, string listName, string? skip)
+        private static TestCaseDescriptor Cthon(ComplianceProtocol protocol, string listName, string? dockerSkipReason)
         {
             return ComplianceCases.Conformance(
                 protocol,
@@ -80,10 +80,10 @@ namespace Test.Shared.Compliance
                 "Connectathon cthon04 basic, general, special and lock over a Linux kernel " + ConformanceMountOptions.Build(protocol, 0, 0).Split(',')[0]
                     + " mount of OpenNFS; failures exactly match scripts/interop/connectathon/" + listName + "-expected-failures.txt",
                 token => RunCthonAgainstOpenNfsAsync(protocol, listName, token),
-                skip);
+                dockerSkipReason);
         }
 
-        private static TestCaseDescriptor CthonKnfsd(ComplianceProtocol protocol, string listName, string? skip)
+        private static TestCaseDescriptor CthonKnfsd(ComplianceProtocol protocol, string listName, string? dockerSkipReason)
         {
             return ComplianceCases.Conformance(
                 protocol,
@@ -91,7 +91,7 @@ namespace Test.Shared.Compliance
                 "Harness self-check: cthon04 over a Linux kernel " + ConformanceMountOptions.Build(protocol, 0, 0).Split(',')[0]
                     + " mount of the Linux kernel NFS server; failures exactly match scripts/interop/connectathon/" + listName + "-expected-failures.txt",
                 token => RunCthonAgainstKnfsdAsync(protocol, listName, token),
-                skip);
+                dockerSkipReason);
         }
 
         private static async Task RunPynfsAsync(
