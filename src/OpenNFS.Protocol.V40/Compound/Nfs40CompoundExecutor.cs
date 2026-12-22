@@ -1786,6 +1786,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         : null);
             }
 
+            _stateManager.CommitLockRefused(preparation.PendingOperation);
             return CreateLockResult(
                 MapLockDisposition(response.Disposition),
                 deniedPayload: response.Disposition == NfsLockDisposition.Denied
@@ -2614,9 +2615,10 @@ namespace OpenNFS.Protocol.V40.Compound
                 {
                     stateid = transition.StateId,
                     cinfo = Nfs40MutationSupport.CreateChangeInfo(beforeChangePathInfo, afterChangePathInfo),
-                    rflags = transition.RequiresConfirmation
+                    rflags = (transition.RequiresConfirmation
                         ? (uint)Nfs40Constants.OPEN4_RESULT_CONFIRM
-                        : 0U,
+                        : 0U)
+                        | (_server.Capabilities.Locking is null ? 0U : (uint)Nfs40Constants.OPEN4_RESULT_LOCKTYPE_POSIX),
                     attrset = appliedCreateAttributeIds.Length == 0
                         ? Nfs40MutationSupport.CreateEmptyAttributeSet()
                         : Nfs40AttributeEncoder.CreateBitmap(appliedCreateAttributeIds),

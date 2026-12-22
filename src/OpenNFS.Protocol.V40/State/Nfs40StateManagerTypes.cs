@@ -199,6 +199,8 @@ namespace OpenNFS.Protocol.V40.State
 
         internal ulong ClientId { get; }
 
+        internal uint InitialLockSequenceId { get; init; } = 1U;
+
         internal bool ConsumesOpenSequenceId { get; }
 
         internal LockOwnerRecord? ExistingLockOwner { get; }

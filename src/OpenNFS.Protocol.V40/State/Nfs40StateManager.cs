@@ -469,6 +469,7 @@ namespace OpenNFS.Protocol.V40.State
             await RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
             DateTimeOffset now = GetUtcNow();
             ClientRecord? clientRecord;
+            OpenOwnerRecord? ownerRecord;
 
             lock (_syncRoot)
             {
@@ -482,9 +483,9 @@ namespace OpenNFS.Protocol.V40.State
                     shareDeny,
                     now,
                     out clientRecord,
-                    out _,
+                    out ownerRecord,
                     out _);
-                if (status != nfsstat4.NFS4_OK || clientRecord is null)
+                if (status != nfsstat4.NFS4_OK || clientRecord is null || ownerRecord is null)
                 {
                     return status;
                 }
@@ -503,12 +504,19 @@ namespace OpenNFS.Protocol.V40.State
                 NfsStateConflictScope.OtherInstances,
                 now,
                 cancellationToken).ConfigureAwait(false);
-            return result.ConflictKind switch
+            if (result.ConflictKind == NfsStateConflictKind.None)
             {
-                NfsStateConflictKind.None => nfsstat4.NFS4_OK,
-                NfsStateConflictKind.Delegation => nfsstat4.NFS4ERR_DELAY,
-                _ => nfsstat4.NFS4ERR_SHARE_DENIED,
-            };
+                return nfsstat4.NFS4_OK;
+            }
+
+            lock (_syncRoot)
+            {
+                ownerRecord.NextExpectedSequenceId++;
+            }
+
+            return result.ConflictKind == NfsStateConflictKind.Delegation
+                ? nfsstat4.NFS4ERR_DELAY
+                : nfsstat4.NFS4ERR_SHARE_DENIED;
         }
 
         internal async Task<Nfs40OpenStateTransitionResult> ReclaimOpenAsync(
@@ -580,11 +588,6 @@ namespace OpenNFS.Protocol.V40.State
 
                 if (!clientRecord.OpenOwners.TryGetValue(ownerKey, out OpenOwnerRecord? ownerRecord))
                 {
-                    if (!IsValidInitialOpenOwnerSequenceId(sequenceId.Value))
-                    {
-                        return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_BAD_SEQID);
-                    }
-
                     ownerRecord = new OpenOwnerRecord(clientRecord, ownerKey, ownerBytes, sequenceId.Value);
                     clientRecord.OpenOwners.Add(ownerKey, ownerRecord);
                 }
@@ -596,6 +599,7 @@ namespace OpenNFS.Protocol.V40.State
 
                 if (ConflictsUnlocked(fileKey, ownerRecord, shareAccess, shareDeny))
                 {
+                    ownerRecord.NextExpectedSequenceId++;
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_RECLAIM_CONFLICT);
                 }
 
@@ -1028,6 +1032,7 @@ namespace OpenNFS.Protocol.V40.State
             DateTimeOffset now = GetUtcNow();
             string ownerKey = Convert.ToHexString(ownerBytes);
             string identity;
+            OpenStateRecord reclaimOpenState;
 
             lock (_syncRoot)
             {
@@ -1040,18 +1045,24 @@ namespace OpenNFS.Protocol.V40.State
                     reclaim,
                     now,
                     out ClientRecord? clientRecord,
-                    out _);
-                if (status != nfsstat4.NFS4_OK || clientRecord is null)
+                    out OpenStateRecord? validatedOpenState);
+                if (status != nfsstat4.NFS4_OK || clientRecord is null || validatedOpenState is null)
                 {
                     return new Nfs40LockPreparationResult(status);
                 }
 
                 identity = CreateClientIdentity(clientRecord);
+                reclaimOpenState = validatedOpenState;
             }
 
             if (reclaim
                 && !await _store.HasReclaimableLockAsync(identity, ownerKey, fileKey, cancellationToken).ConfigureAwait(false))
             {
+                lock (_syncRoot)
+                {
+                    reclaimOpenState.Owner.NextExpectedSequenceId++;
+                }
+
                 return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_RECLAIM_BAD);
             }
 
@@ -1071,7 +1082,7 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40LockPreparationResult(status);
                 }
 
-                if (clientRecord.LockOwners.ContainsKey(ownerKey) || lockSequenceId.Value != 1U)
+                if (clientRecord.LockOwners.ContainsKey(ownerKey))
                 {
                     return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_BAD_SEQID);
                 }
@@ -1086,7 +1097,10 @@ namespace OpenNFS.Protocol.V40.State
                         ownerKey,
                         existingLockOwner: null,
                         existingLockState: null,
-                        consumesOpenSequenceId: true));
+                        consumesOpenSequenceId: true)
+                    {
+                        InitialLockSequenceId = lockSequenceId.Value,
+                    });
             }
         }
 
@@ -1109,18 +1123,6 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
                 bool graceActive = IsGracePeriodActiveUnlocked(now);
-                if (reclaim)
-                {
-                    if (!graceActive)
-                    {
-                        return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_NO_GRACE);
-                    }
-                }
-                else if (graceActive)
-                {
-                    return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_GRACE);
-                }
-
                 nfsstat4 lookupStatus = LookupLockStateUnlocked(lockStateId, now, out LockStateRecord? lockState);
                 if (lookupStatus != nfsstat4.NFS4_OK || lockState is null)
                 {
@@ -1135,6 +1137,17 @@ namespace OpenNFS.Protocol.V40.State
                 if (lockSequenceId.Value != lockState.Owner.NextExpectedSequenceId)
                 {
                     return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_BAD_SEQID);
+                }
+
+                // RFC 7530 section 9.1.7: the client advances the seqid after NFS4ERR_GRACE and NFS4ERR_NO_GRACE, so the
+                // server does too; the seqid is checked first.
+                nfsstat4 graceStatus = reclaim
+                    ? (graceActive ? nfsstat4.NFS4_OK : nfsstat4.NFS4ERR_NO_GRACE)
+                    : (graceActive ? nfsstat4.NFS4ERR_GRACE : nfsstat4.NFS4_OK);
+                if (graceStatus != nfsstat4.NFS4_OK)
+                {
+                    lockState.Owner.NextExpectedSequenceId++;
+                    return new Nfs40LockPreparationResult(graceStatus);
                 }
 
                 return new Nfs40LockPreparationResult(
@@ -1261,7 +1274,7 @@ namespace OpenNFS.Protocol.V40.State
                 pendingOperation.Client.LockStateKeys.Add(lockState.TokenKey);
                 pendingOperation.OpenState.LockStateKeys.Add(lockState.TokenKey);
                 lockOwner.StateKeys.Add(lockState.TokenKey);
-                lockOwner.NextExpectedSequenceId++;
+                lockOwner.NextExpectedSequenceId = unchecked(pendingOperation.InitialLockSequenceId + 1U);
                 if (pendingOperation.ConsumesOpenSequenceId)
                 {
                     pendingOperation.OpenState.Owner.NextExpectedSequenceId++;
@@ -1270,6 +1283,27 @@ namespace OpenNFS.Protocol.V40.State
                 pendingOperation.Client.LastRenewUtc = now;
                 EnqueueLockOwnerUpsertUnlocked(lockState);
                 return new Nfs40LockTransitionResult(nfsstat4.NFS4_OK, lockState.CreateStateId());
+            }
+        }
+
+        /// <summary>
+        /// Records that a prepared LOCK was refused (NFS4ERR_DENIED and similar): RFC 7530 section 9.1.7 has the client
+        /// advance the seqid it used, so the open-owner seqid (new lock-owner) or the lock-owner seqid advances here too.
+        /// </summary>
+        /// <param name="pendingOperation">The prepared operation.</param>
+        internal void CommitLockRefused(Nfs40PendingLockOperation pendingOperation)
+        {
+            ArgumentNullException.ThrowIfNull(pendingOperation);
+            lock (_syncRoot)
+            {
+                if (pendingOperation.ExistingLockOwner is not null)
+                {
+                    pendingOperation.ExistingLockOwner.NextExpectedSequenceId++;
+                }
+                else if (pendingOperation.ConsumesOpenSequenceId)
+                {
+                    pendingOperation.OpenState.Owner.NextExpectedSequenceId++;
+                }
             }
         }
 
@@ -1343,11 +1377,6 @@ namespace OpenNFS.Protocol.V40.State
         private static bool BytesEqual(byte[] left, byte[] right)
         {
             return left.AsSpan().SequenceEqual(right);
-        }
-
-        private static bool IsValidInitialOpenOwnerSequenceId(uint sequenceId)
-        {
-            return sequenceId == 0U || sequenceId == 1U;
         }
 
         private static bool DeniesRead(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_READ) != 0U;
@@ -1649,7 +1678,6 @@ namespace OpenNFS.Protocol.V40.State
                     _statesByToken.Remove(stateRecord.TokenKey);
                     _openStateRemovalGeneration++;
                     stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
-                    stateRecord.Owner.NextExpectedSequenceId--;
                 }
             }
         }
@@ -1881,21 +1909,6 @@ namespace OpenNFS.Protocol.V40.State
             out OpenStateRecord? openState)
         {
             clientRecord = null;
-            bool graceActive = IsGracePeriodActiveUnlocked(now);
-            if (reclaim)
-            {
-                if (!graceActive)
-                {
-                    openState = null;
-                    return nfsstat4.NFS4ERR_NO_GRACE;
-                }
-            }
-            else if (graceActive)
-            {
-                openState = null;
-                return nfsstat4.NFS4ERR_GRACE;
-            }
-
             nfsstat4 lookupStatus = LookupOpenStateUnlocked(openStateId, now, out openState);
             if (lookupStatus != nfsstat4.NFS4_OK || openState is null)
             {
@@ -1926,6 +1939,18 @@ namespace OpenNFS.Protocol.V40.State
                 return nfsstat4.NFS4ERR_BAD_STATEID;
             }
 
+            // RFC 7530 section 9.1.7: the seqid is checked first and advances on NFS4ERR_GRACE and NFS4ERR_NO_GRACE.
+            bool graceActive = IsGracePeriodActiveUnlocked(now);
+            nfsstat4 graceStatus = reclaim
+                ? (graceActive ? nfsstat4.NFS4_OK : nfsstat4.NFS4ERR_NO_GRACE)
+                : (graceActive ? nfsstat4.NFS4ERR_GRACE : nfsstat4.NFS4_OK);
+            if (graceStatus != nfsstat4.NFS4_OK)
+            {
+                openState.Owner.NextExpectedSequenceId++;
+                clientRecord = null;
+                return graceStatus;
+            }
+
             return nfsstat4.NFS4_OK;
         }
 
@@ -1945,16 +1970,6 @@ namespace OpenNFS.Protocol.V40.State
             ownerRecord = null;
             recallRequests = Array.Empty<Nfs40DelegationRecallInfo>();
 
-            if (!IsValidShareAccess(shareAccess) || !IsValidShareDeny(shareDeny))
-            {
-                return nfsstat4.NFS4ERR_INVAL;
-            }
-
-            if (IsGracePeriodActiveUnlocked(now))
-            {
-                return nfsstat4.NFS4ERR_GRACE;
-            }
-
             nfsstat4 clientStatus = ValidateConfirmedClientUnlocked(clientId, now, out clientRecord);
             if (clientStatus != nfsstat4.NFS4_OK || clientRecord is null)
             {
@@ -1964,11 +1979,6 @@ namespace OpenNFS.Protocol.V40.State
             string ownerKey = Convert.ToHexString(ownerBytes);
             if (!clientRecord.OpenOwners.TryGetValue(ownerKey, out ownerRecord))
             {
-                if (!IsValidInitialOpenOwnerSequenceId(sequenceId))
-                {
-                    return nfsstat4.NFS4ERR_BAD_SEQID;
-                }
-
                 ownerRecord = new OpenOwnerRecord(clientRecord, ownerKey, ownerBytes, sequenceId);
                 clientRecord.OpenOwners.Add(ownerKey, ownerRecord);
             }
@@ -1976,6 +1986,20 @@ namespace OpenNFS.Protocol.V40.State
             if (sequenceId != ownerRecord.NextExpectedSequenceId)
             {
                 return nfsstat4.NFS4ERR_BAD_SEQID;
+            }
+
+            // RFC 7530 section 9.1.7: past the seqid check every error except the listed few advances the open-owner
+            // seqid, because the client advances it.
+            if (!IsValidShareAccess(shareAccess) || !IsValidShareDeny(shareDeny))
+            {
+                ownerRecord.NextExpectedSequenceId++;
+                return nfsstat4.NFS4ERR_INVAL;
+            }
+
+            if (IsGracePeriodActiveUnlocked(now))
+            {
+                ownerRecord.NextExpectedSequenceId++;
+                return nfsstat4.NFS4ERR_GRACE;
             }
 
             if (TryRecallConflictingDelegationsUnlocked(
@@ -1988,11 +2012,13 @@ namespace OpenNFS.Protocol.V40.State
                 recallRequests = pendingRecalls is null
                     ? Array.Empty<Nfs40DelegationRecallInfo>()
                     : pendingRecalls;
+                ownerRecord.NextExpectedSequenceId++;
                 return nfsstat4.NFS4ERR_DELAY;
             }
 
             if (ConflictsUnlocked(fileKey, ownerRecord, shareAccess, shareDeny))
             {
+                ownerRecord.NextExpectedSequenceId++;
                 return nfsstat4.NFS4ERR_SHARE_DENIED;
             }
 
