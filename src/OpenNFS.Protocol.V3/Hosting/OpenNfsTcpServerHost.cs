@@ -151,9 +151,7 @@ namespace OpenNFS.Protocol.V3.Hosting
             MountV3Service mountService = new MountV3Service(server);
             Nfs3ProcedureDispatcher dispatcher = new Nfs3ProcedureDispatcher(
                 Nfs3ProcedureHandlerFactory.CreateDefault(server),
-                duplicateRequestCache: null,
-                rpcSecGssAuthenticator: server.Settings.RpcSecGssAuthenticator,
-                rpcSecGssMechanism: server.Settings.RpcSecGssMechanism);
+                duplicateRequestCache: null);
             NsmRecoveryCoordinator recoveryCoordinator = new NsmRecoveryCoordinator();
             NlmV4Service nlmService = new NlmV4Service(server, recoveryCoordinator: recoveryCoordinator);
             NsmService nsmService = new NsmService(recoveryCoordinator);

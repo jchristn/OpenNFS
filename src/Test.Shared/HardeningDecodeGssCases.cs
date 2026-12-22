@@ -57,9 +57,9 @@ namespace Test.Shared
             await fixture.ExpectDeniedAsync(hugeHandle.ToArray(), Array.Empty<byte>(), auth_stat.AUTH_BADCRED, "handle length 0xFFFFFFFF", cancellationToken).ConfigureAwait(false);
             await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureInit, 0U, ServiceNone, new byte[] { 1 }), Array.Empty<byte>(), auth_stat.AUTH_BADCRED, "INIT with a handle", cancellationToken).ConfigureAwait(false);
 
-            // A handle that names no context is a context problem (RFC 2203 Section 5.3.3.3).
-            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, new byte[] { 9, 9, 9 }), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CTXPROBLEM, "unknown handle", cancellationToken).ConfigureAwait(false);
-            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, Array.Empty<byte>()), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CTXPROBLEM, "DATA with an empty handle", cancellationToken).ConfigureAwait(false);
+            // A handle that names no context: "no context" is RPCSEC_GSS_CREDPROBLEM (RFC 2203 Section 5.3.3.3).
+            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, new byte[] { 9, 9, 9 }), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CREDPROBLEM, "unknown handle", cancellationToken).ConfigureAwait(false);
+            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, Array.Empty<byte>()), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CREDPROBLEM, "DATA with an empty handle", cancellationToken).ConfigureAwait(false);
         }
 
         internal static async Task IntegrityAndPrivacyBodiesAsync(CancellationToken cancellationToken)
@@ -253,6 +253,11 @@ namespace Test.Shared
 
         private static string DescribeOutcome(RpcSecGssCallDisposition disposition)
         {
+            if (disposition.IsDiscarded)
+            {
+                return "discarded";
+            }
+
             if (disposition.ContinueProcessing)
             {
                 return disposition.HasProcedurePayload ? "dispatch-unwrapped" : "dispatch";
@@ -266,7 +271,8 @@ namespace Test.Shared
 
         private static void CheckDisposition(RpcSecGssCallDisposition disposition, string context)
         {
-            if (disposition.ContinueProcessing)
+            // RFC 2203 Section 5.3.3.1: a replayed or below-window sequence number is dropped without a reply.
+            if (disposition.ContinueProcessing || disposition.IsDiscarded)
             {
                 return;
             }
@@ -280,7 +286,7 @@ namespace Test.Shared
             if (body?.stat == reply_stat.MSG_DENIED)
             {
                 auth_stat? why = body.rreply?.stat_value;
-                if (why != auth_stat.AUTH_BADCRED && why != auth_stat.RPCSEC_GSS_CTXPROBLEM && why != auth_stat.RPCSEC_GSS_CREDPROBLEM && why != auth_stat.AUTH_TOOWEAK)
+                if (why != auth_stat.AUTH_BADCRED && why != auth_stat.AUTH_REJECTEDCRED && why != auth_stat.RPCSEC_GSS_CTXPROBLEM && why != auth_stat.RPCSEC_GSS_CREDPROBLEM && why != auth_stat.AUTH_TOOWEAK)
                 {
                     throw new InvalidOperationException("RPCSEC_GSS rejection " + HardeningDecodeHarness.Describe(reply) + " is not one RFC 2203 Section 5.3.3.3 allows: " + context);
                 }
@@ -397,6 +403,18 @@ namespace Test.Shared
                     credential: new opaque_auth { flavor = auth_flavor.RPCSEC_GSS, body = credential },
                     verifier: RpcAuthenticationCodec.CreateNone(),
                     procedurePayload: payload);
+
+                // RFC 2203 Section 5.3.1: every request but a creation request carries the checksum of its header.
+                bool isCreation = credential.Length >= 8 && (credential[7] == ProcedureInit || credential[7] == 2U) && credential[4] == 0 && credential[5] == 0 && credential[6] == 0;
+                if (!isCreation)
+                {
+                    request.Header.body!.cbody!.verf = new opaque_auth
+                    {
+                        flavor = auth_flavor.RPCSEC_GSS,
+                        body = HardeningDecodeGssMechanism.Mic(RpcSecGssVerifierCodec.WriteCallHeaderChecksumInput(request.Header)),
+                    };
+                }
+
                 LastRequest = request;
                 RpcSecGssCallDisposition disposition = await RpcSecGssCallProcessor.ProcessAsync(request, _Authenticator, _Mechanism, cancellationToken).ConfigureAwait(false);
                 LastDisposition = disposition;

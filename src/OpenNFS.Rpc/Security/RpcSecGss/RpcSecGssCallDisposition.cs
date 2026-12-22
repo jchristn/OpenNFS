@@ -4,9 +4,9 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
     using OpenNFS.Rpc.RpcMessages;
 
     /// <summary>
-    /// The disposition of an RPCSEC_GSS-aware credential evaluation: either the dispatcher should
-    /// continue to its own procedure dispatch (with optional authenticated identity attached) or it
-    /// should send the supplied reply directly back to the caller without further processing.
+    /// The disposition of an RPCSEC_GSS-aware credential evaluation: the dispatcher should continue to its own procedure
+    /// dispatch (with optional authenticated identity attached), send the supplied reply directly back to the caller, or
+    /// send nothing at all (<see cref="IsDiscarded"/>, RFC 2203 Section 5.3.3.1).
     /// </summary>
     public sealed class RpcSecGssCallDisposition
     {
@@ -35,7 +35,15 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         public bool ContinueProcessing { get; }
 
         /// <summary>
-        /// Gets the reply to send back to the caller when <see cref="ContinueProcessing"/> is <c>false</c>.
+        /// Gets a value indicating whether the call must be silently discarded: no reply of any kind is sent. RFC 2203
+        /// Section 5.3.3.1 requires this for a DATA or DESTROY request whose sequence number is below the window or was
+        /// already seen. When <c>true</c>, <see cref="ContinueProcessing"/> is <c>false</c> and <see cref="Reply"/> is <c>null</c>.
+        /// </summary>
+        public bool IsDiscarded { get; private set; }
+
+        /// <summary>
+        /// Gets the reply to send back to the caller when <see cref="ContinueProcessing"/> is <c>false</c>; <c>null</c> when
+        /// <see cref="IsDiscarded"/> is <c>true</c>.
         /// </summary>
         public RpcMessageEnvelope? Reply { get; }
 
@@ -103,6 +111,17 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
             return HasProcedurePayload
                 ? new RpcMessageEnvelope(request.Header, ProcedurePayload, request.RequesterIdentity, request.Connection)
                 : request;
+        }
+
+        /// <summary>
+        /// Builds a "send no reply" disposition (RFC 2203 Section 5.3.3.1).
+        /// </summary>
+        /// <returns>The disposition.</returns>
+        public static RpcSecGssCallDisposition Discard()
+        {
+            RpcSecGssCallDisposition disposition = new RpcSecGssCallDisposition(continueProcessing: false, reply: null, authenticatedCall: null);
+            disposition.IsDiscarded = true;
+            return disposition;
         }
 
         /// <summary>

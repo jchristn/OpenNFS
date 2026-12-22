@@ -33,6 +33,8 @@ namespace OpenNFS.Server.Internal.V41
 
         internal State.NfsRemovedFileCoordinator? RemovedFiles => _Server.Settings.RemovedFiles;
 
+        internal OpenNfsServerSettings Settings => _Server.Settings;
+
         /// <summary>
         /// Releases host object references and removed files that no open state refers to any more.
         /// </summary>

@@ -1,12 +1,14 @@
 namespace OpenNFS.Protocol.V40.Compound
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V40.Generated;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using static Nfs40CompoundNavigationResults;
 
     internal sealed class Nfs40CompoundNamespaceLookupOperations
@@ -206,19 +208,28 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateLookupParentResult(nfsstat4.NFS4_OK);
         }
 
-        private static secinfo4[] CreateSupportedSecurityInfos()
+        private secinfo4[] CreateSupportedSecurityInfos()
         {
-            return new[]
+            // RFC 7530 Section 16.31.4: the flavors the server accepts, in order of preference; the Kerberos V5 triples
+            // (Section 3.2.1.1) only when an RPCSEC_GSS mechanism is registered.
+            List<secinfo4> flavors = new List<secinfo4>();
+            foreach (uint service in NfsSecurityFlavorCatalog.GetRpcSecGssServices(_server.Settings))
             {
-                new secinfo4
+                flavors.Add(new secinfo4
                 {
-                    flavor = (uint)auth_flavor.AUTH_NONE,
-                },
-                new secinfo4
-                {
-                    flavor = (uint)auth_flavor.AUTH_SYS,
-                },
-            };
+                    flavor = NfsSecurityFlavorCatalog.RpcSecGssFlavor,
+                    flavor_info = new rpcsec_gss_info
+                    {
+                        oid = new sec_oid4 { Value = NfsSecurityFlavorCatalog.GetKerberosV5Oid() },
+                        qop = new qop4 { Value = 0U },
+                        service = (rpc_gss_svc_t)service,
+                    },
+                });
+            }
+
+            flavors.Add(new secinfo4 { flavor = (uint)auth_flavor.AUTH_NONE });
+            flavors.Add(new secinfo4 { flavor = (uint)auth_flavor.AUTH_SYS });
+            return flavors.ToArray();
         }
     }
 }

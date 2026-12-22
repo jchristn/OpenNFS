@@ -194,7 +194,9 @@ namespace OpenNFS.Rpc.Transport
 
                             try
                             {
-                                reply = await handler(request, connectionIdentity, cancellationToken).ConfigureAwait(false);
+                                reply = options.RpcSecGss is null
+                                    ? await handler(request, connectionIdentity, cancellationToken).ConfigureAwait(false)
+                                    : await options.RpcSecGss.DispatchAsync(request, connectionIdentity, handler, cancellationToken).ConfigureAwait(false);
                             }
                             catch (OperationCanceledException)
                             {
@@ -212,6 +214,12 @@ namespace OpenNFS.Rpc.Transport
                                     xid: request.Header.xid,
                                     status: accept_stat.SYSTEM_ERR);
                             }
+                        }
+
+                        if (RpcNoReply.IsNoReply(reply))
+                        {
+                            // RFC 2203 Section 5.3.3.1 and Section 5.3.3.4: the call is silently discarded.
+                            continue;
                         }
 
                         try
