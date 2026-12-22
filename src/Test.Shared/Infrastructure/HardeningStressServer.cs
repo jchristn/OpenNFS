@@ -24,6 +24,7 @@ namespace Test.Shared.Infrastructure
     {
         internal const string ExportPath = "/export";
         internal const string TraceVariable = "OPENNFS_STRESS_TRACE";
+        internal const string MountOptionsVariable = "OPENNFS_STRESS_MOUNT_OPTIONS";
 
         private readonly int[] _Ports;
         private OpenNfsServerApplication _Application;
@@ -130,22 +131,48 @@ namespace Test.Shared.Infrastructure
             return MountCommand(version, mountPoint, "host.docker.internal", MountPort, NfsV3Port, Nfs40Port, Nfs41Port, Nfs42Port);
         }
 
+        /// <summary>
+        /// Extra kernel mount options from <c>OPENNFS_STRESS_MOUNT_OPTIONS</c> (for example <c>noresvport</c>), with a
+        /// leading comma, or an empty string.
+        /// </summary>
+        private static string ExtraMountOptions
+        {
+            get
+            {
+                string? extra = Environment.GetEnvironmentVariable(MountOptionsVariable);
+                if (string.IsNullOrWhiteSpace(extra))
+                {
+                    return string.Empty;
+                }
+
+                foreach (char character in extra)
+                {
+                    if (!char.IsLetterOrDigit(character) && character != ',' && character != '=' && character != '_' && character != ':' && character != '.')
+                    {
+                        throw new InvalidOperationException(MountOptionsVariable + " may hold only letters, digits and , = _ : . characters.");
+                    }
+                }
+
+                return "," + extra.Trim();
+            }
+        }
+
         internal static string MountCommand(string version, string mountPoint, string host, int mountPort, int nfsV3Port, int nfs40Port, int nfs41Port, int nfs42Port)
         {
             switch (version)
             {
                 case "3":
-                    return "mkdir -p " + mountPoint + " && mount -t nfs -o vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=100,port="
+                    return "mkdir -p " + mountPoint + " && mount -t nfs -o vers=3,proto=tcp,mountproto=tcp,nolock,hard,timeo=100" + ExtraMountOptions + ",port="
                         + nfsV3Port.ToString(CultureInfo.InvariantCulture) + ",mountport=" + mountPort.ToString(CultureInfo.InvariantCulture)
                         + " " + host + ":" + ExportPath + " " + mountPoint;
                 case "4.0":
-                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.0,hard,timeo=100,port=" + nfs40Port.ToString(CultureInfo.InvariantCulture)
+                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.0,hard,timeo=100" + ExtraMountOptions + ",port=" + nfs40Port.ToString(CultureInfo.InvariantCulture)
                         + " " + host + ":/ " + mountPoint;
                 case "4.1":
-                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.1,hard,timeo=100,port=" + nfs41Port.ToString(CultureInfo.InvariantCulture)
+                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.1,hard,timeo=100" + ExtraMountOptions + ",port=" + nfs41Port.ToString(CultureInfo.InvariantCulture)
                         + " " + host + ":/ " + mountPoint;
                 case "4.2":
-                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.2,hard,timeo=100,port=" + nfs42Port.ToString(CultureInfo.InvariantCulture)
+                    return "mkdir -p " + mountPoint + " && mount -t nfs4 -o vers=4.2,hard,timeo=100" + ExtraMountOptions + ",port=" + nfs42Port.ToString(CultureInfo.InvariantCulture)
                         + " " + host + ":/ " + mountPoint;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(version), version, "Expected 3, 4.0, 4.1 or 4.2.");

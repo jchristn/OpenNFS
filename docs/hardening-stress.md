@@ -23,6 +23,7 @@ Containers are named `onfs-hard-stress-*` and labelled `org.opennfs.test=hardeni
 | `OPENNFS_STRESS_SECONDS` | How long each workload runs (default 15, maximum 86400). Use 300 or more for a long run. |
 | `OPENNFS_STRESS_SEED` | Fixes the fsx, fsstress and integrity seeds so a failure can be replayed. Every case prints the seed it used. |
 | `OPENNFS_STRESS_TRACE` | A file path. The in-process server appends one line per NFSv4 operation (time, xid, minor version, operation, status). |
+| `OPENNFS_STRESS_MOUNT_OPTIONS` | Extra kernel mount options appended to every mount of the in-process server (letters, digits and `, = _ : .` only), for example `noresvport`. |
 | `OPENNFS_STRESS_V42` | Set to `1` to run the vers=4.2 kernel cases, which otherwise skip (the NFSv4.2 server does not yet serve the RFC 8881 operations a Linux client needs to mount). |
 
 ## Cases
@@ -42,6 +43,11 @@ Containers are named `onfs-hard-stress-*` and labelled `org.opennfs.test=hardeni
 
 ## Known behaviour
 
-Behind Docker Desktop, connecting to a stopped server fails with ENETUNREACH instead of ECONNREFUSED, and the Linux client
-then waits about 60 s before it reconnects. The first commit after a restart therefore takes about 66 s. The short default run
-crashes once; runs of 60 s or more crash twice.
+After a restart, a vers=3 or vers=4.0 kernel client behind Docker Desktop sends nothing for about 66 s; the operation trace
+shows the server idle for that whole gap, and `noresvport` or `fatal_neterrors=none` does not change it. Connecting to a stopped
+server there fails with ENETUNREACH rather than ECONNREFUSED. A vers=4.1 client resumes within 1.3 s (in-process restart) or
+7.8 s (Sample.OpenNfsServer with a 5 s grace period). The short default run therefore crashes once; runs of 60 s or more crash
+until the duration is used up.
+
+A kernel NFS mount that cannot make progress stays in the Docker VM after its container is gone, and any `sync` in the VM then
+waits on its writeback. Restart Docker Desktop to clear such a mount.
