@@ -1386,6 +1386,56 @@ namespace OpenNFS.Protocol.V40.State
             }
         }
 
+        /// <summary>
+        /// RELEASE_LOCKOWNER (RFC 7530 16.37): releases the lock-owner's state when it holds no locks, renewing the
+        /// client's lease. NFS4ERR_LOCKS_HELD when any of its lock stateids still holds a lock; a lock-owner the server does
+        /// not know has nothing to release.
+        /// </summary>
+        /// <param name="clientId">Client ID of the lock-owner.</param>
+        /// <param name="ownerBytes">Opaque owner.</param>
+        /// <returns>The status.</returns>
+        internal nfsstat4 ReleaseLockOwner(clientid4? clientId, byte[] ownerBytes)
+        {
+            ArgumentNullException.ThrowIfNull(ownerBytes);
+            if (clientId is null)
+            {
+                return nfsstat4.NFS4ERR_BADXDR;
+            }
+
+            DateTimeOffset now = GetUtcNow();
+            lock (_syncRoot)
+            {
+                CleanupExpiredClientsUnlocked(now);
+                nfsstat4 status = ValidateConfirmedClientUnlocked(clientId.Value, now, out ClientRecord? client);
+                if (status != nfsstat4.NFS4_OK || client is null)
+                {
+                    return status;
+                }
+
+                client.LastRenewUtc = now;
+                if (!client.LockOwners.TryGetValue(Convert.ToHexString(ownerBytes), out LockOwnerRecord? owner))
+                {
+                    return nfsstat4.NFS4_OK;
+                }
+
+                foreach (string stateKey in owner.StateKeys)
+                {
+                    if (_lockStatesByToken.TryGetValue(stateKey, out LockStateRecord? lockState) && lockState.HasActiveLocks)
+                    {
+                        return nfsstat4.NFS4ERR_LOCKS_HELD;
+                    }
+                }
+
+                foreach (string stateKey in new List<string>(owner.StateKeys))
+                {
+                    RemoveLockStateUnlocked(stateKey);
+                }
+
+                client.LockOwners.Remove(owner.OwnerKey);
+                return nfsstat4.NFS4_OK;
+            }
+        }
+
         internal static bool IsValidShareAccess(uint shareAccess)
         {
             return shareAccess is 1U or 2U or 3U;

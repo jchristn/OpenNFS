@@ -154,10 +154,7 @@ namespace Test.Shared
                             || accessResult.resok4 is null
                             || accessResult.resok4.supported != (uint)(
                                 Nfs40Constants.ACCESS4_READ
-                                | Nfs40Constants.ACCESS4_LOOKUP
-                                | Nfs40Constants.ACCESS4_MODIFY
-                                | Nfs40Constants.ACCESS4_EXTEND
-                                | Nfs40Constants.ACCESS4_DELETE)
+                                | Nfs40Constants.ACCESS4_LOOKUP)
                             || accessResult.resok4.access != (uint)(
                                 Nfs40Constants.ACCESS4_READ
                                 | Nfs40Constants.ACCESS4_LOOKUP))

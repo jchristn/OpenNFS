@@ -42,7 +42,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -94,7 +94,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 reclaim: false,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition != NfsLockDisposition.Granted)
             {
                 return CreateLockUnlockResult(MapLockDisposition(response.Disposition));

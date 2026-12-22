@@ -15,7 +15,18 @@ namespace Test.Shared.Compliance
         /// <returns>The cases.</returns>
         internal static IReadOnlyList<TestCaseDescriptor> Create()
         {
-            return Array.Empty<TestCaseDescriptor>();
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+            cases.AddRange(Nfs40CompoundComplianceCases.Create());
+            cases.AddRange(Nfs40NamespaceComplianceCases.Create());
+            cases.AddRange(Nfs40AttributeComplianceCases.Create());
+            cases.AddRange(Nfs40IoComplianceCases.Create());
+            cases.AddRange(Nfs40ClientStateComplianceCases.Create());
+            cases.AddRange(Nfs40OpenComplianceCases.Create());
+            cases.AddRange(Nfs40LockComplianceCases.Create());
+            cases.AddRange(Nfs40DelegationComplianceCases.Create());
+            cases.AddRange(Nfs40XdrComplianceCases.Create());
+            cases.AddRange(Nfs40ClientComplianceCases.Create());
+            return cases;
         }
     }
 }

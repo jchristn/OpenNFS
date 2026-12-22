@@ -14,6 +14,7 @@ namespace OpenNFS.Server
     {
         private readonly NfsCapabilityKind[] _AdvertisedCapabilities;
         private INfsLocking? _TrackedLocking;
+        private INfsLocking? _ServerArbitratedLocking;
         private INfsAcls? _TrackedAcls;
         private INfsDelegations? _TrackedDelegations;
         private INfsCopyClone? _TrackedCopyClone;
@@ -120,6 +121,14 @@ namespace OpenNFS.Server
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
                 : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity);
+
+        /// <summary>
+        /// Gets the locking the NFSv4.0 server uses: the host's (<see cref="TrackedLocking"/>) when it implements
+        /// <see cref="INfsLocking"/>, otherwise locks arbitrated by the state store alone. Null only without state settings.
+        /// </summary>
+        internal INfsLocking? ProtocolLocking => TrackedLocking ?? (_ServerArbitratedLocking ??= StateSettings is null
+            ? null
+            : new StateStoreNfsLocking(new ServerArbitratedNfsLocking(), StateSettings, UsesOpaqueIdentity));
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

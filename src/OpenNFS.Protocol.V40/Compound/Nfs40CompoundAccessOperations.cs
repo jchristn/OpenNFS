@@ -45,7 +45,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateAccessResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
-            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind);
+            // RFC 7530 16.1.4: supported holds only rights the client asked for.
+            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind) & arguments.access;
             return CreateAccessResult(
                 nfsstat4.NFS4_OK,
                 new ACCESS4resok
