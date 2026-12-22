@@ -1,6 +1,7 @@
 namespace OpenNFS.Server
 {
     using System;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
@@ -19,6 +20,10 @@ namespace OpenNFS.Server
     {
         private NfsStateSettings _State = new NfsStateSettings();
         private RpcServerLimits _TransportLimits = new RpcServerLimits();
+        private RpcSecGssAuthenticator _RpcSecGssAuthenticator = null!;
+        private RpcSecGssServerFilter _RpcSecGssFilter = null!;
+        private uint _RpcSecGssWindow;
+        private int _RpcSecGssMaximumContexts;
         private RpcConnectionGate? _ConnectionGate;
         private OpenNfsServerIdentity? _ServerIdentity;
 
@@ -155,9 +160,9 @@ namespace OpenNFS.Server
             Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
             Capabilities.RemovedFiles = RemovedFiles;
             RpcSecGssMechanism = rpcSecGssMechanism;
-            RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
-                contextStore: new RpcSecGssInMemoryContextStore(),
-                isMechanismRegistered: rpcSecGssMechanism is not null);
+            _RpcSecGssWindow = RpcSecGssServerOptions.DefaultSequenceWindowSize;
+            _RpcSecGssMaximumContexts = RpcSecGssServerOptions.DefaultMaximumContexts;
+            BuildRpcSecGss();
         }
 
         internal OpenNfsServerSettings(
@@ -357,7 +362,8 @@ namespace OpenNFS.Server
                 _TransportLimits,
                 ConnectionGate,
                 minimumIdleTimeout,
-                minimumRecordLength);
+                minimumRecordLength,
+                _RpcSecGssFilter);
         }
 
         /// <summary>
@@ -392,7 +398,51 @@ namespace OpenNFS.Server
         /// authenticator surfaces <see cref="OpenNFS.Rpc.Generated.auth_stat.AUTH_TOOWEAK"/> for any
         /// inbound RPCSEC_GSS credential.
         /// </summary>
-        public RpcSecGssAuthenticator RpcSecGssAuthenticator { get; }
+        public RpcSecGssAuthenticator RpcSecGssAuthenticator => _RpcSecGssAuthenticator;
+
+        /// <summary>
+        /// Gets the RPCSEC_GSS limits every listener applies: the sequence window and the number of contexts kept (see
+        /// <see cref="RpcSecGssServerOptions"/> for defaults and ranges). Reading returns a copy; the settings keep their own
+        /// values, and setting them starts a new, empty context store.
+        /// Default: a new <see cref="RpcSecGssServerOptions"/>. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public RpcSecGssServerOptions RpcSecGssOptions
+        {
+            get => new RpcSecGssServerOptions { SequenceWindowSize = _RpcSecGssWindow, MaximumContexts = _RpcSecGssMaximumContexts };
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _RpcSecGssWindow = value.SequenceWindowSize;
+                _RpcSecGssMaximumContexts = value.MaximumContexts;
+                BuildRpcSecGss();
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether RPCSEC_GSS is offered: a mechanism is registered that can work on this runtime, so
+        /// SECINFO, SECINFO_NO_NAME and the MOUNT reply list the Kerberos V5 pseudo-flavors (RFC 2623 Section 2.2 and
+        /// Section 4.2).
+        /// </summary>
+        internal bool OffersRpcSecGss => UsableRpcSecGssMechanism is not null;
+
+        /// <summary>
+        /// Gets the registered mechanism, or null when none is registered or it is <see cref="OpenNfsKerberosMechanism"/> on
+        /// a runtime where <see cref="OpenNfsKerberosMechanism.IsPlatformSupported"/> is false.
+        /// </summary>
+        private IRpcSecGssMechanism? UsableRpcSecGssMechanism =>
+            RpcSecGssMechanism is OpenNfsKerberosMechanism && !OpenNfsKerberosMechanism.IsPlatformSupported ? null : RpcSecGssMechanism;
+
+        internal RpcSecGssServerFilter RpcSecGssFilter => _RpcSecGssFilter;
+
+        private void BuildRpcSecGss()
+        {
+            _RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
+                new RpcSecGssInMemoryContextStore(_RpcSecGssMaximumContexts),
+                UsableRpcSecGssMechanism is not null,
+                _RpcSecGssWindow);
+            _RpcSecGssFilter = new RpcSecGssServerFilter(_RpcSecGssAuthenticator, UsableRpcSecGssMechanism);
+        }
 
         /// <summary>
         /// Gets the NFSv4.1 server owner and server scope returned by EXCHANGE_ID (RFC 8881 Section 2.10.4 and Section 2.10.5).

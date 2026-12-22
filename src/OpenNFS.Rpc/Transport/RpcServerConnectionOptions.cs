@@ -1,6 +1,7 @@
 namespace OpenNFS.Rpc.Transport
 {
     using System;
+    using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
@@ -13,7 +14,8 @@ namespace OpenNFS.Rpc.Transport
             RpcTlsServerOptions? tls,
             bool requireTls,
             RpcTransportOptions transportOptions,
-            RpcConnectionGate? connectionGate = null)
+            RpcConnectionGate? connectionGate = null,
+            RpcSecGssServerFilter? rpcSecGss = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(listenerName);
             ArgumentNullException.ThrowIfNull(transportOptions);
@@ -27,11 +29,18 @@ namespace OpenNFS.Rpc.Transport
             RequireTls = requireTls;
             TransportOptions = transportOptions;
             ConnectionGate = connectionGate;
+            RpcSecGss = rpcSecGss;
         }
 
         internal RpcConnectionGate? ConnectionGate { get; }
 
         internal string ListenerName { get; }
+
+        /// <summary>
+        /// Gets the RPCSEC_GSS filter every call of the connection goes through (RFC 2203), or <c>null</c> to hand calls to
+        /// the handler as they arrive.
+        /// </summary>
+        internal RpcSecGssServerFilter? RpcSecGss { get; }
 
         internal RpcTlsServerOptions? Tls { get; }
 
@@ -51,7 +60,8 @@ namespace OpenNFS.Rpc.Transport
             RpcServerLimits? limits,
             RpcConnectionGate? connectionGate,
             TimeSpan minimumIdleTimeout,
-            int minimumRecordLength)
+            int minimumRecordLength,
+            RpcSecGssServerFilter? rpcSecGss = null)
         {
             RpcServerLimits resolved = limits ?? new RpcServerLimits();
             return new RpcServerConnectionOptions(
@@ -59,7 +69,8 @@ namespace OpenNFS.Rpc.Transport
                 tls,
                 requireTls,
                 resolved.CreateTransportOptions(minimumIdleTimeout, minimumRecordLength),
-                connectionGate);
+                connectionGate,
+                rpcSecGss);
         }
     }
 }

@@ -51,9 +51,12 @@ namespace OpenNFS.Server.Internal
 
             string? gssPrincipal = null;
             NfsGssServiceLevel? gssService = null;
+
+            // The connection-level RPCSEC_GSS filter authenticated the call before dispatch (RFC 2203 Section 5.3.3.1).
+            authenticatedCall ??= flavor == NfsAuthFlavor.RpcSecGss ? RpcSecGssCallScope.Current : null;
             if (authenticatedCall is not null)
             {
-                gssPrincipal = authenticatedCall.Context?.InitiatorPrincipal;
+                gssPrincipal = string.IsNullOrEmpty(authenticatedCall.Context?.InitiatorPrincipal) ? null : authenticatedCall.Context!.InitiatorPrincipal;
                 gssService = MapService(authenticatedCall.Credential.Service);
             }
 

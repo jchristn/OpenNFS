@@ -35,6 +35,7 @@ namespace OpenNFS.Server
         private INfsLocking? _Locking;
         private INfsSparse? _Sparse;
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
+        private RpcSecGssServerOptions? _RpcSecGssOptions;
         private NfsStateSettings? _StateSettings;
         private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
@@ -326,6 +327,23 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Registers an RPCSEC_GSS mechanism with the server, as <see cref="UseRpcSecGssMechanism(IRpcSecGssMechanism)"/>, and
+        /// sets the RPCSEC_GSS limits (sequence window, number of contexts kept).
+        /// </summary>
+        /// <param name="mechanism">The mechanism to register.</param>
+        /// <param name="options">The limits. The builder keeps a copy.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="mechanism"/> or <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseRpcSecGssMechanism(IRpcSecGssMechanism mechanism, RpcSecGssServerOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(mechanism);
+            ArgumentNullException.ThrowIfNull(options);
+            _RpcSecGssMechanism = mechanism;
+            _RpcSecGssOptions = new RpcSecGssServerOptions { SequenceWindowSize = options.SequenceWindowSize, MaximumContexts = options.MaximumContexts };
+            return this;
+        }
+
+        /// <summary>
         /// Enables RPC-with-TLS (RFC 9289) on every TCP listener and optionally requires it on some of them.
         /// </summary>
         /// <remarks>
@@ -486,6 +504,7 @@ namespace OpenNFS.Server
             {
                 State = _StateSettings ?? new NfsStateSettings(),
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
+                RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),
             }
                 .ApplyIdentityOptions(_ServerIdentity, _WriteVerifierProvider)
                 .ApplyTlsOptions(_Tls, _TlsRequiredListeners);

@@ -248,7 +248,7 @@ namespace Test.Shared
                     new TestCaseDescriptor(
                         suiteId: "SecuritySuites",
                         caseId: "AuthenticatorRejectsUnknownContextAndReplayedDataCalls",
-                        displayName: "Authenticator rejects unknown context handles and replayed DATA sequence numbers with RPCSEC_GSS_CTXPROBLEM",
+                        displayName: "Authenticator rejects unknown context handles with RPCSEC_GSS_CREDPROBLEM; the window refuses replayed DATA sequence numbers",
                         tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                         executeAsync: _ =>
                         {
@@ -263,10 +263,10 @@ namespace Test.Shared
                                 contextHandle: new byte[] { 0x99 }));
                             RpcSecGssAuthenticationResult missingContextResult = authenticator.Evaluate(missingContextCredential);
                             if (missingContextResult.Outcome != RpcSecGssAuthenticationOutcome.ContextProblem
-                                || missingContextResult.RejectionStatus != auth_stat.RPCSEC_GSS_CTXPROBLEM)
+                                || missingContextResult.RejectionStatus != auth_stat.RPCSEC_GSS_CREDPROBLEM)
                             {
                                 throw new InvalidOperationException(
-                                    "Authenticator must reject DATA calls with unknown handles using RPCSEC_GSS_CTXPROBLEM.");
+                                    "RFC 2203 Section 5.3.3.3: DATA calls with unknown handles must be rejected with RPCSEC_GSS_CREDPROBLEM.");
                             }
 
                             byte[] handle = new byte[] { 0x01, 0x02, 0x03, 0x04 };
@@ -289,12 +289,14 @@ namespace Test.Shared
                                 throw new InvalidOperationException("First DATA call must be accepted on a valid context.");
                             }
 
-                            RpcSecGssAuthenticationResult replayResult = authenticator.Evaluate(firstDataCredential);
-                            if (replayResult.Outcome != RpcSecGssAuthenticationOutcome.ContextProblem
-                                || replayResult.RejectionStatus != auth_stat.RPCSEC_GSS_CTXPROBLEM)
+                            // RFC 2203 Section 5.3.3.1: the window moves only after the header checksum verifies, so Evaluate
+                            // leaves it alone; the call processor records the number and silently discards a replay.
+                            if (!firstResult.Context.SequenceWindow.TryAccept(7)
+                                || firstResult.Context.SequenceWindow.IsAcceptable(7)
+                                || firstResult.Context.SequenceWindow.TryAccept(7))
                             {
                                 throw new InvalidOperationException(
-                                    "Replayed DATA sequence numbers must be rejected with RPCSEC_GSS_CTXPROBLEM.");
+                                    "The sequence window must refuse a replayed DATA sequence number.");
                             }
 
                             return Task.CompletedTask;
@@ -303,7 +305,7 @@ namespace Test.Shared
                     new TestCaseDescriptor(
                         suiteId: "SecuritySuites",
                         caseId: "AuthenticatorRejectsMalformedAndVersionMismatchCredentials",
-                        displayName: "Authenticator rejects malformed credentials and version mismatches with AUTH_BADCRED",
+                        displayName: "Authenticator rejects malformed credentials with AUTH_BADCRED and creation requests of another version with AUTH_REJECTEDCRED",
                         tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                         executeAsync: _ =>
                         {
@@ -331,10 +333,10 @@ namespace Test.Shared
                                 contextHandle: ReadOnlyMemory<byte>.Empty));
                             RpcSecGssAuthenticationResult versionResult = authenticator.Evaluate(versionMismatchCredential);
                             if (versionResult.Outcome != RpcSecGssAuthenticationOutcome.VersionMismatch
-                                || versionResult.RejectionStatus != auth_stat.AUTH_BADCRED)
+                                || versionResult.RejectionStatus != auth_stat.AUTH_REJECTEDCRED)
                             {
                                 throw new InvalidOperationException(
-                                    "Authenticator must reject unsupported RPCSEC_GSS versions with AUTH_BADCRED.");
+                                    "RFC 2203 Section 5.2.3.2: creation requests of an unsupported RPCSEC_GSS version must be rejected with AUTH_REJECTEDCRED.");
                             }
 
                             return Task.CompletedTask;

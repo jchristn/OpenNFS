@@ -76,6 +76,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     mismatchHighVersion: (uint)NFS4_PROGRAM_Program.Version_NFS_V4);
             }
 
+            // RPCSEC_GSS is processed by the connection-level filter before dispatch (RFC 2203 Section 5.3.3.1).
+            RpcMessageEnvelope? unauthenticated = NfsRpcSecGssGuard.RejectUnauthenticated(request);
+            if (unauthenticated is not null)
+            {
+                return unauthenticated;
+            }
+
             switch (callBody.proc)
             {
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_NULL:

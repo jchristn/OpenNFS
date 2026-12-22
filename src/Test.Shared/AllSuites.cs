@@ -60,7 +60,8 @@ namespace Test.Shared
                     TransportInteropSuites.Create(),
                     LocalFileSystemSuites.Create(),
                     HardeningRpcSuites.Create(),
-                    HardeningDecodeSuites.Create()
+                    HardeningDecodeSuites.Create(),
+                    HardeningGssSuites.Create()
                 };
             }
         }

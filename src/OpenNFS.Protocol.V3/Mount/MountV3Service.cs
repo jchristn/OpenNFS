@@ -69,21 +69,15 @@ namespace OpenNFS.Protocol.V3.Mount
                     mismatchHighVersion: (uint)MOUNT_PROGRAM_Program.Version_MOUNT_V3);
             }
 
-            RpcSecGssCallDisposition disposition = await RpcSecGssCallProcessor.ProcessAsync(
-                request,
-                _server.Settings.RpcSecGssAuthenticator,
-                _server.Settings.RpcSecGssMechanism,
-                cancellationToken).ConfigureAwait(false);
-            if (!disposition.ContinueProcessing)
+            // RPCSEC_GSS is processed by the connection-level filter before dispatch (RFC 2203 Section 5.3.3.1).
+            RpcMessageEnvelope? unauthenticated = NfsRpcSecGssGuard.RejectUnauthenticated(request);
+            if (unauthenticated is not null)
             {
-                return disposition.Reply!;
+                return unauthenticated;
             }
 
-            // Integrity and privacy DATA calls dispatch the verified or unwrapped arguments (RFC 2203 Section 5.3.2).
-            request = disposition.ApplyTo(request);
-
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
-                NfsCallerContextFactory.Create(request, disposition.AuthenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
+                NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             switch (callBody.proc)
             {
@@ -491,11 +485,8 @@ namespace OpenNFS.Protocol.V3.Mount
                             {
                                 Value = handleBytes,
                             },
-                            auth_flavors = new int[]
-                            {
-                                (int)auth_flavor.AUTH_NONE,
-                                (int)auth_flavor.AUTH_SYS,
-                            },
+                            // RFC 2623 Section 2.2: the flavors this server accepts for the export, preferred first.
+                            auth_flavors = NfsSecurityFlavorCatalog.GetMountFlavors(_server.Settings),
                         },
                     });
             }

@@ -11,12 +11,15 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         Accepted = 0,
 
         /// <summary>
-        /// The credential is malformed or invalid. Maps to <c>RPCSEC_GSS_CREDPROBLEM</c>.
+        /// The credential is malformed or names an illegal control procedure, service or handle (RFC 2203 Section 5.3.3.3).
+        /// <see cref="RpcSecGssAuthenticationResult.RejectionStatus"/> is <c>AUTH_BADCRED</c>, or <c>AUTH_REJECTEDCRED</c> for a
+        /// creation request the server cannot continue (RFC 2203 Section 5.2.3.2).
         /// </summary>
         CredentialProblem = 1,
 
         /// <summary>
-        /// The credential references an unknown or expired context. Maps to <c>RPCSEC_GSS_CTXPROBLEM</c>.
+        /// The credential names a context the server does not hold or that is not established (<c>RPCSEC_GSS_CREDPROBLEM</c>),
+        /// or a sequence number above MAXSEQ (<c>RPCSEC_GSS_CTXPROBLEM</c>), RFC 2203 Section 5.3.3.3.
         /// </summary>
         ContextProblem = 2,
 
@@ -26,7 +29,8 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         MechanismUnavailable = 3,
 
         /// <summary>
-        /// The credential references an unsupported RPCSEC_GSS protocol version. Maps to <c>AUTH_BADCRED</c>.
+        /// The credential references an unsupported RPCSEC_GSS protocol version: <c>AUTH_REJECTEDCRED</c> for a creation
+        /// request (RFC 2203 Section 5.2.3.2), <c>AUTH_BADCRED</c> otherwise (RFC 2203 Section 5.3.3.3).
         /// </summary>
         VersionMismatch = 4,
     }

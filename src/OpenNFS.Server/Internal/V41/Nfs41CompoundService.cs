@@ -8,6 +8,7 @@ namespace OpenNFS.Server.Internal.V41
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
+    using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
 
     /// <summary>
@@ -179,8 +180,21 @@ namespace OpenNFS.Server.Internal.V41
                 return new Nfs41RequestContext(connectionId, "sys:" + parameters.uid.ToString(CultureInfo.InvariantCulture), flavor, parameters.uid, parameters.gid, requestSize);
             }
 
-            // RPCSEC_GSS is not offered on the NFSv4.1 listener; SECINFO advertises AUTH_SYS and AUTH_NONE.
-            failure = flavor == RpcSecGssFlavor ? auth_stat.AUTH_TOOWEAK : auth_stat.AUTH_BADCRED;
+            if (flavor == RpcSecGssFlavor)
+            {
+                // The connection-level RPCSEC_GSS filter verified the header checksum, the sequence number and the body
+                // (RFC 2203 Section 5.3.3.1) before dispatch; a GSS call without that authentication is refused.
+                RpcSecGssAuthenticatedCall? authenticated = RpcSecGssCallScope.Current;
+                if (authenticated?.Context is null)
+                {
+                    failure = auth_stat.AUTH_TOOWEAK;
+                    return null;
+                }
+
+                return new Nfs41RequestContext(connectionId, "gss:" + authenticated.Context.InitiatorPrincipal, flavor, null, null, requestSize);
+            }
+
+            failure = auth_stat.AUTH_BADCRED;
             return null;
         }
 
