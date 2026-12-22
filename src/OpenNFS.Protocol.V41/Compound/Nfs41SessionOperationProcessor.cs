@@ -17,6 +17,11 @@ namespace OpenNFS.Protocol.V41.Compound
     /// </remarks>
     public sealed class Nfs41SessionOperationProcessor
     {
+        // EXCHGID4_FLAG_SUPP_MOVED_REFER, _SUPP_MOVED_MIGR, _SUPP_FENCE_OPS (RFC 7862 14.1), _BIND_PRINC_STATEID,
+        // _USE_NON_PNFS, _USE_PNFS_MDS, _USE_PNFS_DS, _UPD_CONFIRMED_REC_A and _CONFIRMED_R (RFC 8881 18.35.1).
+        private const uint DefinedExchangeIdFlags = 0x00000001U | 0x00000002U | 0x00000004U | 0x00000100U
+            | 0x00010000U | 0x00020000U | 0x00040000U | 0x40000000U | 0x80000000U;
+
         private readonly Nfs41ServerConfiguration configuration;
         private readonly Nfs41ClientRegistry clientRegistry;
         private readonly Nfs41SessionRegistry sessionRegistry;
@@ -70,6 +75,16 @@ namespace OpenNFS.Protocol.V41.Compound
                 || rawOwner.co_ownerid is null
                 || rawOwner.co_ownerid.Length == 0)
             {
+                return new EXCHANGE_ID4res
+                {
+                    eir_status = nfsstat4.NFS4ERR_INVAL,
+                };
+            }
+
+            if ((arguments.eia_flags & ~DefinedExchangeIdFlags) != 0U)
+            {
+                // RFC 8881 18.35.3: "Bits not defined above cannot be set in the eia_flags field. If they are, the server
+                // MUST reject the operation with NFS4ERR_INVAL." RFC 7862 14.1 adds EXCHGID4_FLAG_SUPP_FENCE_OPS.
                 return new EXCHANGE_ID4res
                 {
                     eir_status = nfsstat4.NFS4ERR_INVAL,
