@@ -88,17 +88,23 @@ OpenNfsServerApplication application = new OpenNfsServerBuilder()
 
 ### The security of the current call
 
-Code that runs for an RPC (the file system, capabilities, mount authorization) can read the transport security of the connection that carried the call:
+Hosts see the outcome of the handshake on every request through the caller context:
 
 ```csharp
-RpcTransportSecurity security = RpcTransportSecurity.Current;
-if (security.IsTlsProtected && security.ClientCertificate is X509Certificate2 certificate)
+public Task<NfsReadFileResponse> ReadFileAsync(NfsReadFileRequest request)
 {
-    // Authorize by client certificate, for example map the certificate subject to a tenant.
+    NfsCallerContext? caller = request.Caller;
+    if (caller is not null && caller.Transport == NfsTransportKind.Tls && caller.ClientCertificate is X509Certificate2 certificate)
+    {
+        // Authorize by client certificate, for example map the certificate subject to a tenant.
+    }
+    ...
 }
 ```
 
-`RpcTransportSecurity` (namespace `OpenNFS.Rpc.Transport`) exposes `IsTlsProtected`, `Protocol` (`SslProtocols.Tls13`), `CipherSuite`, `ApplicationProtocol` (`sunrpc`), `ClientCertificate` (null when the client sent none), `ServerCertificate`, and `IsClientAuthenticated`. `Current` is never null: outside an RPC, and on cleartext connections, it is `RpcTransportSecurity.Cleartext`. The value flows with the call through `async` code (it is an `AsyncLocal`) and is the source for any per-call caller context a host builds.
+`NfsCallerContext.Transport` is `NfsTransportKind.Tls` and `ClientCertificate` is the certificate the client presented (null when it sent none) on the NFSv3, MOUNT, NLM, NFSv4.0, and NFSv4.2 paths and on the single NFS port. The connection loop records the full handshake outcome on the `RpcConnectionInfo` it attaches to every `RpcMessageEnvelope` (`envelope.Connection.Security`), and the caller context is built from it.
+
+`RpcTransportSecurity` (namespace `OpenNFS.Rpc.Transport`) exposes `IsTlsProtected`, `Protocol` (`SslProtocols.Tls13`), `CipherSuite`, `ApplicationProtocol` (`sunrpc`), `ClientCertificate`, `ServerCertificate`, and `IsClientAuthenticated`. `RpcTransportSecurity.Current` returns the same value for the call in progress from any code that runs for it (it is an `AsyncLocal`); outside an RPC, and on cleartext connections, it is `RpcTransportSecurity.Cleartext`, never null.
 
 ## Client setup (OpenNFS.Client)
 
@@ -161,5 +167,5 @@ The .NET TLS stack on macOS does not offer TLS 1.3 to `SslStream`, and RFC 9289 
 
 ## Tests
 
-- `RpcTlsSuites`: probe and `STARTTLS`, not-offered reply, `AUTH_BADCRED` cases, `AUTH_TOOWEAK` on required listeners, TLS 1.3 and ALPN enforcement, spurious data after `STARTTLS`, OpenNFS.Client mount and READDIR over TLS, `RpcTransportSecurity.Current` inside the file system, optional and required mutual TLS, the host validator, NFSv4.1 sessions over TLS, and TLS on the single NFS port.
+- `RpcTlsSuites`: probe and `STARTTLS`, the client certificate in `NfsCallerContext` for NFSv3 and NFSv4.0 calls over mutual TLS, not-offered reply, `AUTH_BADCRED` cases, `AUTH_TOOWEAK` on required listeners, TLS 1.3 and ALPN enforcement, spurious data after `STARTTLS`, OpenNFS.Client mount and READDIR over TLS, `RpcTransportSecurity.Current` inside the file system, optional and required mutual TLS, the host validator, NFSv4.1 sessions over TLS, and TLS on the single NFS port.
 - `TransportInteropSuites`: the Linux kernel client with tlshd (`xprtsec=tls`, `xprtsec=mtls`), skipped when the Docker kernel lacks kTLS.

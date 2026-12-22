@@ -29,7 +29,7 @@ requests, has a `Caller` property of type `NfsCallerContext` (namespace `OpenNFS
 | `AuthFlavor` | RPC flavor of the call (`None`, `Sys`, `RpcSecGss`, ...; RFC 5531). |
 | `AuthSys`, `Uid`, `Gid` | AUTH_SYS machine name, uid, gid, and auxiliary gids (RFC 5531 Appendix A); null for other flavors. |
 | `GssPrincipal`, `GssService` | RPCSEC_GSS initiator principal and service level (none, integrity, privacy). |
-| `ClientCertificate` | The client's TLS certificate when RPC-over-TLS with mutual authentication is in use, otherwise null. |
+| `ClientCertificate` | The client's TLS certificate when RPC-over-TLS with mutual authentication is in use, otherwise null. See [rpc-with-tls.md](./rpc-with-tls.md) for enabling TLS. |
 | `ProtocolVersion`, `MinorVersion` | NFS (or MOUNT/NLM) version of the call, for example 3.0, 4.0, 4.2. |
 | `SessionId`, `ClientId` | NFSv4.1+ session and client ID, after `SEQUENCE`; null on NFSv3 and NFSv4.0. |
 | `CancellationToken` | Cancelled when the call is abandoned (for example the connection closes). |

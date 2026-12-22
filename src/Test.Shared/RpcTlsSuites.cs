@@ -57,6 +57,7 @@ namespace Test.Shared
                     Case("CleartextCallsSeeCleartextSecurity", "Calls on a connection that never upgraded see RpcTransportSecurity.Cleartext, and an audit record of kind Cleartext is written once per connection", ExecuteCleartextSecurityAsync, tlsSkip),
                     Case("MutualTlsRequiredRejectsClientWithoutCertificate", "With ClientCertificateMode Required, a client without a certificate fails the handshake and the server audits HandshakeFailed (RFC 9289 Section 5.2.1)", ExecuteMtlsNoCertificateAsync, tlsSkip),
                     Case("MutualTlsRequiredAcceptsTrustedClientCertificate", "With ClientCertificateMode Required, a client with a trusted certificate connects and the current call sees that certificate", ExecuteMtlsTrustedAsync, tlsSkip),
+                    Case("MutualTlsClientCertificateReachesCallerContext", "A host sees NfsCallerContext.Transport Tls and the client certificate on NFSv3 and NFSv4.0 calls made by OpenNFS.Client over mutual TLS, and Tcp with no certificate over cleartext", ExecuteCallerContextAsync, tlsSkip),
                     Case("UntrustedClientCertificateIsRejected", "A client certificate from an untrusted authority fails validation even in Optional mode", ExecuteMtlsUntrustedAsync, tlsSkip),
                     Case("HostValidatorDecidesClientCertificate", "The host ClientCertificateValidator callback sees the client certificate and its verdict decides the handshake", ExecuteValidatorAsync, tlsSkip),
                     Case("TlsRequiredListenerServesUpgradedClient", "A listener that requires TLS serves a client that upgraded first", ExecuteRequiredServesTlsAsync, tlsSkip),
@@ -221,6 +222,19 @@ namespace Test.Shared
                 throw new InvalidOperationException("RpcTlsClientOptions.RequireTls must default to true.");
             }
 
+            RpcConnectionInfo legacy = new RpcConnectionInfo(RpcTransportProtocol.Tcp, null, null, isTls: true, clientCertificate: TlsTestCertificates.Client);
+            RpcConnectionInfo cleartext = new RpcConnectionInfo(RpcTransportProtocol.Tcp, null, null, RpcTransportSecurity.Cleartext);
+            if (!legacy.Security.IsTlsProtected
+                || !ReferenceEquals(legacy.Security.ClientCertificate, TlsTestCertificates.Client)
+                || cleartext.IsTls
+                || cleartext.ClientCertificate is not null
+                || !ReferenceEquals(cleartext.Security, RpcTransportSecurity.Cleartext))
+            {
+                throw new InvalidOperationException("RpcConnectionInfo.Security does not agree with IsTls and ClientCertificate.");
+            }
+
+            ExpectThrows<ArgumentNullException>(() => new RpcConnectionInfo(RpcTransportProtocol.Tcp, null, null, (RpcTransportSecurity)null!), "null security");
+
             if (RpcTransportSecurity.Current.IsTlsProtected || !ReferenceEquals(RpcTransportSecurity.Current, RpcTransportSecurity.Cleartext))
             {
                 throw new InvalidOperationException("Outside an RPC call RpcTransportSecurity.Current must be Cleartext.");
@@ -355,6 +369,56 @@ namespace Test.Shared
             if (!observed.IsClientAuthenticated || observed.ClientCertificate is null || observed.ClientCertificate.Thumbprint != TlsTestCertificates.Client.Thumbprint)
             {
                 throw new InvalidOperationException("The current call did not expose the client certificate: " + observed + ".");
+            }
+        }
+
+        private static async Task ExecuteCallerContextAsync(CancellationToken cancellationToken)
+        {
+            await using TransportTestServer server = await TransportTestServer.StartAsync(cancellationToken, tls: TlsTestCertificates.CreateServerOptions()).ConfigureAwait(false);
+            RpcTlsClientOptions tls = TlsTestCertificates.CreateClientOptions(TlsTestCertificates.Client);
+            await MountAndListV3Async(server.Application.MountPort, server.Application.NfsPort, tls, cancellationToken).ConfigureAwait(false);
+            await using (OpenNfsClient v40 = new OpenNfsClientBuilder().WithServer("127.0.0.1", server.Application.Nfs40Port).WithTls(tls).Build())
+            {
+                await v40.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                OpenNfsV40LookupResult root = await v40.Directories.GetRootV40Async(cancellationToken).ConfigureAwait(false);
+                OpenNfsV40LookupResult file = await v40.Directories.LookupV40Async(root.ObjectFileHandle.ToArray(), "hello.txt", cancellationToken).ConfigureAwait(false);
+                if (!file.IsSuccess)
+                {
+                    throw new InvalidOperationException("NFSv4.0 LOOKUP over mutual TLS failed.");
+                }
+            }
+
+            foreach (int version in new[] { 3, 4 })
+            {
+                NfsCallerContext[] callers = server.FileSystem.Callers.Where(caller => caller.ProtocolVersion == version).ToArray();
+                if (callers.Length == 0)
+                {
+                    throw new InvalidOperationException("The file system saw no caller context for NFS version " + version + ".");
+                }
+
+                foreach (NfsCallerContext caller in callers)
+                {
+                    if (caller.Transport != NfsTransportKind.Tls
+                        || caller.ClientCertificate is null
+                        || caller.ClientCertificate.Thumbprint != TlsTestCertificates.Client.Thumbprint
+                        || (version == 4 && caller.MinorVersion != 0))
+                    {
+                        throw new InvalidOperationException(
+                            "NFS version " + version + " caller context: transport " + caller.Transport + ", certificate "
+                            + (caller.ClientCertificate?.Subject ?? "(none)") + ", minor version " + caller.MinorVersion + ".");
+                    }
+                }
+            }
+
+            while (server.FileSystem.Callers.TryDequeue(out _))
+            {
+            }
+
+            await MountAndListV3Async(server.Application.MountPort, server.Application.NfsPort, null, cancellationToken).ConfigureAwait(false);
+            if (server.FileSystem.Callers.IsEmpty
+                || server.FileSystem.Callers.Any(static caller => caller.Transport != NfsTransportKind.Tcp || caller.ClientCertificate is not null))
+            {
+                throw new InvalidOperationException("Cleartext calls must report NfsTransportKind.Tcp and no client certificate.");
             }
         }
 

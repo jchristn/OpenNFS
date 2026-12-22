@@ -4,6 +4,7 @@ namespace Test.Shared.Infrastructure
     using System.Collections.Concurrent;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Transport;
+    using OpenNFS.Server;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.FileSystems;
     using OpenNFS.Server.Requests;
@@ -21,80 +22,87 @@ namespace Test.Shared.Infrastructure
 
         internal RpcTransportSecurity? LastObserved { get; private set; }
 
+        internal ConcurrentQueue<NfsCallerContext> Callers { get; } = new ConcurrentQueue<NfsCallerContext>();
+
         public Task<NfsGetPathInfoResponse> GetPathInfoAsync(NfsGetPathInfoRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.GetPathInfoAsync(request);
         }
 
         public Task<NfsLookupPathResponse> LookupPathAsync(NfsLookupPathRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.LookupPathAsync(request);
         }
 
         public Task<NfsReadDirectoryResponse> ReadDirectoryAsync(NfsReadDirectoryRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.ReadDirectoryAsync(request);
         }
 
         public Task<NfsReadFileResponse> ReadFileAsync(NfsReadFileRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.ReadFileAsync(request);
         }
 
         public Task<NfsReadSymbolicLinkResponse> ReadSymbolicLinkAsync(NfsReadSymbolicLinkRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.ReadSymbolicLinkAsync(request);
         }
 
         public Task<NfsWriteFileResponse> WriteFileAsync(NfsWriteFileRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.WriteFileAsync(request);
         }
 
         public Task<NfsCommitFileResponse> CommitFileAsync(NfsCommitFileRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.CommitFileAsync(request);
         }
 
         public Task<NfsCreatePathResponse> CreatePathAsync(NfsCreatePathRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.CreatePathAsync(request);
         }
 
         public Task<NfsCreateSymbolicLinkResponse> CreateSymbolicLinkAsync(NfsCreateSymbolicLinkRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.CreateSymbolicLinkAsync(request);
         }
 
         public Task<NfsCreateHardLinkResponse> CreateHardLinkAsync(NfsCreateHardLinkRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.CreateHardLinkAsync(request);
         }
 
         public Task<NfsDeletePathResponse> DeletePathAsync(NfsDeletePathRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.DeletePathAsync(request);
         }
 
         public Task<NfsRenamePathResponse> RenamePathAsync(NfsRenamePathRequest request)
         {
-            Record();
+            Record(request.Caller);
             return _Inner.RenamePathAsync(request);
         }
 
-        private void Record()
+        private void Record(NfsCallerContext? caller)
         {
+            if (caller is not null)
+            {
+                Callers.Enqueue(caller);
+            }
+
             RpcTransportSecurity current = RpcTransportSecurity.Current;
             LastObserved = current;
             Observed.Enqueue(current);
