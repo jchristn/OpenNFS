@@ -61,6 +61,9 @@ namespace Test.Shared
                     LocalFileSystemSuites.Create(),
                     HardeningRpcSuites.Create(),
                     HardeningDecodeSuites.Create(),
+                    HardeningStressSuites.Create(),
+                    HardeningProcessHygieneSuites.Create(),
+                    HardeningClientRobustnessSuites.Create(),
                     HardeningV42Suites.Create()
                 };
             }

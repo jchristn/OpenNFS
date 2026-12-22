@@ -105,7 +105,7 @@ function Invoke-InteropProcess {
 
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             try {
-                $process.Kill()
+                Stop-InteropProcessTree -Process $process
             }
             catch {
             }
@@ -436,6 +436,30 @@ function Wait-TcpEndpointReady {
     throw "Timed out waiting for TCP endpoint ${HostName}:$Port to accept connections."
 }
 
+function Stop-InteropProcessTree {
+    # Kills a process and every descendant. "dotnet run" hosts Sample.OpenNfsServer in a child process, so killing only
+    # the parent (Process.Kill()) left the server running with no parent. Never throws.
+    param([System.Diagnostics.Process]$Process)
+
+    if ($null -eq $Process) {
+        return
+    }
+
+    try {
+        if (-not $Process.HasExited) {
+            try {
+                $Process.Kill($true)
+            }
+            catch [System.Management.Automation.MethodException] {
+                # Windows PowerShell 5.1 (.NET Framework) has no Kill(bool); taskkill /T kills the tree.
+                & taskkill.exe /PID $Process.Id /T /F | Out-Null
+            }
+        }
+    }
+    catch {
+    }
+}
+
 function Start-SampleInteropServer {
     param(
         [string]$RepositoryRoot,
@@ -520,7 +544,7 @@ function Start-SampleInteropServer {
 
     try {
         if (-not $process.HasExited) {
-            $process.Kill()
+            Stop-InteropProcessTree -Process $process
         }
     }
     catch {
@@ -563,7 +587,7 @@ function Stop-SampleInteropServer {
 
     try {
         if ($ServerProcess.Process -and -not $ServerProcess.Process.HasExited) {
-            $ServerProcess.Process.Kill()
+            Stop-InteropProcessTree -Process $ServerProcess.Process
             $null = $ServerProcess.Process.WaitForExit(10000)
         }
     }

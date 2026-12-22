@@ -7,6 +7,7 @@ namespace OpenNFS.Client.Sessions
     using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Client.Internal;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
@@ -27,6 +28,7 @@ namespace OpenNFS.Client.Sessions
         private readonly SemaphoreSlim sendLock;
         private uint nextXid;
         private bool isDisposed;
+        private Exception? faultCause;
 
         private OpenNfsV41ClientConnection(
             OpenNfsAuthenticationFlavor authenticationFlavor,
@@ -35,9 +37,13 @@ namespace OpenNFS.Client.Sessions
             Stream stream,
             RpcTcpTransport transport,
             RpcTlsClientOptions? tls,
-            RpcTransportSecurity security)
+            RpcTransportSecurity security,
+            TimeSpan callTimeout,
+            int maximumReplyRecordLength)
         {
             Tls = tls;
+            CallTimeout = callTimeout;
+            MaximumReplyRecordLength = maximumReplyRecordLength;
             Security = security;
             this.authenticationFlavor = authenticationFlavor;
             this.authSysCredentials = authSysCredentials;
@@ -46,17 +52,28 @@ namespace OpenNFS.Client.Sessions
             this.transport = transport;
             sendLock = new SemaphoreSlim(1, 1);
             nextXid = 1u;
+            LocalEndpoint = (IPEndPoint)tcpClient.Client.LocalEndPoint!;
+            RemoteEndpoint = (IPEndPoint)tcpClient.Client.RemoteEndPoint!;
         }
 
-        internal IPEndPoint LocalEndpoint => (IPEndPoint)tcpClient.Client.LocalEndPoint!;
+        internal IPEndPoint LocalEndpoint { get; }
 
-        internal IPEndPoint RemoteEndpoint => (IPEndPoint)tcpClient.Client.RemoteEndPoint!;
+        internal IPEndPoint RemoteEndpoint { get; }
 
         internal OpenNfsAuthenticationFlavor AuthenticationFlavor => authenticationFlavor;
 
         internal RpcTlsClientOptions? Tls { get; }
 
         internal RpcTransportSecurity Security { get; }
+
+        internal TimeSpan CallTimeout { get; }
+
+        internal int MaximumReplyRecordLength { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether an earlier send or receive failed, leaving the record stream unusable.
+        /// </summary>
+        internal bool IsFaulted => Volatile.Read(ref faultCause) is not null;
 
         internal OpenNfsAuthSysCredentials AuthSysCredentials => authSysCredentials;
 
@@ -67,6 +84,7 @@ namespace OpenNFS.Client.Sessions
             OpenNfsAuthenticationFlavor authenticationFlavor,
             OpenNfsAuthSysCredentials authSysCredentials,
             RpcTlsClientOptions? tls,
+            int maximumReplyRecordLength,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(endpoint);
@@ -115,12 +133,9 @@ namespace OpenNFS.Client.Sessions
 
             RpcTcpTransport transport = new RpcTcpTransport(
                 stream,
-                new RpcTransportOptions(
-                    timeouts: new RpcTransportTimeouts(
-                        readTimeout: callTimeout,
-                        writeTimeout: callTimeout)));
+                OpenNfsSingleCallRpcExchange.CreateTransportOptions(callTimeout, maximumReplyRecordLength));
 
-            return new OpenNfsV41ClientConnection(authenticationFlavor, authSysCredentials, tcpClient, stream, transport, tls, security);
+            return new OpenNfsV41ClientConnection(authenticationFlavor, authSysCredentials, tcpClient, stream, transport, tls, security, callTimeout, maximumReplyRecordLength);
         }
 
         internal async Task<COMPOUND4res> SendCompoundAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
@@ -134,6 +149,7 @@ namespace OpenNFS.Client.Sessions
             await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                ThrowIfFaulted();
                 uint xid = unchecked(nextXid++);
                 RpcMessageEnvelope request = RpcMessageFactory.CreateCall(
                     xid: xid,
@@ -144,8 +160,23 @@ namespace OpenNFS.Client.Sessions
                     verifier: RpcAuthenticationCodec.CreateNone(),
                     procedurePayload: argumentsWriter.ToArray());
 
-                await transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                RpcMessageEnvelope reply = await transport.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                RpcMessageEnvelope reply;
+                try
+                {
+                    reply = await OpenNfsSingleCallRpcExchange.ExchangeAsync(
+                        transport,
+                        request,
+                        CallTimeout,
+                        "NFSv4.1 COMPOUND",
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    // A failed or abandoned exchange can leave part of a record unread; the next call would read it as its
+                    // reply, so the connection is closed and refuses further calls.
+                    Fault(exception);
+                    throw;
+                }
 
                 if (reply.Header.body?.rbody?.areply?.reply_data?.stat != accept_stat.SUCCESS)
                 {
@@ -217,6 +248,41 @@ namespace OpenNFS.Client.Sessions
             {
                 throw new ObjectDisposedException(nameof(OpenNfsV41ClientConnection));
             }
+        }
+
+        private void ThrowIfFaulted()
+        {
+            Exception? cause = Volatile.Read(ref faultCause);
+            if (cause is not null)
+            {
+                throw new IOException("The NFSv4.1 connection was closed after an earlier call failed: " + cause.Message, cause);
+            }
+        }
+
+        private void Fault(Exception cause)
+        {
+            if (Interlocked.CompareExchange(ref faultCause, cause, null) is not null)
+            {
+                return;
+            }
+
+            try
+            {
+                tcpClient.Client.Shutdown(SocketShutdown.Both);
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                stream.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            tcpClient.Dispose();
         }
 
         private static opaque_auth CreateRpcCredential(

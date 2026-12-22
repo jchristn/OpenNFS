@@ -2,6 +2,7 @@ namespace OpenNFS.Client
 {
     using System;
     using System.Collections.Generic;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
@@ -13,6 +14,19 @@ namespace OpenNFS.Client
         private readonly OpenNfsEndpoint[] _CandidateEndpoints;
         private readonly OpenNfsEndpoint? _ExplicitMountEndpoint;
         private readonly OpenNfsRpcSecGssOptions? _RpcSecGssOptions;
+        private int _MaximumReplyRecordLength = DefaultMaximumReplyRecordLength;
+
+        /// <summary>
+        /// The default <see cref="MaximumReplyRecordLength"/>: 16 MiB plus 64 KiB (16842752 bytes), the same as
+        /// <see cref="RpcTransportOptions.DefaultMaximumRecordLength"/>, enough for the largest READ the client requests
+        /// (4 MiB) with a wide margin for raw calls.
+        /// </summary>
+        public const int DefaultMaximumReplyRecordLength = RpcTransportOptions.DefaultMaximumRecordLength;
+
+        /// <summary>
+        /// The smallest accepted <see cref="MaximumReplyRecordLength"/>: 4096 bytes.
+        /// </summary>
+        public const int MinimumReplyRecordLength = 4096;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsClientSettings"/> class.
@@ -311,6 +325,37 @@ namespace OpenNFS.Client
         /// Default value: null.
         /// </summary>
         public RpcTlsClientOptions? Tls { get; private set; }
+
+        /// <summary>
+        /// Gets the largest RPC reply record, in bytes, the client accepts on a TCP connection (RFC 5531 Section 11 record
+        /// marking: the sum of the fragment lengths of one record). A fragment header that would take a record past this
+        /// length closes the connection and fails its outstanding calls with <see cref="OpenNfsClientIoException"/> before any
+        /// of that data is read. Independently of this limit, reply buffers grow only as bytes arrive, so a fragment header
+        /// alone never sizes an allocation.
+        /// Default value: <see cref="DefaultMaximumReplyRecordLength"/> (16842752).
+        /// Minimum value: <see cref="MinimumReplyRecordLength"/> (4096). Maximum value: <see cref="int.MaxValue"/>.
+        /// </summary>
+        public int MaximumReplyRecordLength
+        {
+            get
+            {
+                return _MaximumReplyRecordLength;
+            }
+        }
+
+        internal OpenNfsClientSettings ApplyReplyRecordLimit(int maximumReplyRecordLength)
+        {
+            if (maximumReplyRecordLength < MinimumReplyRecordLength)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(maximumReplyRecordLength),
+                    maximumReplyRecordLength,
+                    "The maximum reply record length must be at least " + MinimumReplyRecordLength + " bytes.");
+            }
+
+            _MaximumReplyRecordLength = maximumReplyRecordLength;
+            return this;
+        }
 
         internal OpenNfsClientSettings ApplyTlsOptions(RpcTlsClientOptions? tls)
         {
