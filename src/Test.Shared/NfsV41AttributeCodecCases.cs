@@ -16,7 +16,7 @@ namespace Test.Shared
     /// </summary>
     internal static class NfsV41AttributeCodecCases
     {
-        private const string SuiteId = "NfsV41Suites";
+        private const string SuiteId = NfsV41ServerSuites.SuiteId;
         private const string ExportSource = "/codec-export";
         private const string FileSource = "/codec-export/file.txt";
 

@@ -319,7 +319,16 @@ namespace OpenNFS.Server.FileSystems
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
-            throw new NotSupportedException("The built-in local filesystem does not currently support hard-link creation.");
+
+            RequireRepresentableEntryName(request.DestinationEntryName);
+            string linkPath = Path.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
+            if (!File.Exists(request.SourcePath))
+            {
+                throw new FileNotFoundException("The hard-link source does not exist or is not a file.", request.SourcePath);
+            }
+
+            LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);
+            return Task.FromResult(new NfsCreateHardLinkResponse(GetPathInfo(request.SourcePath), GetPathInfo(linkPath)));
         }
 
         /// <summary>
@@ -715,7 +724,10 @@ namespace OpenNFS.Server.FileSystems
                     CreateAccessTime(fileInfo),
                     CreateModificationTime(fileInfo),
                     CreateChangeTime(fileInfo),
-                    GetMode(fileInfo, isDirectory: false, isSymbolicLink: false));
+                    GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
+                {
+                    LinkCount = LocalNfsFileSystemHardLinks.TryGetLinkCount(sourcePath),
+                };
             }
 
             return new NfsPathInfo(sourcePath, NfsPathKind.Missing);

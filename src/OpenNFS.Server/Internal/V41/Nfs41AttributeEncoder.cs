@@ -409,7 +409,7 @@ namespace OpenNFS.Server.Internal.V41
                     Nfs41AclCodec.WriteAclSupport(writer, sources.Acl?.SupportedAcls ?? NfsAclSupport.None);
                     break;
                 case (int)Nfs41Constants.FATTR4_CASE_INSENSITIVE:
-                    new fattr4_case_insensitive { Value = true }.WriteTo(writer);
+                    new fattr4_case_insensitive { Value = !OperatingSystem.IsLinux() }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_CASE_PRESERVING:
                     new fattr4_case_preserving { Value = true }.WriteTo(writer);
@@ -457,7 +457,7 @@ namespace OpenNFS.Server.Internal.V41
                     new fattr4_no_trunc { Value = true }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_NUMLINKS:
-                    new fattr4_numlinks { Value = pathInfo.Kind == NfsPathKind.Directory ? 2U : 1U }.WriteTo(writer);
+                    new fattr4_numlinks { Value = pathInfo.LinkCount ?? (pathInfo.Kind == NfsPathKind.Directory ? 2U : 1U) }.WriteTo(writer);
                     break;
                 case (int)Nfs41Constants.FATTR4_OWNER:
                     new fattr4_owner { Value = CreateMixedUtf8String(sources.Identity?.Owner, "owner") }.WriteTo(writer);

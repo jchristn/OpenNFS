@@ -38,6 +38,7 @@ namespace Test.Shared
                     NsmSuites.Create(),
                     NfsV40Suites.Create(),
                     NfsV41Suites.Create(),
+                    NfsV41ServerSuites.Create(),
                     NfsV42Suites.Create(),
                     ClientV40Suites.Create(),
                     NfsV3FoundationSuites.Create(),

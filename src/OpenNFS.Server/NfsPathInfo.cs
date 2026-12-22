@@ -151,6 +151,12 @@ namespace OpenNFS.Server
         public NfsFileHandleIdentity? Identity { get; }
 
         /// <summary>
+        /// Gets the number of hard links to the object (the NFS numlinks attribute), or <c>null</c> to report the server
+        /// defaults (<c>2</c> for directories, <c>1</c> otherwise).
+        /// </summary>
+        public uint? LinkCount { get; init; }
+
+        /// <summary>
         /// Gets a value indicating whether the source path currently exists.
         /// </summary>
         public bool Exists
