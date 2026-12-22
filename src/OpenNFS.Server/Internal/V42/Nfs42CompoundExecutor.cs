@@ -41,7 +41,8 @@ namespace OpenNFS.Server.Internal.V42
         internal async Task<COMPOUND4res> ExecuteAsync(
             COMPOUND4args arguments,
             Nfs42OperationContext context,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            nfs_resop4? trailingFailure = null)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             ArgumentNullException.ThrowIfNull(context);
@@ -87,9 +88,23 @@ namespace OpenNFS.Server.Internal.V42
                         && opnum != nfs_opnum4.OP_DESTROY_CLIENTID
                         && opnum != nfs_opnum4.OP_SEQUENCE)
                     {
-                        finalStatus = nfsstat4.NFS4ERR_OP_NOT_IN_SESSION;
+                        // RFC 8881 15.2: the operations MNI in this minor version (RFC 7862 13) have NFS4ERR_NOTSUPP as their
+                        // only error, inside or outside a session; any other operation needs SEQUENCE first (2.10.6).
+                        finalStatus = Nfs42ResultFactory.IsMustNotImplement(opnum ?? nfs_opnum4.OP_ILLEGAL)
+                            ? nfsstat4.NFS4ERR_NOTSUPP
+                            : nfsstat4.NFS4ERR_OP_NOT_IN_SESSION;
                         telemetryStatus = (int)finalStatus;
-                        results.Add(BuildOpNotInSessionResult());
+                        results.Add(Nfs42ResultFactory.CreateStatus(opnum ?? nfs_opnum4.OP_ILLEGAL, finalStatus));
+                        break;
+                    }
+
+                    if (!hasObservedSequence && operations.Length > 1 && opnum != nfs_opnum4.OP_SEQUENCE)
+                    {
+                        // RFC 8881 18.34.3, 18.35.3, 18.36.3, 18.37.3 and 18.50.3: without a leading SEQUENCE these
+                        // operations MUST be the only operation of the COMPOUND.
+                        finalStatus = nfsstat4.NFS4ERR_NOT_ONLY_OP;
+                        telemetryStatus = (int)finalStatus;
+                        results.Add(Nfs42ResultFactory.CreateStatus(opnum ?? nfs_opnum4.OP_ILLEGAL, finalStatus));
                         break;
                     }
 
@@ -232,11 +247,9 @@ namespace OpenNFS.Server.Internal.V42
                             result = await HandleCloneAsync(operation.opclone ?? new CLONE4args(), state).ConfigureAwait(false);
                             break;
                         default:
-                            result = new nfs_resop4
-                            {
-                                resop = nfs_opnum4.OP_ILLEGAL,
-                                opillegal = new ILLEGAL4res { status = nfsstat4.NFS4ERR_NOTSUPP },
-                            };
+                            // RFC 7862 13 and RFC 8881 15.2: an operation the server does not offer is answered with
+                            // NFS4ERR_NOTSUPP in that operation's own result arm.
+                            result = Nfs42ResultFactory.CreateStatus(opnum ?? nfs_opnum4.OP_ILLEGAL, nfsstat4.NFS4ERR_NOTSUPP);
                             finalStatus = nfsstat4.NFS4ERR_NOTSUPP;
                             break;
                     }
@@ -267,6 +280,13 @@ namespace OpenNFS.Server.Internal.V42
                         OpenNfsServerInstrumentation.FailCompoundOperation(operationActivity, operationStartTimestamp, MinorVersionName, operationNumber, telemetryException);
                     }
                 }
+            }
+
+            if (trailingFailure is not null && finalStatus == nfsstat4.NFS4_OK && !replayDetected)
+            {
+                // The operation that failed to decode (RFC 8881 15.2, 16.2.3), after the results of those before it.
+                results.Add(trailingFailure);
+                finalStatus = ExtractStatus(trailingFailure) ?? nfsstat4.NFS4ERR_BADXDR;
             }
 
             COMPOUND4res response = new COMPOUND4res
@@ -701,15 +721,6 @@ namespace OpenNFS.Server.Internal.V42
             return tag ?? new utf8str_cs { Value = new utf8string { Value = Array.Empty<byte>() } };
         }
 
-        private static nfs_resop4 BuildOpNotInSessionResult()
-        {
-            return new nfs_resop4
-            {
-                resop = nfs_opnum4.OP_ILLEGAL,
-                opillegal = new ILLEGAL4res { status = nfsstat4.NFS4ERR_OP_NOT_IN_SESSION },
-            };
-        }
-
         private static string? TryDecodeComponent(component4? component)
         {
             byte[]? bytes = component?.Value?.Value?.Value;
@@ -770,7 +781,7 @@ namespace OpenNFS.Server.Internal.V42
                 case nfs_opnum4.OP_ILLEGAL:
                     return result.opillegal?.status;
                 default:
-                    return null;
+                    return Nfs42ResultFactory.GetStatus(result);
             }
         }
 
