@@ -193,6 +193,7 @@ namespace OpenNFS.Client.Sessions
                     options.AuthenticationFlavor,
                     options.AuthSysCredentials,
                     options.Tls,
+                    options.MaximumReplyRecordLength,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -468,6 +469,7 @@ namespace OpenNFS.Client.Sessions
                         authenticationFlavor,
                         authSysCredentials,
                         failedConnection.Tls,
+                        failedConnection.MaximumReplyRecordLength,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -546,6 +548,7 @@ namespace OpenNFS.Client.Sessions
                         authenticationFlavor,
                         authSysCredentials,
                         connection.Tls,
+                        connection.MaximumReplyRecordLength,
                         cancellationToken)
                     .ConfigureAwait(false);
 

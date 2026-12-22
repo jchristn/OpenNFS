@@ -26,10 +26,16 @@ namespace Test.Shared
         {
             return new List<TestCaseDescriptor>
             {
+                Case("V41WrongXidThenRightEstablishes", "NFSv4.1 EXCHANGE_ID: a wrong-xid reply is discarded and the session is established from the right reply", ExecuteV41WrongXidThenRightAsync),
+                Case("V41WrongXidThenNothingTimesOut", "NFSv4.1 EXCHANGE_ID: a wrong-xid reply is not taken as the answer; establishment times out after one call", ExecuteV41WrongXidThenNothingAsync),
+                Case("V41HugeFragmentFailsWithoutAllocating", "NFSv4.1 EXCHANGE_ID: a 0x7FFFFF00 last-fragment header followed by nothing fails within the call timeout without a large allocation", ExecuteV41HugeFragmentAsync),
+                Case("V41MaximumReplyRecordLengthIsEnforced", "NFSv4.1 EXCHANGE_ID answered by a record one byte over the session's MaximumReplyRecordLength fails at once with RpcRecordLimitException", ExecuteV41ReplyLimitAsync),
                 Case("V41StallTimesOut", "NFSv4.1 EXCHANGE_ID to a server that never replies fails with TimeoutException within the call timeout", ExecuteV41StallAsync),
                 Case("V41StallHonoursCancellation", "NFSv4.1 EXCHANGE_ID to a server that never replies returns OperationCanceledException soon after the caller cancels", ExecuteV41StallCancellationAsync),
                 Case("V41ResetFailsFast", "NFSv4.1 EXCHANGE_ID answered by a connection reset fails at once with an IOException", ExecuteV41ResetAsync),
+                Case("V41GarbageRecordFailsFast", "NFSv4.1 EXCHANGE_ID answered by a record that is not an RPC message fails at once with an IOException", ExecuteV41GarbageAsync),
                 Case("V42StallHonoursCancellation", "The grouped NFSv4.2 path returns OperationCanceledException soon after the caller cancels a stalled EXCHANGE_ID", ExecuteV42StallCancellationAsync),
+                Case("V42WrongXidDuringSessionSetupIsDiscarded", "The grouped NFSv4.2 path discards a wrong-xid EXCHANGE_ID reply and completes session setup from the right one", ExecuteV42WrongXidAsync),
             };
         }
 
@@ -183,6 +189,35 @@ namespace Test.Shared
                     if (allocated > AllocationBudgetBytes)
                     {
                         throw new InvalidOperationException("V41HugeFragment: the client allocated " + allocated + " bytes facing a 0x7FFFFF00 fragment header.");
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task ExecuteV41ReplyLimitAsync(CancellationToken cancellationToken)
+        {
+            await RunV41Async(
+                "V41ReplyLimit",
+                async (connection, call, token) =>
+                {
+                    await connection.SendFragmentHeaderAsync(0x80000000U | 65537U, token).ConfigureAwait(false);
+                    return await SilenceAfterAsync(connection, token).ConfigureAwait(false);
+                },
+                async (server, token) =>
+                {
+                    OpenNfsV41ClientSessionOptions options = CreateOptions(server.Port, LongTimeout);
+                    options.MaximumReplyRecordLength = 65536;
+                    await ExpectFailureAsync<OpenNFS.Rpc.Transport.RpcRecordLimitException>(
+                        "V41ReplyLimit",
+                        () => OpenNfsV41ClientSession.EstablishAsync(options, token),
+                        FailFast).ConfigureAwait(false);
+                    try
+                    {
+                        options.MaximumReplyRecordLength = 4095;
+                        throw new InvalidOperationException("V41ReplyLimit: expected MaximumReplyRecordLength = 4095 to be rejected.");
+                    }
+                    catch (ArgumentOutOfRangeException)
+                    {
                     }
                 },
                 cancellationToken).ConfigureAwait(false);
