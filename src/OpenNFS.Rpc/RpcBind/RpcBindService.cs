@@ -255,7 +255,15 @@ namespace OpenNFS.Rpc.RpcBind
             return RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.GARBAGE_ARGS);
         }
 
-        private static RpcMessageEnvelope CreateProcUnavailableReply(uint xid)
+        private static RpcMessageEnvelope CreateNullReply(RpcMessageEnvelope request)
+        {
+            // The NULL procedure takes void (RFC 1833 Sections 2.2.1 and 3.2): argument bytes are GARBAGE_ARGS (RFC 5531 Section 9).
+            return request.ProcedurePayload.Length == 0
+                ? RpcMessageFactory.CreateAcceptedReply(request.Header.xid, accept_stat.SUCCESS)
+                : CreateGarbageArgsReply(request.Header.xid);
+        }
+
+                private static RpcMessageEnvelope CreateProcUnavailableReply(uint xid)
         {
             return RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.PROC_UNAVAIL);
         }
@@ -267,7 +275,7 @@ namespace OpenNFS.Rpc.RpcBind
                 switch (procedure)
                 {
                     case (uint)PMAP_PROG_Program.Procedure_PMAP_VERS_PMAPPROC_NULL:
-                        return RpcMessageFactory.CreateAcceptedReply(request.Header.xid, accept_stat.SUCCESS);
+                        return CreateNullReply(request);
                     case (uint)PMAP_PROG_Program.Procedure_PMAP_VERS_PMAPPROC_SET:
                     {
                         mapping registration = RpcBindPayloadCodec.ReadPayload(request.ProcedurePayload, mapping.ReadFrom);
@@ -312,7 +320,7 @@ namespace OpenNFS.Rpc.RpcBind
                 switch (procedure)
                 {
                     case 0:
-                        return RpcMessageFactory.CreateAcceptedReply(request.Header.xid, accept_stat.SUCCESS);
+                        return CreateNullReply(request);
                     case 1:
                     {
                         rpcb registration = RpcBindPayloadCodec.ReadPayload(request.ProcedurePayload, rpcb.ReadFrom);

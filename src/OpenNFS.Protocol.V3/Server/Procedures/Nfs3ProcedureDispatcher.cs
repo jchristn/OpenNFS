@@ -144,9 +144,10 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
             else if (callBody.proc == (uint)NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_NULL)
             {
+                // NFSPROC3_NULL takes void (RFC 1813 Section 3.3.0): any argument bytes are GARBAGE_ARGS (RFC 5531 Section 9).
                 reply = RpcMessageFactory.CreateAcceptedReply(
                     xid: request.Header.xid,
-                    status: accept_stat.SUCCESS);
+                    status: request.ProcedurePayload.Length == 0 ? accept_stat.SUCCESS : accept_stat.GARBAGE_ARGS);
             }
             else
             {
