@@ -569,11 +569,16 @@ namespace Test.Shared
                                     "Without a registered mechanism, the authenticator must surface AUTH_TOOWEAK for inbound RPCSEC_GSS credentials.");
                             }
 
+                            // On net8.0 the Kerberos mechanism cannot compute or verify MICs, so the server neither offers
+                            // nor accepts RPCSEC_GSS with it (OpenNfsKerberosMechanism.IsPlatformSupported).
                             RpcSecGssAuthenticationResult acceptedResult = settings.RpcSecGssAuthenticator.Evaluate(credential);
-                            if (acceptedResult.Outcome != RpcSecGssAuthenticationOutcome.Accepted)
+                            RpcSecGssAuthenticationOutcome expectedOutcome = OpenNfsKerberosMechanism.IsPlatformSupported
+                                ? RpcSecGssAuthenticationOutcome.Accepted
+                                : RpcSecGssAuthenticationOutcome.MechanismUnavailable;
+                            if (acceptedResult.Outcome != expectedOutcome)
                             {
                                 throw new InvalidOperationException(
-                                    "With a registered mechanism, the authenticator must accept an INIT credential for downstream context establishment.");
+                                    "With the Kerberos mechanism registered, the authenticator must answer an INIT credential with " + expectedOutcome + ", got " + acceptedResult.Outcome + ".");
                             }
 
                             return Task.CompletedTask;
