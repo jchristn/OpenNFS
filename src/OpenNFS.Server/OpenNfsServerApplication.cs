@@ -469,6 +469,10 @@ namespace OpenNFS.Server
             Nfs42Port = _options.EnableNfs42 ? SingleNfsPort : 0;
         }
 
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "The host types read here are rooted with their public properties by the DynamicDependency attributes on StartHost and InvokeRequiredFactory.")]
         private static T ReadRequiredProperty<T>(object instance, string propertyName)
             where T : class
         {
@@ -482,6 +486,16 @@ namespace OpenNFS.Server
             return value;
         }
 
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs40HostTypeName, Nfs40AssemblyName)]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties, Nfs42HostTypeName, Nfs42AssemblyName)]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2026",
+            Justification = "Every host type name passed here is rooted by a DynamicDependency attribute on this method.")]
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "Every host type name passed here is rooted with its public methods by a DynamicDependency attribute on this method.")]
         private static T InvokeRequiredFactory<T>(string assemblyName, string typeName, params object[] arguments)
             where T : class
         {

@@ -33,4 +33,4 @@ docker run --name "$name" \
   --env DOTNET_CLI_TELEMETRY_OPTOUT=1 \
   --env DOTNET_NOLOGO=1 \
   "$image" \
-  sh -c "mkdir -p /work && cd /repo && tar --exclude='./src/*/bin' --exclude='./src/*/obj' --exclude='./.git' -cf - . | tar -C /work -xf - && cd /work/src && dotnet run --project Test.Automated -f net10.0 --$suite_args"
+  sh -c "mkdir -p /work && cd /repo && tar --exclude='./src/*/bin' --exclude='./src/*/obj' --exclude='./.git' -cf - . | tar -C /work -xf - && cd /work/src && dotnet run --project Test.Automated -c Release -f net10.0 --$suite_args"

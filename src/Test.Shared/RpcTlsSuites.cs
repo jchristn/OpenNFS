@@ -73,7 +73,6 @@ namespace Test.Shared
                 caseId: caseId,
                 displayName: displayName,
                 tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
-                skip: skipReason is not null,
                 skipReason: skipReason,
                 executeAsync: execute);
         }
