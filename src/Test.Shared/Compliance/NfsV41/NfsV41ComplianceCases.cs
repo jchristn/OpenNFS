@@ -15,6 +15,7 @@ namespace Test.Shared.Compliance
         internal static IReadOnlyList<TestCaseDescriptor> Create()
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
+            cases.AddRange(NfsV41SessionComplianceCases.Create());
             cases.AddRange(NfsV41GenericComplianceCases.Create());
             cases.AddRange(NfsV41XdrComplianceCases.Create());
             return cases;
