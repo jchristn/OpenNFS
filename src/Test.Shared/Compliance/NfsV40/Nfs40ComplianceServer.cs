@@ -222,7 +222,18 @@ namespace Test.Shared.Compliance
                 {
                     while (!_Stop.IsCancellationRequested)
                     {
-                        RpcMessageEnvelope request = await transport.ReceiveAsync(_Stop.Token).ConfigureAwait(false);
+                        RpcMessageEnvelope received = await transport.ReceiveAsync(_Stop.Token).ConfigureAwait(false);
+
+                        // The connection the call arrived on, as the server's own TCP transport reports it: the duplicate
+                        // request cache keys on the client endpoint.
+                        RpcMessageEnvelope request = new RpcMessageEnvelope(
+                            received.Header,
+                            received.ProcedurePayload,
+                            received.RequesterIdentity,
+                            received.Connection ?? new RpcConnectionInfo(
+                                RpcTransportProtocol.Tcp,
+                                client.Client.RemoteEndPoint as IPEndPoint,
+                                client.Client.LocalEndPoint as IPEndPoint));
                         RpcMessageEnvelope reply = await Service.DispatchAsync(request, _Stop.Token).ConfigureAwait(false);
                         await transport.SendAsync(reply, _Stop.Token).ConfigureAwait(false);
                     }

@@ -25,6 +25,13 @@ namespace Test.Shared.Compliance
             _Connection = connection;
         }
 
+        /// <summary>Gets or sets the XID of the next call; setting an earlier value retransmits under that XID.</summary>
+        internal uint NextXid
+        {
+            get => _NextXid;
+            set => _NextXid = value;
+        }
+
         /// <summary>Gets or sets the AUTH_SYS uid (default 0).</summary>
         internal uint Uid { get; set; }
 

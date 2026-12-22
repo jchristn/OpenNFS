@@ -13,6 +13,7 @@ namespace OpenNFS.Protocol.V40.Compound
     internal sealed class Nfs40CompoundService
     {
         private readonly Nfs40CompoundExecutor _executor;
+        private readonly Nfs40DuplicateRequestCache _duplicateRequests;
 
         internal Nfs40CompoundService(OpenNfsServer server)
             : this(server, leaseWindow: null, gracePeriodDuration: null, utcNow: null)
@@ -27,6 +28,7 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             ArgumentNullException.ThrowIfNull(server);
             _executor = new Nfs40CompoundExecutor(server, leaseWindow, gracePeriodDuration, utcNow);
+            _duplicateRequests = new Nfs40DuplicateRequestCache(utcNow);
         }
 
         internal bool IsGracePeriodActive()
@@ -124,9 +126,22 @@ namespace OpenNFS.Protocol.V40.Compound
 
             COMPOUND4args arguments = decoded.Arguments;
 
+            // RFC 7530 16.33.5 and 16.34.5: a retransmitted non-idempotent call is answered from the duplicate request
+            // cache instead of being executed again.
+            string? duplicateKey = Nfs40DuplicateRequestCache.CreateKey(request, arguments);
+            if (duplicateKey is not null && _duplicateRequests.Find(duplicateKey) is COMPOUND4res cachedResponse)
+            {
+                return Nfs40CompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, cachedResponse);
+            }
+
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: (int)Math.Min(arguments.minorversion, int.MaxValue), cancellationToken));
             COMPOUND4res response = await _executor.ExecuteAsync(arguments, decoded.FailedOperation, decoded.FailureStatus, cancellationToken).ConfigureAwait(false);
+            if (duplicateKey is not null)
+            {
+                _duplicateRequests.Record(duplicateKey, response);
+            }
+
             return Nfs40CompoundPayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, response);
         }
     }
