@@ -147,6 +147,14 @@ namespace OpenNFS.Server.Internal.V42
                             };
                             break;
                         case nfs_opnum4.OP_SEQUENCE:
+                            if (index > 0)
+                            {
+                                // RFC 8881 18.46.3: SEQUENCE in any position but the first is NFS4ERR_SEQUENCE_POS; the
+                                // slot it names is not touched.
+                                result = Nfs42ResultFactory.CreateStatus(nfs_opnum4.OP_SEQUENCE, nfsstat4.NFS4ERR_SEQUENCE_POS);
+                                break;
+                            }
+
                             Nfs42SequenceOutcome sequenceOutcome = sessionProcessor.ProcessSequence(operation.opsequence ?? new SEQUENCE4args(), context);
                             OpenNfsServerInstrumentation.RecordSequenceResult(DescribeSlotState(sequenceOutcome.State));
                             hasObservedSequence = true;
