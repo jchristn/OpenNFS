@@ -546,7 +546,7 @@ namespace Test.Shared
                                 await service.DispatchAsync(
                                     CreateCompoundCall(
                                         0x7001000F,
-                                        "release-lockowner-notsupp",
+                                        "release-lockowner-stale-clientid",
                                         0U,
                                         new[]
                                         {
@@ -568,12 +568,12 @@ namespace Test.Shared
                                         }),
                                     cancellationToken).ConfigureAwait(false));
 
-                            if (releaseLockOwnerResult.status != nfsstat4.NFS4ERR_NOTSUPP
+                            if (releaseLockOwnerResult.status != nfsstat4.NFS4ERR_STALE_CLIENTID
                                 || releaseLockOwnerResult.resarray is null
                                 || releaseLockOwnerResult.resarray.Length != 1
-                                || releaseLockOwnerResult.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_NOTSUPP)
+                                || releaseLockOwnerResult.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_STALE_CLIENTID)
                             {
-                                throw new InvalidOperationException("Expected RELEASE_LOCKOWNER to bind to an explicit NOTSUPP response instead of falling through to OP_ILLEGAL.");
+                                throw new InvalidOperationException("Expected RELEASE_LOCKOWNER for an unknown client ID to return NFS4ERR_STALE_CLIENTID (RFC 7530 16.37) instead of falling through to OP_ILLEGAL.");
                             }
                         }),
 

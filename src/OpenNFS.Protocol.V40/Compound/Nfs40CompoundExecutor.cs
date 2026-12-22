@@ -4118,7 +4118,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReleaseLockOwnerResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            return CreateReleaseLockOwnerResult(nfsstat4.NFS4ERR_NOTSUPP);
+            return CreateReleaseLockOwnerResult(_stateManager.ReleaseLockOwner(
+                operation.oprelease_lockowner.lock_owner.clientid,
+                operation.oprelease_lockowner.lock_owner.owner ?? Array.Empty<byte>()));
         }
 
         private static READDIR4res CreateReadDirectorySuccessResult(
