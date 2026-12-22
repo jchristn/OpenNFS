@@ -100,6 +100,12 @@ namespace OpenNFS.Server.Internal.V41
                 maximum = Math.Min(maximum, sessionLimit > headroom ? sessionLimit - headroom : sessionLimit);
             }
 
+            if (maximum < ReplyFixedOverhead)
+            {
+                // RFC 8881 18.23.3: maxcount cannot hold even an empty READDIR4resok, so the reply would exceed it.
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READDIR, nfsstat4.NFS4ERR_TOOSMALL);
+            }
+
             List<Nfs41DirectoryCandidate> candidates;
             bool endOfDirectory = true;
             byte[] replyVerifier = new byte[8];
