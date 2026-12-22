@@ -32,8 +32,8 @@ namespace Test.Shared
             {
                 Create("Nfs41FilePutFhBadHandle", "RFC 8881 18.19.3: PUTFH of an empty filehandle is NFS4ERR_BADHANDLE and of one the server never issued NFS4ERR_BADHANDLE or NFS4ERR_STALE", PutFhBadHandleAsync),
                 Create("Nfs41FileNoFileHandle", "RFC 8881 15.1.2.8: GETFH, SAVEFH, GETATTR and LOOKUP without a current filehandle and RESTOREFH without a saved one are NFS4ERR_NOFILEHANDLE", NoFileHandleAsync),
-                Create("Nfs41FileSaveRestore", "RFC 8881 18.27, 18.31: SAVEFH and RESTOREFH return to the saved filehandle", SaveRestoreAsync),
-                Create("Nfs41FileLookupErrors", "RFC 8881 18.15.3: LOOKUP of a missing name is NFS4ERR_NOENT, from a file NFS4ERR_NOTDIR, from a symbolic link NFS4ERR_SYMLINK, with an empty name NFS4ERR_INVAL, a too long name NFS4ERR_NAMETOOLONG, and '..' (no special meaning in NFSv4.1) NFS4ERR_NOENT", LookupErrorsAsync),
+                Create("Nfs41FileSaveRestore", "RFC 8881 18.28, 18.27: SAVEFH and RESTOREFH return to the saved filehandle", SaveRestoreAsync),
+                Create("Nfs41FileLookupErrors", "RFC 8881 18.13.3: LOOKUP of a missing name is NFS4ERR_NOENT, from a file NFS4ERR_NOTDIR, from a symbolic link NFS4ERR_SYMLINK, with an empty name NFS4ERR_INVAL, a too long name NFS4ERR_NAMETOOLONG, and '..' (no special meaning in NFSv4.1) NFS4ERR_NOENT", LookupErrorsAsync),
                 Create("Nfs41FileLookupParent", "RFC 8881 18.14.3: LOOKUPP returns the parent directory and is NFS4ERR_NOENT at the export root and NFS4ERR_NOTDIR from a file", LookupParentAsync),
                 Create("Nfs41FileCreate", "RFC 8881 18.4.3: CREATE makes a directory and sets the current filehandle to it; an existing name is NFS4ERR_EXIST, NF4REG is NFS4ERR_BADTYPE, and a file as the current filehandle is NFS4ERR_NOTDIR", CreateAsync),
                 Create("Nfs41FileRemove", "RFC 8881 18.25.3: REMOVE deletes a file; a missing name is NFS4ERR_NOENT and a non-empty directory NFS4ERR_NOTEMPTY", RemoveAsync),

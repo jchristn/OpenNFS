@@ -17,6 +17,8 @@ namespace Test.Shared.Infrastructure
         internal const string WorkloadScriptRelativePath = "scripts/interop/linux/nfs41-client-workload.sh";
         internal const string ExpectedFailuresRelativePath = "scripts/interop/pynfs/nfs41-expected-failures.txt";
 
+        internal const string KnfsdExpectedFailuresRelativePath = "scripts/interop/pynfs/nfs41-knfsd-expected-failures.txt";
+
         private const string ContainerWorkloadPath = "/tmp/onfs-v41-nfs41-client-workload.sh";
         private const string ContainerResultsPath = "/tmp/onfs-v41-pynfs-results.json";
 
@@ -119,6 +121,11 @@ namespace Test.Shared.Infrastructure
         internal static string GetExpectedFailuresPath()
         {
             return Path.Combine(RepositoryPaths.GetRepositoryRoot(), ExpectedFailuresRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        }
+
+        internal static string GetKnfsdExpectedFailuresPath()
+        {
+            return Path.Combine(RepositoryPaths.GetRepositoryRoot(), KnfsdExpectedFailuresRelativePath.Replace('/', Path.DirectorySeparatorChar));
         }
 
         private static async Task CreateContainerAsync(

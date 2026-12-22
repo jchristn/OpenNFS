@@ -142,8 +142,9 @@ namespace OpenNFS.Server
 
         /// <summary>
         /// Gets or sets the NFSv4.1 grace period in seconds that follows server start (RFC 8881 Section 8.4.2).
-        /// During grace, non-reclaim OPEN and LOCK return NFS4ERR_GRACE. The server keeps no state across restarts,
-        /// so there is nothing to reclaim and the default is no grace period.
+        /// During grace, non-reclaim OPEN and LOCK return NFS4ERR_GRACE. A single instance keeps no state across restarts,
+        /// so there is nothing to reclaim and the default is no grace period. A grace period recorded in the shared state
+        /// store (<c>NfsStateSettings.Store</c>, see docs/clustering.md) applies in addition to this one.
         /// Range: 0 to 3600. Default value: <c>0</c>.
         /// </summary>
         public int Nfs41GracePeriodSeconds

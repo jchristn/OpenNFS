@@ -407,6 +407,10 @@ namespace OpenNFS.Server.Internal.V41
             lock (_Gate)
             {
                 DateTimeOffset now = _UtcNow();
+
+                // RFC 8881 18.35.4: an unconfirmed record not confirmed within a lease period SHOULD be removed.
+                // Expire here as well as in the periodic sweep, so the answer does not depend on when the sweep last ran.
+                ExpireLeasesUnlocked(now);
                 if (!_ClientsById.TryGetValue(arguments.csa_clientid.Value, out Nfs41ClientRecord? client))
                 {
                     return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_STALE_CLIENTID };

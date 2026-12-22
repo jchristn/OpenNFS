@@ -79,7 +79,7 @@ namespace Test.Shared
                 new TestCaseDescriptor(
                     suiteId: suiteId,
                     caseId: KnfsdPynfsCaseId,
-                    displayName: "Harness self-check: pynfs nfs4.1 runs all tests against the Linux kernel NFS server with no failures",
+                    displayName: "Harness self-check: pynfs nfs4.1 runs all tests against the Linux kernel NFS server with no failures outside scripts/interop/pynfs/nfs41-knfsd-expected-failures.txt",
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
                     skipReason: skipReason,
                     executeAsync: ExecutePynfsAgainstKnfsdAsync),
@@ -170,7 +170,8 @@ namespace Test.Shared
         private static async Task ExecutePynfsAgainstKnfsdAsync(CancellationToken cancellationToken)
         {
             await using NfsV41KnfsdPeer peer = await NfsV41KnfsdPeer.StartAsync(cancellationToken).ConfigureAwait(false);
-            _ = await RunPynfsAsync(peer.Target, new Dictionary<string, string>(StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+            Dictionary<string, string> expected = NfsV41PynfsComparison.ReadExpectedFailures(NfsV41DockerRunner.GetKnfsdExpectedFailuresPath());
+            _ = await RunPynfsAsync(peer.Target, expected, cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task WithOpenNfsServerAsync(

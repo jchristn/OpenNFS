@@ -61,6 +61,7 @@ namespace Test.Shared
                 Create("Nfs41ServerReclaimCompleteTwiceIsCompleteAlready", "RFC 8881 18.51.3: a second global RECLAIM_COMPLETE returns NFS4ERR_COMPLETE_ALREADY and a later CLAIM_PREVIOUS is NFS4ERR_NO_GRACE", ReclaimCompleteTwiceAsync),
                 Create("Nfs41ServerReclaimAfterRestart", "RFC 8881 8.4.2: after a restart the client reclaims its open with CLAIM_PREVIOUS during grace while new opens get NFS4ERR_GRACE", ReclaimAfterRestartAsync),
                 Create("Nfs41ServerLeaseExpiryRemovesClient", "RFC 8881 8.3: a client that does not renew within the lease loses its sessions and state", LeaseExpiryAsync),
+                Create("Nfs41ServerUnconfirmedClientExpires", "RFC 8881 18.35.4: an unconfirmed client ID not confirmed within a lease period is removed, so CREATE_SESSION gets NFS4ERR_STALE_CLIENTID even before the periodic sweep", UnconfirmedClientExpiresAsync),
                 Create("Nfs41ServerSequenceRenewsLease", "RFC 8881 8.3: each SEQUENCE renews the lease", SequenceRenewsLeaseAsync),
             };
         }
@@ -563,6 +564,20 @@ namespace Test.Shared
             server.Services.State.ExpireLeases();
             COMPOUND4res result = await client.SendInSessionAsync(cancellationToken).ConfigureAwait(false);
             Nfs41WireAssert.Final(result, nfsstat4.NFS4ERR_BADSESSION, "SEQUENCE after the lease expired");
+        }
+
+        private static async Task UnconfirmedClientExpiresAsync(CancellationToken cancellationToken)
+        {
+            await using Nfs41WireTestServer server = Nfs41WireTestServer.Start(TimeSpan.FromSeconds(30), TimeSpan.Zero, readOnly: false);
+            await using Nfs41WireTestClient client = await Nfs41WireTestClient.ConnectAsync(server.Port, cancellationToken).ConfigureAwait(false);
+            await client.ExchangeIdAsync(Encoding.UTF8.GetBytes("unconfirmed-expiry-early"), new byte[8], 0, cancellationToken).ConfigureAwait(false);
+            server.Clock.Advance(TimeSpan.FromSeconds(10));
+            await client.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+
+            await client.ExchangeIdAsync(Encoding.UTF8.GetBytes("unconfirmed-expiry-late"), new byte[8], 0, cancellationToken).ConfigureAwait(false);
+            server.Clock.Advance(TimeSpan.FromSeconds(31));
+            COMPOUND4res late = await client.SendAsync(new[] { Nfs41WireOps.CreateSession(client.ClientId, client.CreateSessionSequence, 0) }, cancellationToken).ConfigureAwait(false);
+            Nfs41WireAssert.Final(late, nfsstat4.NFS4ERR_STALE_CLIENTID, "CREATE_SESSION after the unconfirmed record outlived the lease");
         }
 
         private static async Task SequenceRenewsLeaseAsync(CancellationToken cancellationToken)

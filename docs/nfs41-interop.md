@@ -23,6 +23,8 @@ Two real peers exercise the OpenNFS NFSv4.1 server (RFC 8881) in Docker:
 
 `CreateKnfsdSelfCheckCases()` runs the same two peers against the Linux kernel NFS server
 (`scripts/interop/linux/nfs-server-knfsd`) on a private Docker network, to check the harness itself.
+The knfsd pynfs run is compared with `scripts/interop/pynfs/nfs41-knfsd-expected-failures.txt`
+(`DELEG24` and `DELEG25`, which ask for the NFSv4.2 `FATTR4_OPEN_ARGUMENTS` attribute).
 
 All cases skip with a reason when Docker is missing, runs Windows containers, runs rootless, or when
 `OPENNFS_SKIP_PRIVILEGED_INTEROP=1` is set. Images are tagged `onfs-v41-*:local` and containers and
