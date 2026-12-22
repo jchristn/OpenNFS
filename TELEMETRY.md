@@ -121,6 +121,7 @@ Prometheus names assume the standard OpenTelemetry Prometheus exporter: dots bec
 | `opennfs.server.connections.closed` | `opennfs_server_connections_closed_total` | Counter | {connection} | `opennfs.listener`, `opennfs.reason` | Closed connections by reason. |
 | `opennfs.server.connection.duration` | `opennfs_server_connection_duration_seconds` | Histogram | s | `opennfs.listener` | Connection lifetime. |
 | `opennfs.server.listeners.active` | `opennfs_server_listeners_active` | UpDownCounter | {listener} | `opennfs.listener` | Bound protocol listeners. |
+| `opennfs.server.tls.handshakes` | `opennfs_server_tls_handshakes_total` | Counter | {connection} | `opennfs.listener`, `opennfs.result` | RPC-with-TLS (RFC 9289) outcome per connection: TLS established, handshake failed, probe answered without TLS (no TLS configured), cleartext call refused on a listener that requires TLS. |
 | `opennfs.server.compound.operation.duration` | `opennfs_server_compound_operation_duration_seconds` | Histogram | s | `nfs.minor_version`, `nfs.operation`, `opennfs.outcome`, `opennfs.status` | Every NFSv4.0, 4.1, and 4.2 COMPOUND operation. |
 | `opennfs.server.backend.duration` | `opennfs_server_backend_duration_seconds` | Histogram | s | `opennfs.capability`, `opennfs.backend.operation`, `opennfs.outcome`, `error.type` | Calls into host-supplied backends (the "integrations" of an NFS server). |
 | `opennfs.server.io.bytes` | `opennfs_server_io_bytes_total` | Counter | By | `opennfs.direction` | File data read from and written to the file-system backend. |
@@ -174,11 +175,11 @@ All metric labels are bounded. Unknown numbers collapse to `unknown` or `other`;
 | `opennfs.status` | Protocol status names (`NFS3_OK`, `NFS3ERR_NOENT`, `NFS4ERR_DELAY`, `MNT3ERR_ACCES`, `NLM4_DENIED`, `AUTH_BADCRED`, ...), `none` when a procedure has no status word, `other` for unmapped codes |
 | `error.type` | Fully qualified exception type, or the RPC or protocol error code |
 | `opennfs.stage` | `auth`, `replay_cache`, `execute`, `send` |
-| `opennfs.auth.flavor` | `none`, `sys`, `rpcsec_gss`, `other` |
-| `opennfs.result` | auth: `accepted`, `rejected`; GSS: `accepted`, `rejected`, `completed`, `error`; mount: `granted`, `denied`, `error`; replay cache: `hit`, `miss`, `mismatch`; pool open: `success`, `failure`; pool acquire: `reused`, `created`, `failed`; SEQUENCE: `fresh`, `replay`, `bad_slot`, `misordered`, `retry_uncached` |
+| `opennfs.auth.flavor` | `none`, `sys`, `rpcsec_gss`, `tls` (the RFC 9289 AUTH_TLS probe), `other` |
+| `opennfs.result` | auth: `accepted`, `rejected`; GSS: `accepted`, `rejected`, `completed`, `error`; mount: `granted`, `denied`, `error`; replay cache: `hit`, `miss`, `mismatch`; pool open: `success`, `failure`; pool acquire: `reused`, `created`, `failed`; TLS: `established`, `failed`, `not_offered`, `cleartext_refused`; SEQUENCE: `fresh`, `replay`, `bad_slot`, `misordered`, `retry_uncached` |
 | `opennfs.gss.procedure` | `data`, `control`, `unknown` |
-| `opennfs.listener` | `nfs3`, `mount`, `nlm`, `nsm`, `nfs4.0`, `nfs4.1`, `nfs4.2` |
-| `opennfs.reason` | server: `client_closed`, `io_error`, `idle_timeout`, `send_failed`, `protocol_error`, `shutdown`; client pool: `idle`, `retired`, `error`, `peer_closed`, `disposed` |
+| `opennfs.listener` | `nfs3`, `mount`, `nlm`, `nsm`, `nfs4.0`, `nfs4.1`, `nfs4.2`, `nfs` (the single NFS port that serves v3 and v4.x) |
+| `opennfs.reason` | server: `client_closed`, `io_error`, `idle_timeout`, `send_failed`, `protocol_error`, `shutdown`, `tls_handshake_failed`; client pool: `idle`, `retired`, `error`, `peer_closed`, `disposed` |
 | `nfs.minor_version` | `0`, `1`, `2` |
 | `nfs.operation` | NFSv4 operation names (`PUTFH`, `LOOKUP`, `READ`, `SEQUENCE`, `OPEN`, ...), `other` |
 | `opennfs.capability` | `filesystem`, `locking`, `acls`, `delegations`, `copy_clone`, `sparse`, `id_mapper`, `attribute_mutation`, `mount_authorization`, `file_handles`, `exports`, `gss_mechanism` |

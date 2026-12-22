@@ -55,7 +55,7 @@ namespace Test.Shared
                         ExecuteExchangeIdRoleAsync),
                     Case(
                         "WriteVerifierIsTheSameForV3V40AndV41",
-                        "A host-supplied write verifier is returned by NFSv3 WRITE and COMMIT, NFSv4.0 WRITE and COMMIT, and NFSv4.1 WRITE",
+                        "A host-supplied write verifier is returned by NFSv3 WRITE and COMMIT, NFSv4.0 COMMIT, and NFSv4.1 WRITE",
                         ExecuteSharedWriteVerifierAsync),
                     Case(
                         "DefaultWriteVerifierIsStableAcrossVersionsAndChangesPerInstance",
