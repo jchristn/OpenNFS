@@ -2415,6 +2415,16 @@ namespace OpenNFS.Protocol.V40.Compound
                                 cancellationToken).ConfigureAwait(false);
                         }
 
+                        // RFC 7530 16.16.5: a GUARDED4 create of a name that exists is NFS4ERR_EXIST, whatever the share
+                        // reservations of the existing file would say about an OPEN of it.
+                        if (validationStatus == nfsstat4.NFS4ERR_SHARE_DENIED
+                            && openType == opentype4.OPEN4_CREATE
+                            && arguments.openhow?.how?.mode == createmode4.GUARDED4
+                            && (await LookupChildPathInfoAsync(refreshedHandle.Target, entryName, cancellationToken).ConfigureAwait(false)).Exists)
+                        {
+                            return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
+                        }
+
                         return CreateOpenResult(validationStatus);
                     }
 

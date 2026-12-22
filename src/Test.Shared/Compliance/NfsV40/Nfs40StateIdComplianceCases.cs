@@ -25,6 +25,7 @@ namespace Test.Shared.Compliance
                 Server("OldStateIdAdvancesSeqid", "RFC 7530 9.1.7: CLOSE with an old stateid is NFS4ERR_OLD_STATEID and the open-owner seqid advances", Names("CLOSE"), Names("CLOSE:NFS4ERR_OLD_STATEID"), OldStateIdAdvancesSeqidAsync),
                 Server("ReadLockNeedsReadOpen", "RFC 7530 16.10.5: on a POSIX file system a READ_LT under an open for write only is NFS4ERR_OPENMODE", Names("LOCK"), Names("LOCK:NFS4ERR_OPENMODE"), ReadLockNeedsReadOpenAsync),
                 Server("OwnerLocksMerge", "RFC 7530 16.11: after an owner extends its lock with an overlapping LOCK, LOCKT by another owner is NFS4ERR_DENIED with the merged range", Names("LOCK", "LOCKT"), Names("LOCKT:NFS4ERR_DENIED"), OwnerLocksMergeAsync),
+                Server("GuardedRecreateIsExist", "RFC 7530 16.16.5: a GUARDED4 OPEN of a name that exists is NFS4ERR_EXIST even when the existing open's deny would refuse the access", Names("OPEN"), Names("OPEN:NFS4ERR_EXIST"), GuardedRecreateIsExistAsync),
             };
         }
 
@@ -99,6 +100,14 @@ namespace Test.Shared.Compliance
             COMPOUND4res tested = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockTest(nfs_lock_type4.WRITE_LT, 0UL, ulong.MaxValue, client.ClientId, "merge-tester")).ConfigureAwait(false);
             LOCK4denied conflict = Nfs40Check.Fails(tested, nfs_opnum4.OP_LOCKT, nfsstat4.NFS4ERR_DENIED, "LOCKT of the whole file").oplockt!.denied!;
             Nfs40Check.That(conflict.offset!.Value == 25UL && conflict.length!.Value == 100UL, "LOCKT reports the merged range [25, 125), got offset " + conflict.offset.Value + " length " + conflict.length!.Value + ".");
+        }
+
+        private static async Task GuardedRecreateIsExistAsync(Nfs40ComplianceServer server, Nfs40ComplianceClient client, CancellationToken cancellationToken)
+        {
+            Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "guarded.txt", "guarded-owner", 0U, Nfs40Ops.AccessBoth, Nfs40Ops.DenyWrite, true, cancellationToken).ConfigureAwait(false);
+            openflag4 guarded = new openflag4 { opentype = opentype4.OPEN4_CREATE, how = new createhow4 { mode = createmode4.GUARDED4, createattrs = Nfs40Ops.EmptyAttributes() } };
+            open_claim4 claim = new open_claim4 { claim = open_claim_type4.CLAIM_NULL, file = Nfs40Ops.Name("guarded.txt") };
+            Nfs40Check.Fails(await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.OpenWith(client.ClientId, "guarded-owner", opened.NextSeqid, Nfs40Ops.AccessBoth, Nfs40Ops.DenyWrite, guarded, claim)).ConfigureAwait(false), nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_EXIST, "GUARDED4 OPEN of a file that exists");
         }
     }
 }
