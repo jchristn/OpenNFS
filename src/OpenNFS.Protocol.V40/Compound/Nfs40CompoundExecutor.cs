@@ -1484,17 +1484,19 @@ namespace OpenNFS.Protocol.V40.Compound
             if (update.Size.HasValue)
             {
                 // RFC 7530 9.1.4.5, 9.1.6 and 16.32.4: a SETATTR that sets the size has the stateid checks of a WRITE.
+                // RFC 7530 9.6.2: during grace a conflict with state that may still be reclaimed is NFS4ERR_GRACE, which
+                // comes before the NFS4ERR_LOCKED of a share reservation in effect.
                 nfsstat4 sizeStateStatus = _stateManager.ValidateIoState(arguments.stateid, BuildOpenFileKey(refreshedHandle), write: true);
-                if (sizeStateStatus != nfsstat4.NFS4_OK)
+                if (sizeStateStatus != nfsstat4.NFS4_OK && sizeStateStatus != nfsstat4.NFS4ERR_LOCKED)
                 {
                     return CreateSetAttrResult(sizeStateStatus);
                 }
 
                 nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                     arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Write, Math.Min(update.Size.Value, refreshedHandle.PathInfo.Length), 0UL, cancellationToken).ConfigureAwait(false);
-                if (graceStatus != nfsstat4.NFS4_OK)
+                if (graceStatus != nfsstat4.NFS4_OK || sizeStateStatus != nfsstat4.NFS4_OK)
                 {
-                    return CreateSetAttrResult(graceStatus);
+                    return CreateSetAttrResult(graceStatus != nfsstat4.NFS4_OK ? graceStatus : sizeStateStatus);
                 }
             }
 
@@ -3045,10 +3047,15 @@ namespace OpenNFS.Protocol.V40.Compound
 
             string fileKey = BuildOpenFileKey(refreshedHandle);
             nfsstat4 stateStatus = _stateManager.ValidateIoState(arguments.stateid, fileKey, write: true);
-            if (stateStatus == nfsstat4.NFS4_OK)
+            if (stateStatus == nfsstat4.NFS4_OK || stateStatus == nfsstat4.NFS4ERR_LOCKED)
             {
-                stateStatus = await _stateManager.CheckGraceIoAsync(
+                // RFC 7530 9.6.2: NFS4ERR_GRACE for a conflict with reclaimable state comes before NFS4ERR_LOCKED.
+                nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                     arguments.stateid, fileKey, NfsStateIoKind.Write, arguments.offset!.Value, Math.Max(1UL, (ulong)(arguments.data?.Length ?? 0)), cancellationToken).ConfigureAwait(false);
+                if (graceStatus != nfsstat4.NFS4_OK)
+                {
+                    stateStatus = graceStatus;
+                }
             }
 
             if (stateStatus != nfsstat4.NFS4_OK)
@@ -3156,16 +3163,17 @@ namespace OpenNFS.Protocol.V40.Compound
             // RFC 7530 9.1.4.4 and 9.1.6: READ validates its stateid like WRITE does.
             string readFileKey = BuildOpenFileKey(refreshedHandle);
             nfsstat4 readStateStatus = _stateManager.ValidateIoState(arguments.stateid, readFileKey, write: false);
-            if (readStateStatus != nfsstat4.NFS4_OK)
+            if (readStateStatus != nfsstat4.NFS4_OK && readStateStatus != nfsstat4.NFS4ERR_LOCKED)
             {
                 return CreateReadResult(readStateStatus);
             }
 
+            // RFC 7530 9.6.2: NFS4ERR_GRACE for a conflict with reclaimable state comes before NFS4ERR_LOCKED.
             nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                 arguments.stateid, readFileKey, NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
-            if (graceStatus != nfsstat4.NFS4_OK)
+            if (graceStatus != nfsstat4.NFS4_OK || readStateStatus != nfsstat4.NFS4_OK)
             {
-                return CreateReadResult(graceStatus);
+                return CreateReadResult(graceStatus != nfsstat4.NFS4_OK ? graceStatus : readStateStatus);
             }
 
             NfsReadFileResponse readResponse =
