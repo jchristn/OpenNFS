@@ -231,15 +231,27 @@ namespace OpenNFS.Server.Internal.V41
                 new NfsSetAclRequest(sourcePath, pathKind, entries, cancellationToken));
         }
 
-        internal Task<NfsLockResponse> ProcessLockAsync(NfsLockRequest request)
+        internal bool HasLocking => _Server.Capabilities.TrackedLocking is not null;
+
+        internal Task<NfsLockResponse> ProcessLockAsync(
+            NfsLockOperation operation,
+            NfsFileHandleTarget target,
+            NfsLockOwner owner,
+            NfsLockRange range,
+            bool exclusive,
+            bool reclaim,
+            CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(target);
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(range);
             if (_Server.Capabilities.TrackedLocking is null)
             {
                 throw new NotSupportedException("The host does not provide the locking capability.");
             }
 
-            return _Server.Capabilities.TrackedLocking.ProcessLockAsync(request);
+            return _Server.Capabilities.TrackedLocking.ProcessLockAsync(
+                new NfsLockRequest(operation, target, owner, range, exclusive, block: false, reclaim, state: 0, cancellationToken));
         }
     }
 }

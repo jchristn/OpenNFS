@@ -30,6 +30,15 @@ namespace OpenNFS.Server.Internal.V41
             _CurrentStateId = null;
         }
 
+        /// <summary>
+        /// Consumes the current filehandle, as SECINFO and SECINFO_NO_NAME do on success (RFC 8881 2.6.3.1.1.8).
+        /// </summary>
+        internal void ClearCurrentHandle()
+        {
+            _CurrentHandle = null;
+            _CurrentStateId = null;
+        }
+
         internal void ReplaceCurrentHandleInfo(Nfs41ResolvedHandle handle)
         {
             ArgumentNullException.ThrowIfNull(handle);
