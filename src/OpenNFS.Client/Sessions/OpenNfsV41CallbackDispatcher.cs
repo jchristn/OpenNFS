@@ -6,6 +6,7 @@ namespace OpenNFS.Client.Sessions
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Protocol.V41.Sessions;
+    using OpenNFS.Rpc.Xdr;
 
     /// <summary>
     /// Routes inbound NFSv4.1 <c>CB_COMPOUND</c> requests through a back-channel slot table and
@@ -115,14 +116,15 @@ namespace OpenNFS.Client.Sessions
                 case Nfs41SlotState.BadSlot:
                     return BuildSingleResult(arguments.tag, nfsstat4.NFS4ERR_BADSLOT, BuildSequenceResult(sequenceArgs, nfsstat4.NFS4ERR_BADSLOT));
                 case Nfs41SlotState.Misordered:
-                    return BuildSingleResult(arguments.tag, nfsstat4.NFS4ERR_BAD_SEQID, BuildSequenceResult(sequenceArgs, nfsstat4.NFS4ERR_BAD_SEQID));
+                    // RFC 8881 2.10.6.1 and 20.9.3: a sequence ID neither the next nor the last is NFS4ERR_SEQ_MISORDERED.
+                    return BuildSingleResult(arguments.tag, nfsstat4.NFS4ERR_SEQ_MISORDERED, BuildSequenceResult(sequenceArgs, nfsstat4.NFS4ERR_SEQ_MISORDERED));
                 case Nfs41SlotState.RetryUncached:
                     return BuildSingleResult(arguments.tag, nfsstat4.NFS4ERR_RETRY_UNCACHED_REP, BuildSequenceResult(sequenceArgs, nfsstat4.NFS4ERR_RETRY_UNCACHED_REP));
+                case Nfs41SlotState.Replay:
+                    // RFC 8881 2.10.6.1.3: a retry of a cached request gets the cached reply without executing again.
+                    XdrReader cachedReader = new XdrReader(evaluation.CachedReply);
+                    return CB_COMPOUND4res.ReadFrom(cachedReader);
             }
-
-            // For Replay we don't currently keep cached CB replies; the dispatcher returns the same shape
-            // as a Fresh request would produce, which preserves protocol correctness for the typed surface.
-            // Wire-level integration can later cache the encoded reply bytes for byte-stable replay.
 
             List<nfs_cb_resop4> results = new List<nfs_cb_resop4>(operations.Length);
             results.Add(BuildSequenceResult(sequenceArgs, nfsstat4.NFS4_OK));
@@ -142,17 +144,23 @@ namespace OpenNFS.Client.Sessions
                 }
             }
 
-            if (evaluation.State == Nfs41SlotState.Fresh)
-            {
-                backChannelSlotTable.RecordFreshRequest(slotId, sequenceId, sequenceArgs.csa_cachethis, ReadOnlyMemory<byte>.Empty);
-            }
-
-            return new CB_COMPOUND4res
+            CB_COMPOUND4res response = new CB_COMPOUND4res
             {
                 status = finalStatus,
                 tag = arguments.tag ?? EmptyTag(),
                 resarray = results.ToArray(),
             };
+
+            byte[] encoded = Array.Empty<byte>();
+            if (sequenceArgs.csa_cachethis)
+            {
+                XdrWriter writer = new XdrWriter();
+                response.WriteTo(writer);
+                encoded = writer.ToArray();
+            }
+
+            backChannelSlotTable.RecordFreshRequest(slotId, sequenceId, sequenceArgs.csa_cachethis, encoded);
+            return response;
         }
 
         private async Task<nfs_cb_resop4> DispatchOpAsync(nfs_cb_argop4 op, CancellationToken cancellationToken)
@@ -177,17 +185,65 @@ namespace OpenNFS.Client.Sessions
                         .ConfigureAwait(false);
                     return new nfs_cb_resop4 { resop = (uint)nfs_cb_opnum4.OP_CB_RECALL_ANY, opcbrecall_any = recallAnyResult };
 
+                case nfs_cb_opnum4.OP_CB_SEQUENCE:
+                    // RFC 8881 20.9.3: CB_SEQUENCE anywhere but first is NFS4ERR_SEQUENCE_POS.
+                    return new nfs_cb_resop4
+                    {
+                        resop = (uint)nfs_cb_opnum4.OP_CB_SEQUENCE,
+                        opcbsequence = new CB_SEQUENCE4res { csr_status = nfsstat4.NFS4ERR_SEQUENCE_POS },
+                    };
+
+                default:
+                    return Unsupported(op.argop);
+            }
+        }
+
+        private static nfs_cb_resop4 Unsupported(uint operation)
+        {
+            // RFC 8881 Section 17 and 15.2: a defined callback operation the client does not implement is answered
+            // with its own result type and NFS4ERR_NOTSUPP; only an undefined number (and CB_ILLEGAL itself) gets a
+            // CB_ILLEGAL result with NFS4ERR_OP_ILLEGAL (20.13).
+            nfs_cb_resop4 result = new nfs_cb_resop4 { resop = operation };
+            switch ((nfs_cb_opnum4)operation)
+            {
+                case nfs_cb_opnum4.OP_CB_LAYOUTRECALL:
+                    result.opcblayoutrecall = new CB_LAYOUTRECALL4res { clorr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_NOTIFY:
+                    result.opcbnotify = new CB_NOTIFY4res { cnr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_PUSH_DELEG:
+                    result.opcbpush_deleg = new CB_PUSH_DELEG4res { cpdr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_RECALLABLE_OBJ_AVAIL:
+                    result.opcbrecallable_obj_avail = new CB_RECALLABLE_OBJ_AVAIL4res { croa_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_RECALL_SLOT:
+                    result.opcbrecall_slot = new CB_RECALL_SLOT4res { rsr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_WANTS_CANCELLED:
+                    result.opcbwants_cancelled = new CB_WANTS_CANCELLED4res { cwcr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_NOTIFY_LOCK:
+                    result.opcbnotify_lock = new CB_NOTIFY_LOCK4res { cnlr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
+                case nfs_cb_opnum4.OP_CB_NOTIFY_DEVICEID:
+                    result.opcbnotify_deviceid = new CB_NOTIFY_DEVICEID4res { cndr_status = nfsstat4.NFS4ERR_NOTSUPP };
+                    return result;
                 default:
                     return new nfs_cb_resop4
                     {
                         resop = (uint)nfs_cb_opnum4.OP_CB_ILLEGAL,
-                        opcbillegal = new CB_ILLEGAL4res { status = nfsstat4.NFS4ERR_NOTSUPP },
+                        opcbillegal = new CB_ILLEGAL4res { status = nfsstat4.NFS4ERR_OP_ILLEGAL },
                     };
             }
         }
 
-        private static nfs_cb_resop4 BuildSequenceResult(CB_SEQUENCE4args sequenceArgs, nfsstat4 status)
+        private nfs_cb_resop4 BuildSequenceResult(CB_SEQUENCE4args sequenceArgs, nfsstat4 status)
         {
+            // RFC 8881 20.9.3: csr_highest_slotid and csr_target_highest_slotid describe the client's own back
+            // channel slot table, not the server's csa_highest_slotid.
+            slotid4 highestSlot = new slotid4 { Value = backChannelSlotTable.Size - 1U };
             CB_SEQUENCE4res sequenceResult = new CB_SEQUENCE4res
             {
                 csr_status = status,
@@ -200,8 +256,8 @@ namespace OpenNFS.Client.Sessions
                     csr_sessionid = sequenceArgs.csa_sessionid,
                     csr_sequenceid = sequenceArgs.csa_sequenceid,
                     csr_slotid = sequenceArgs.csa_slotid,
-                    csr_highest_slotid = sequenceArgs.csa_highest_slotid,
-                    csr_target_highest_slotid = sequenceArgs.csa_highest_slotid,
+                    csr_highest_slotid = highestSlot,
+                    csr_target_highest_slotid = highestSlot,
                 };
             }
 
@@ -249,6 +305,14 @@ namespace OpenNFS.Client.Sessions
                 nfs_cb_opnum4.OP_CB_RECALL_ANY => result.opcbrecall_any?.crar_status,
                 nfs_cb_opnum4.OP_CB_SEQUENCE => result.opcbsequence?.csr_status,
                 nfs_cb_opnum4.OP_CB_ILLEGAL => result.opcbillegal?.status,
+                nfs_cb_opnum4.OP_CB_LAYOUTRECALL => result.opcblayoutrecall?.clorr_status,
+                nfs_cb_opnum4.OP_CB_NOTIFY => result.opcbnotify?.cnr_status,
+                nfs_cb_opnum4.OP_CB_PUSH_DELEG => result.opcbpush_deleg?.cpdr_status,
+                nfs_cb_opnum4.OP_CB_RECALLABLE_OBJ_AVAIL => result.opcbrecallable_obj_avail?.croa_status,
+                nfs_cb_opnum4.OP_CB_RECALL_SLOT => result.opcbrecall_slot?.rsr_status,
+                nfs_cb_opnum4.OP_CB_WANTS_CANCELLED => result.opcbwants_cancelled?.cwcr_status,
+                nfs_cb_opnum4.OP_CB_NOTIFY_LOCK => result.opcbnotify_lock?.cnlr_status,
+                nfs_cb_opnum4.OP_CB_NOTIFY_DEVICEID => result.opcbnotify_deviceid?.cndr_status,
                 _ => null,
             };
         }

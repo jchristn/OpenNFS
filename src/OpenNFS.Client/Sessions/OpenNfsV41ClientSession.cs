@@ -251,7 +251,7 @@ namespace OpenNFS.Client.Sessions
                     throw new InvalidOperationException("CREATE_SESSION negotiated zero fore-channel slots.");
                 }
 
-                return new OpenNfsV41ClientSession(
+                OpenNfsV41ClientSession session = new OpenNfsV41ClientSession(
                     connection,
                     sessionIdBytes,
                     issuedClientId,
@@ -266,12 +266,63 @@ namespace OpenNFS.Client.Sessions
                     issuedServerMinorId,
                     issuedServerMajorId,
                     issuedServerScope);
+                if (options.ReclaimCompleteOnEstablish)
+                {
+                    try
+                    {
+                        await session.ReclaimCompleteAsync(false, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // The session owns the connection now; disposing it destroys the session and the client ID.
+                        await session.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
+                }
+
+                return session;
             }
             catch
             {
                 await connection.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Sends <c>RECLAIM_COMPLETE</c> (RFC 8881 Section 18.51): tells the server this client has finished
+        /// reclaiming state, after which the server accepts its non-reclaim OPEN and LOCK requests. With
+        /// <paramref name="oneFileSystem"/> FALSE it applies to every file system; with TRUE it applies to the file
+        /// system of the current filehandle, which the caller then has to set, so the global form is the usual one.
+        /// <c>NFS4ERR_COMPLETE_ALREADY</c> is treated as success.
+        /// </summary>
+        /// <param name="oneFileSystem">The rca_one_fs argument.</param>
+        /// <param name="cancellationToken">A token used to cancel the operation.</param>
+        /// <returns>A task that completes when the server answered.</returns>
+        /// <exception cref="OpenNfsV41StatusException">The server answered with another error.</exception>
+        public async Task ReclaimCompleteAsync(bool oneFileSystem, CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+            nfs_argop4[] operations = new[]
+            {
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_RECLAIM_COMPLETE,
+                    opreclaim_complete = new RECLAIM_COMPLETE4args { rca_one_fs = oneFileSystem },
+                },
+            };
+            OpenNfsV41CompoundOutcome outcome = await SendCompoundAsync(operations, false, "client-reclaim-complete", cancellationToken).ConfigureAwait(false);
+            COMPOUND4res response = outcome.Response;
+            if (response.status == nfsstat4.NFS4_OK || response.status == nfsstat4.NFS4ERR_COMPLETE_ALREADY)
+            {
+                return;
+            }
+
+            int failedIndex = response.resarray is null ? 0 : Math.Max(0, response.resarray.Length - 1);
+            string failedOperation = response.resarray is { Length: > 0 } && response.resarray[failedIndex].resop == nfs_opnum4.OP_SEQUENCE
+                ? "SEQUENCE"
+                : "RECLAIM_COMPLETE";
+            throw new OpenNfsV41StatusException(failedOperation, response.status ?? nfsstat4.NFS4ERR_SERVERFAULT, failedIndex);
         }
 
         /// <summary>
@@ -600,7 +651,10 @@ namespace OpenNFS.Client.Sessions
 
             try
             {
-                COMPOUND4args destroyCompound = new COMPOUND4args
+                // RFC 8881 18.37.3 and 18.50.3: without SEQUENCE, DESTROY_SESSION and DESTROY_CLIENTID must each be
+                // the only operation of its COMPOUND (otherwise NFS4ERR_NOT_ONLY_OP), and DESTROY_CLIENTID succeeds only
+                // once the client ID has no sessions, so the session goes first in a COMPOUND of its own.
+                COMPOUND4args destroySessionCompound = new COMPOUND4args
                 {
                     tag = MakeTag("client-destroy-session"),
                     minorversion = 1,
@@ -614,6 +668,14 @@ namespace OpenNFS.Client.Sessions
                                 dsa_sessionid = new sessionid4 { Value = sessionId },
                             },
                         },
+                    },
+                };
+                COMPOUND4args destroyClientIdCompound = new COMPOUND4args
+                {
+                    tag = MakeTag("client-destroy-clientid"),
+                    minorversion = 1,
+                    argarray = new[]
+                    {
                         new nfs_argop4
                         {
                             argop = nfs_opnum4.OP_DESTROY_CLIENTID,
@@ -626,7 +688,8 @@ namespace OpenNFS.Client.Sessions
                 };
 
                 using CancellationTokenSource teardownCts = new CancellationTokenSource(callTimeout);
-                await connection.SendCompoundAsync(destroyCompound, teardownCts.Token).ConfigureAwait(false);
+                await connection.SendCompoundAsync(destroySessionCompound, teardownCts.Token).ConfigureAwait(false);
+                await connection.SendCompoundAsync(destroyClientIdCompound, teardownCts.Token).ConfigureAwait(false);
             }
             catch (Exception)
             {
