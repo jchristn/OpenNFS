@@ -2915,6 +2915,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateWriteResult(nfsstat4.NFS4ERR_INVAL);
             }
 
+            // RFC 7530 16.36.4: the server may write fewer bytes than requested and reports the count it wrote. Data past
+            // maxwrite is not written.
+            byte[] requestedData = arguments.data!;
+            ReadOnlyMemory<byte> accepted = requestedData.Length > _server.Settings.MaximumIoSize
+                ? requestedData.AsMemory(0, _server.Settings.MaximumIoSize)
+                : requestedData;
             NfsWriteFileResponse writeResponse;
             try
             {
@@ -2923,7 +2929,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         new NfsWriteFileRequest(
                             refreshedHandle.Target.SourcePath,
                             arguments.offset.Value,
-                            arguments.data,
+                            accepted,
                             requestedStability,
                             cancellationToken)).ConfigureAwait(false);
             }
@@ -3014,12 +3020,15 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadResult(graceStatus);
             }
 
+            // RFC 7530 16.23.4: the server may return fewer bytes than count. A count above maxread is clamped before the
+            // host is called, so no buffer is ever sized by the client's count.
+            uint count = Math.Min(arguments.count.Value, (uint)_server.Settings.MaximumIoSize);
             NfsReadFileResponse readResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
                     new NfsReadFileRequest(
                         refreshedHandle.Target.SourcePath,
                         arguments.offset.Value,
-                        arguments.count.Value,
+                        count,
                         cancellationToken)).ConfigureAwait(false);
 
             if (!readResponse.Found)
@@ -3027,12 +3036,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadResult(nfsstat4.NFS4ERR_STALE);
             }
 
-            byte[] data = readResponse.Data.ToArray();
+            ReadOnlyMemory<byte> returned = readResponse.Data;
+            bool endOfFile = readResponse.EndOfFile;
+            if (returned.Length > count)
+            {
+                // A host that returns more than was asked for must not push the reply past maxread.
+                returned = returned.Slice(0, (int)count);
+                endOfFile = false;
+            }
+
+            byte[] data = returned.ToArray();
             return CreateReadResult(
                 nfsstat4.NFS4_OK,
                 new READ4resok
                 {
-                    eof = readResponse.EndOfFile,
+                    eof = endOfFile,
                     data = data,
                 });
         }
@@ -3110,7 +3128,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            uint maximumCount = arguments.maxcount.Value;
+            // RFC 7530 16.24.4: maxcount bounds the READDIR4resok; the server may return less, so it is also held to the
+            // server's own transfer maximum.
+            uint maximumCount = Math.Min(arguments.maxcount.Value, (uint)_server.Settings.MaximumIoSize);
             READDIR4res emptyResult = CreateReadDirectorySuccessResult(
                 currentVerifier,
                 new List<entry4>(),
@@ -3121,9 +3141,10 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
             }
 
+            // Each entry is measured once and added to the running total, so the cost is linear in the entries returned.
             List<entry4> selectedEntries = new List<entry4>();
+            long encodedLength = Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(emptyResult);
             bool eof = true;
-            bool appendedEntry = false;
             int startIndex = checked((int)startPosition);
 
             for (int index = startIndex; index < directoryEntries.Count; index++)
@@ -3135,27 +3156,21 @@ namespace OpenNFS.Protocol.V40.Compound
                         directoryEntries[index],
                         (ulong)index + Nfs40DirectoryListingSupport.FirstEntryCookie,
                         cancellationToken).ConfigureAwait(false);
-                selectedEntries.Add(candidateEntry);
-
-                READDIR4res candidateResult = CreateReadDirectorySuccessResult(
-                    currentVerifier,
-                    selectedEntries,
-                    eof: index + 1 >= directoryEntries.Count);
-
-                if (Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(candidateResult) > maximumCount)
+                long entryLength = Nfs40DirectoryListingSupport.MeasureEntryLength(candidateEntry);
+                if (encodedLength + entryLength > maximumCount)
                 {
-                    selectedEntries.RemoveAt(selectedEntries.Count - 1);
                     eof = false;
-
-                    if (!appendedEntry)
+                    if (selectedEntries.Count == 0)
                     {
+                        // RFC 7530 16.24.4: NFS4ERR_TOOSMALL when not even one entry fits in maxcount.
                         return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
                     }
 
                     break;
                 }
 
-                appendedEntry = true;
+                encodedLength += entryLength;
+                selectedEntries.Add(candidateEntry);
             }
 
             if (startPosition >= (ulong)directoryEntries.Count)
@@ -3185,7 +3200,7 @@ namespace OpenNFS.Protocol.V40.Compound
             ulong requestedCookie,
             CancellationToken cancellationToken)
         {
-            uint maximumCount = arguments.maxcount!.Value;
+            uint maximumCount = Math.Min(arguments.maxcount!.Value, (uint)_server.Settings.MaximumIoSize);
             uint directoryCount = arguments.dircount?.Value ?? 0U;
             ulong suppliedVerifier = NfsDirectoryPagingSupport.ReadVerifier(
                 Nfs40DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf));

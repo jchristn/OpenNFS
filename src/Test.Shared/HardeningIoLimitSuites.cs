@@ -19,6 +19,7 @@ namespace Test.Shared
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(HardeningIoLimitV3Cases.CreateCases());
+            cases.AddRange(HardeningIoLimitV40Cases.CreateCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "Hardening: READ, WRITE and READDIR size limits",
