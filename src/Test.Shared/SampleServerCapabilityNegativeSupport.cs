@@ -149,11 +149,11 @@ namespace Test.Shared
                     cancellationToken).ConfigureAwait(false);
                 OpenNfsV40StateIdResult closeResultA = await client.Files.CloseV40Async(
                     confirmOpenResultA.StateId!,
-                    4U,
+                    5U,
                     cancellationToken).ConfigureAwait(false);
                 OpenNfsV40StateIdResult closeResultB = await client.Files.CloseV40Async(
                     confirmOpenResultB.StateId!,
-                    3U,
+                    4U,
                     cancellationToken).ConfigureAwait(false);
 
                 if (missingLookupResult.Status != OpenNfsV40Status.NoEnt

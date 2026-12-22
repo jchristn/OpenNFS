@@ -567,6 +567,8 @@ namespace Test.Shared
                 {
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsOpenNfsServer"),
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsOpenNfsServerOverNfs40"),
+                    CreateSyntheticTouchstoneResult("ClusterStateSuites", "LinuxClientsOnTwoInstancesShareFcntlLocks"),
+                    CreateSyntheticTouchstoneResult("LocalFileSystemSuites", "LinuxV40ClientOnLocalFileSystemDeepPaths"),
                     CreateSyntheticTouchstoneResult("InteropSuites", "LinuxKernelClientMountsSampleOpenNfsServerArtifact"),
                     CreateSyntheticTouchstoneResult("InteropSuites", "OpenNfsClientReadsAndWritesAgainstLinuxKnfsdServer"),
                     CreateSyntheticTouchstoneResult("InteropSuites", "OpenNfsClientSurfacesNegativeResultsAgainstLinuxKnfsdServer"),
@@ -617,9 +619,9 @@ namespace Test.Shared
                 using JsonDocument manifest = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, cancellationToken).ConfigureAwait(false));
                 JsonElement root = manifest.RootElement;
                 if (!root.TryGetProperty("requiredCases", out JsonElement requiredCases)
-                    || requiredCases.GetArrayLength() != 16
+                    || requiredCases.GetArrayLength() != positiveResults.Length
                     || !root.TryGetProperty("validatedCases", out JsonElement validatedCases)
-                    || validatedCases.GetArrayLength() != 16)
+                    || validatedCases.GetArrayLength() != positiveResults.Length)
                 {
                     throw new InvalidOperationException("Expected the privileged interop manifest to record every required validated case.");
                 }

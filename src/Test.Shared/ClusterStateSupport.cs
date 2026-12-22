@@ -11,6 +11,7 @@ namespace Test.Shared
     using OpenNFS.Protocol.V40.Compound;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.State;
     using Test.Shared.Infrastructure;
@@ -29,7 +30,9 @@ namespace Test.Shared
             string instanceId,
             CancellationToken cancellationToken,
             TimeSpan? leaseWindow = null,
-            TimeSpan? gracePeriod = null)
+            TimeSpan? gracePeriod = null,
+            Func<INfsLocking, INfsLocking>? wrapLocking = null,
+            bool attributeMutation = false)
         {
             CapabilityAwareDictionaryNfsFileSystem fileSystem = new CapabilityAwareDictionaryNfsFileSystem(
                 new Dictionary<string, NfsPathKind>(StringComparer.OrdinalIgnoreCase)
@@ -52,11 +55,21 @@ namespace Test.Shared
                 InstanceId = instanceId,
                 GracePeriod = gracePeriod ?? NfsStateSettings.DefaultGracePeriod,
             };
-            OpenNfsServer server = new OpenNfsServerBuilder()
+            OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
                 .UseFileSystem(fileSystem)
                 .AddExport("/", @"C:\exports")
-                .UseStateSettings(stateSettings)
-                .Build();
+                .UseStateSettings(stateSettings);
+            if (wrapLocking is not null)
+            {
+                builder.UseLocking(wrapLocking(fileSystem));
+            }
+
+            if (attributeMutation)
+            {
+                builder.UseAttributeMutation(new DictionaryNfsAttributeMutation(fileSystem));
+            }
+
+            OpenNfsServer server = builder.Build();
             Nfs40CompoundService service = new Nfs40CompoundService(server, leaseWindow, gracePeriodDuration: null, utcNow: null);
             NlmV4Service nlmService = new NlmV4Service(server);
             NfsFileHandle docsHandle = await server.CreateFileHandleAsync(

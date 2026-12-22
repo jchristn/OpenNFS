@@ -5,6 +5,7 @@ namespace OpenNFS.Server.Internal.V41
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// READ, WRITE and COMMIT (RFC 8881 Sections 18.22, 18.32 and 18.3).
@@ -43,6 +44,12 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             nfsstat4 stateStatus = CheckState(arguments.stateid, handle, environment, write: false);
+            if (stateStatus == nfsstat4.NFS4_OK)
+            {
+                stateStatus = await _Services.State.CheckGraceIoAsync(
+                    environment.Client!, handle, NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
+            }
+
             if (stateStatus != nfsstat4.NFS4_OK)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_READ, stateStatus);
@@ -115,6 +122,12 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             nfsstat4 stateStatus = CheckState(arguments.stateid, handle, environment, write: true);
+            if (stateStatus == nfsstat4.NFS4_OK)
+            {
+                stateStatus = await _Services.State.CheckGraceIoAsync(
+                    environment.Client!, handle, NfsStateIoKind.Write, arguments.offset!.Value, Math.Max(1UL, (ulong)arguments.data!.Length), environment.CancellationToken).ConfigureAwait(false);
+            }
+
             if (stateStatus != nfsstat4.NFS4_OK)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_WRITE, stateStatus);

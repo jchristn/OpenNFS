@@ -17,6 +17,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     internal sealed class Nfs40CompoundExecutor
     {
@@ -1439,6 +1440,16 @@ namespace OpenNFS.Protocol.V40.Compound
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
+            if (update.Size.HasValue)
+            {
+                nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
+                    arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Write, Math.Min(update.Size.Value, refreshedHandle.PathInfo.Length), 0UL, cancellationToken).ConfigureAwait(false);
+                if (graceStatus != nfsstat4.NFS4_OK)
+                {
+                    return CreateSetAttrResult(graceStatus);
+                }
+            }
+
             List<int> updatedAttributeIds = new List<int>();
             if (update.HasAttributeMutation)
             {
@@ -1931,6 +1942,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition != NfsLockDisposition.Granted)
             {
+                _stateManager.CommitLockRefused(preparation.PendingOperation);
                 return CreateLockUnlockResult(MapLockDisposition(response.Disposition));
             }
 
@@ -2878,6 +2890,12 @@ namespace OpenNFS.Protocol.V40.Compound
 
             string fileKey = BuildOpenFileKey(refreshedHandle);
             nfsstat4 stateStatus = _stateManager.ValidateWriteState(arguments.stateid, fileKey);
+            if (stateStatus == nfsstat4.NFS4_OK)
+            {
+                stateStatus = await _stateManager.CheckGraceIoAsync(
+                    arguments.stateid, fileKey, NfsStateIoKind.Write, arguments.offset!.Value, Math.Max(1UL, (ulong)(arguments.data?.Length ?? 0)), cancellationToken).ConfigureAwait(false);
+            }
+
             if (stateStatus != nfsstat4.NFS4_OK)
             {
                 return CreateWriteResult(stateStatus);
@@ -2978,6 +2996,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     refreshedHandle.PathInfo.Kind == NfsPathKind.Other
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
+            }
+
+            nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
+                arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
+            if (graceStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateReadResult(graceStatus);
             }
 
             NfsReadFileResponse readResponse =

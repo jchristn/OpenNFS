@@ -9,6 +9,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Server;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     internal sealed class Nfs3WriteProcedureHandler : Nfs3ProcedureHandlerBase<WRITE3args, WRITE3res>
     {
@@ -57,6 +58,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             if (count != data.Length)
             {
                 return CreateFailureResult(nfsstat3.NFS3ERR_INVAL, currentWcc);
+            }
+
+            if (await Nfs3GraceIoSupport.ShouldDeferAsync(
+                _server, resolution.Target!, resolution.PathInfo, NfsStateIoKind.Write, offset, Math.Max(1UL, count), cancellationToken).ConfigureAwait(false))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_JUKEBOX, currentWcc);
             }
 
             NfsWriteFileResponse writeResponse;

@@ -668,11 +668,6 @@ namespace OpenNFS.Protocol.V40.State
                 return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            if (!IsValidShareAccess(shareAccess) || !IsValidShareDeny(shareDeny))
-            {
-                return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_INVAL);
-            }
-
             DateTimeOffset now = GetUtcNow();
 
             lock (_syncRoot)
@@ -695,8 +690,14 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_BAD_SEQID);
                 }
 
-                if ((shareAccess & ~stateRecord.ShareAccess) != 0U || (shareDeny & ~stateRecord.ShareDeny) != 0U)
+                // RFC 7530 section 9.1.7: NFS4ERR_INVAL is not one of the errors that leave the seqid unchanged, so the
+                // open-owner seqid advances with the client's.
+                if (!IsValidShareAccess(shareAccess)
+                    || !IsValidShareDeny(shareDeny)
+                    || (shareAccess & ~stateRecord.ShareAccess) != 0U
+                    || (shareDeny & ~stateRecord.ShareDeny) != 0U)
                 {
+                    stateRecord.Owner.NextExpectedSequenceId++;
                     return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_INVAL);
                 }
 
@@ -748,6 +749,8 @@ namespace OpenNFS.Protocol.V40.State
                     if (_lockStatesByToken.TryGetValue(lockStateKey, out LockStateRecord? lockState)
                         && lockState.HasActiveLocks)
                     {
+                        // RFC 7530 section 9.1.7: NFS4ERR_LOCKS_HELD advances the open-owner seqid.
+                        stateRecord.Owner.NextExpectedSequenceId++;
                         return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4ERR_LOCKS_HELD);
                     }
                 }
@@ -943,6 +946,56 @@ namespace OpenNFS.Protocol.V40.State
 
                 return recalls;
             }
+        }
+
+        /// <summary>
+        /// RFC 7530 section 9.6.2: during a grace period READ, WRITE, and SETATTR of size are refused with NFS4ERR_GRACE
+        /// unless no state that may still be reclaimed could conflict with them. The store answers from its reclaim
+        /// records; the requesting client's own records do not conflict.
+        /// </summary>
+        /// <param name="stateId">The stateid of the request, used only to identify the requesting client.</param>
+        /// <param name="fileKey">The file key.</param>
+        /// <param name="kind">Whether the request reads or writes.</param>
+        /// <param name="offset">The first byte.</param>
+        /// <param name="length">The byte count, or 0 for every byte to the end of the file.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>NFS4_OK, or NFS4ERR_GRACE.</returns>
+        internal async Task<nfsstat4> CheckGraceIoAsync(
+            stateid4? stateId,
+            string fileKey,
+            NfsStateIoKind kind,
+            ulong offset,
+            ulong length,
+            CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
+            DateTimeOffset now = GetUtcNow();
+            string? requesterIdentity = null;
+            lock (_syncRoot)
+            {
+                if (stateId?.other is { Length: 12 } tokenBytes)
+                {
+                    string tokenKey = Convert.ToHexString(tokenBytes);
+                    if (_statesByToken.TryGetValue(tokenKey, out OpenStateRecord? openState))
+                    {
+                        requesterIdentity = CreateClientIdentity(openState.Owner.Client);
+                    }
+                    else if (_lockStatesByToken.TryGetValue(tokenKey, out LockStateRecord? lockState))
+                    {
+                        requesterIdentity = CreateClientIdentity(lockState.Owner.Client);
+                    }
+                }
+            }
+
+            bool conflict = await _store.HasReclaimableConflictAsync(
+                fileKey,
+                requesterIdentity,
+                kind,
+                offset,
+                length,
+                now,
+                cancellationToken).ConfigureAwait(false);
+            return conflict ? nfsstat4.NFS4ERR_GRACE : nfsstat4.NFS4_OK;
         }
 
         internal nfsstat4 ValidateWriteState(stateid4? stateId, string fileKey)

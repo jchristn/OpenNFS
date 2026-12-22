@@ -17,6 +17,9 @@ namespace OpenNFS.Server.State
     /// </remarks>
     public sealed class InMemoryNfsStateStore : INfsStateStore
     {
+        private const uint ShareDenyRead = 1U;
+        private const uint ShareDenyWrite = 2U;
+
         private readonly object _SyncRoot = new object();
         private readonly Dictionary<string, NfsStateClient> _Clients = new Dictionary<string, NfsStateClient>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateOpen> _Opens = new Dictionary<string, NfsStateOpen>(StringComparer.Ordinal);
@@ -26,6 +29,7 @@ namespace OpenNFS.Server.State
         private readonly HashSet<string> _RecallRequested = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<NfsStateReclaimOpen> _ReclaimOpens = new List<NfsStateReclaimOpen>();
         private readonly HashSet<string> _ReclaimLocks = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<NfsStateReclaimLock> _ReclaimLockRanges = new List<NfsStateReclaimLock>();
         private NfsGracePeriod? _Grace;
         private long _Generation;
 
@@ -372,6 +376,7 @@ namespace OpenNFS.Server.State
                 {
                     _ReclaimOpens.Clear();
                     _ReclaimLocks.Clear();
+                    _ReclaimLockRanges.Clear();
                 }
 
                 HashSet<string> captured = new HashSet<string>(request.InstanceIds, StringComparer.Ordinal);
@@ -404,6 +409,7 @@ namespace OpenNFS.Server.State
                 _Grace = null;
                 _ReclaimOpens.Clear();
                 _ReclaimLocks.Clear();
+                _ReclaimLockRanges.Clear();
                 return Task.FromResult(true);
             }
         }
@@ -448,6 +454,57 @@ namespace OpenNFS.Server.State
         }
 
         /// <inheritdoc />
+        public Task<bool> HasReclaimableConflictAsync(
+            string fileKey,
+            string? requesterIdentity,
+            NfsStateIoKind kind,
+            ulong offset,
+            ulong length,
+            DateTimeOffset now,
+            CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(fileKey, nameof(fileKey));
+            cancellationToken.ThrowIfCancellationRequested();
+            ulong lastByte = length == 0UL || offset > ulong.MaxValue - (length - 1UL)
+                ? ulong.MaxValue
+                : offset + length - 1UL;
+            uint deniedBit = kind == NfsStateIoKind.Read ? ShareDenyRead : ShareDenyWrite;
+            lock (_SyncRoot)
+            {
+                if (_Grace is null || !_Grace.IsActive(now))
+                {
+                    return Task.FromResult(false);
+                }
+
+                for (int index = 0; index < _ReclaimOpens.Count; index++)
+                {
+                    NfsStateReclaimOpen open = _ReclaimOpens[index];
+                    if ((open.ShareDeny & deniedBit) != 0U
+                        && !string.Equals(open.Identity, requesterIdentity, StringComparison.Ordinal)
+                        && NfsStateFileKeys.AreSame(open.FileKey, fileKey))
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+
+                for (int index = 0; index < _ReclaimLockRanges.Count; index++)
+                {
+                    NfsStateReclaimLock held = _ReclaimLockRanges[index];
+                    if ((held.Exclusive || kind == NfsStateIoKind.Write)
+                        && held.FirstByte <= lastByte
+                        && offset <= held.LastByte
+                        && !string.Equals(held.Identity, requesterIdentity, StringComparison.Ordinal)
+                        && NfsStateFileKeys.AreSame(held.FileKey, fileKey))
+                    {
+                        return Task.FromResult(true);
+                    }
+                }
+
+                return Task.FromResult(false);
+            }
+        }
+
+        /// <inheritdoc />
         public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken)
         {
             NfsStateGuard.RequireText(identity, nameof(identity));
@@ -457,6 +514,7 @@ namespace OpenNFS.Server.State
                 _ReclaimOpens.RemoveAll(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
                 string prefix = identity + "\n";
                 _ReclaimLocks.RemoveWhere(candidate => candidate.StartsWith(prefix, StringComparison.Ordinal));
+                _ReclaimLockRanges.RemoveAll(candidate => string.Equals(candidate.Identity, identity, StringComparison.Ordinal));
 
                 HashSet<string> remaining = new HashSet<string>(StringComparer.Ordinal);
                 for (int index = 0; index < _ReclaimOpens.Count; index++)
@@ -677,6 +735,38 @@ namespace OpenNFS.Server.State
                     && identityByClient.TryGetValue(lockOwner.ClientKey, out string? identity))
                 {
                     _ReclaimLocks.Add(CreateReclaimLockKey(identity, lockOwner.OwnerKey, lockOwner.FileKey));
+                }
+            }
+
+            HashSet<string> capturedClientKeys = new HashSet<string>(capturedClients, StringComparer.Ordinal);
+            foreach (List<NfsStateLock> locks in _LocksByFile.Values)
+            {
+                for (int index = 0; index < locks.Count; index++)
+                {
+                    NfsStateLock held = locks[index];
+                    if (!instanceIds.Contains(held.InstanceId))
+                    {
+                        continue;
+                    }
+
+                    string? lockIdentity;
+                    if (identityByClient.TryGetValue(held.ClientKey, out string? clientIdentity))
+                    {
+                        lockIdentity = clientIdentity;
+                    }
+                    else if (capturedClientKeys.Contains(held.ClientKey))
+                    {
+                        lockIdentity = null;
+                    }
+                    else
+                    {
+                        lockIdentity = NfsStateClientIdentities.CreateNlm(held.Owner.CallerName);
+                    }
+
+                    if (lockIdentity is not null)
+                    {
+                        _ReclaimLockRanges.Add(new NfsStateReclaimLock(lockIdentity, held.FileKey, held.FirstByte, held.LastByte, held.Exclusive));
+                    }
                 }
             }
 

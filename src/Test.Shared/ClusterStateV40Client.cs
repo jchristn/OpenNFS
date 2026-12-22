@@ -247,6 +247,10 @@ namespace Test.Shared
                 _LockOwnerSequence[lockOwner] = lockSequence + 1U;
                 _LockStateIds[lockOwner] = result.resarray![1].oplocku!.lock_stateid!;
             }
+            else
+            {
+                AdvanceAfterError(_LockOwnerSequence, lockOwner, lockSequence, StatusOf(result));
+            }
 
             return StatusOf(result);
         }
@@ -267,7 +271,93 @@ namespace Test.Shared
             {
                 _OpenOwnerSequence[owner] = sequence + 1U;
             }
+            else
+            {
+                AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
+            }
 
+            return StatusOf(result);
+        }
+
+        internal async Task<ClusterStateOpenOutcome> DowngradeAsync(string owner, stateid4 openStateId, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            uint sequence = GetOpenSequence(owner);
+            COMPOUND4res result = await SendAsync(
+                "open-downgrade",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_OPEN_DOWNGRADE,
+                    opopen_downgrade = new OPEN_DOWNGRADE4args
+                    {
+                        open_stateid = openStateId,
+                        seqid = CreateSequenceId(sequence),
+                        share_access = shareAccess,
+                        share_deny = shareDeny,
+                    },
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (StatusOf(result) != nfsstat4.NFS4_OK)
+            {
+                AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
+                return new ClusterStateOpenOutcome(StatusOf(result), null);
+            }
+
+            _OpenOwnerSequence[owner] = sequence + 1U;
+            return new ClusterStateOpenOutcome(nfsstat4.NFS4_OK, result.resarray![1].opopen_downgrade!.resok4!.open_stateid);
+        }
+
+        internal static stateid4 AnonymousStateId => new stateid4 { seqid = 0U, other = new byte[12] };
+
+        internal async Task<nfsstat4> ReadAsync(stateid4 stateId, ulong offset, uint count, CancellationToken cancellationToken)
+        {
+            COMPOUND4res result = await SendAsync(
+                "read",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_READ,
+                    opread = new READ4args { stateid = stateId, offset = new offset4 { Value = offset }, count = new count4 { Value = count } },
+                },
+                cancellationToken).ConfigureAwait(false);
+            return StatusOf(result);
+        }
+
+        internal async Task<nfsstat4> WriteAsync(stateid4 stateId, ulong offset, byte[] data, CancellationToken cancellationToken)
+        {
+            COMPOUND4res result = await SendAsync(
+                "write",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_WRITE,
+                    opwrite = new WRITE4args { stateid = stateId, offset = new offset4 { Value = offset }, stable = stable_how4.FILE_SYNC4, data = data },
+                },
+                cancellationToken).ConfigureAwait(false);
+            return StatusOf(result);
+        }
+
+        internal async Task<nfsstat4> SetSizeAsync(stateid4 stateId, ulong size, CancellationToken cancellationToken)
+        {
+            byte[] value = new byte[8];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(value, size);
+            COMPOUND4res result = await SendAsync(
+                "setattr-size",
+                CreatePutFileHandleArgop(Node.NotesHandle),
+                new nfs_argop4
+                {
+                    argop = nfs_opnum4.OP_SETATTR,
+                    opsetattr = new SETATTR4args
+                    {
+                        stateid = stateId,
+                        obj_attributes = new fattr4
+                        {
+                            attrmask = new bitmap4 { Value = new uint[] { 1U << (int)Nfs40Constants.FATTR4_SIZE } },
+                            attr_vals = new attrlist4 { Value = value },
+                        },
+                    },
+                },
+                cancellationToken).ConfigureAwait(false);
             return StatusOf(result);
         }
 

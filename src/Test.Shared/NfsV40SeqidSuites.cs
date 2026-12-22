@@ -14,10 +14,12 @@ namespace Test.Shared
         /// <returns>The suite descriptor.</returns>
         public static TestSuiteDescriptor Create()
         {
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>(NfsV40SeqidCases.CreateCases());
+            cases.AddRange(NfsV40SeqidCloseCases.CreateCases());
             return new TestSuiteDescriptor(
                 suiteId: "NfsV40SeqidSuites",
                 displayName: "NFSv4.0 Seqid Sequencing",
-                cases: new List<TestCaseDescriptor>(NfsV40SeqidCases.CreateCases()));
+                cases: cases);
         }
     }
 }

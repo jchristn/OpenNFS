@@ -3,6 +3,7 @@ namespace OpenNFS.Server.Internal.V41
     using System;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// ACCESS, GETATTR, SETATTR, VERIFY and NVERIFY (RFC 8881 Sections 18.1, 18.7, 18.15, 18.30 and 18.31).
@@ -168,6 +169,12 @@ namespace OpenNFS.Server.Internal.V41
 
                 // RFC 8881 18.30.3: setting size has the locking requirements of a WRITE.
                 nfsstat4 stateStatus = CheckWriteState(arguments.stateid, handle, environment);
+                if (stateStatus == nfsstat4.NFS4_OK)
+                {
+                    stateStatus = await _Services.State.CheckGraceIoAsync(
+                        environment.Client!, handle, NfsStateIoKind.Write, Math.Min(update.Size.Value, handle.PathInfo.Length), 0UL, environment.CancellationToken).ConfigureAwait(false);
+                }
+
                 if (stateStatus != nfsstat4.NFS4_OK)
                 {
                     return CreateSetAttributesResult(stateStatus, null);
