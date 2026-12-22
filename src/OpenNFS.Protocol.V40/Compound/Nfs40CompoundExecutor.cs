@@ -885,7 +885,8 @@ namespace OpenNFS.Protocol.V40.Compound
 
         private static Nfs40CompoundOperationResult CreateSetClientIdResult(
             nfsstat4 status,
-            SETCLIENTID4resok? successPayload = null)
+            SETCLIENTID4resok? successPayload = null,
+            clientaddr4? clientUsing = null)
         {
             return new Nfs40CompoundOperationResult(
                 status,
@@ -896,6 +897,9 @@ namespace OpenNFS.Protocol.V40.Compound
                     {
                         status = status,
                         resok4 = successPayload,
+                        client_using = status == nfsstat4.NFS4ERR_CLID_INUSE
+                            ? clientUsing ?? new clientaddr4 { r_netid = string.Empty, r_addr = string.Empty }
+                            : null,
                     },
                 });
         }
@@ -2844,7 +2848,7 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             Nfs40ClientRegistrationResult registration =
-                _stateManager.RegisterClient(arguments.client, arguments.callback, arguments.callback_ident);
+                _stateManager.RegisterClient(arguments.client, arguments.callback, arguments.callback_ident, GetCallerPrincipal());
             return CreateSetClientIdResult(
                 registration.Status,
                 registration.Status == nfsstat4.NFS4_OK
@@ -2859,7 +2863,13 @@ namespace OpenNFS.Protocol.V40.Compound
                             Value = registration.ConfirmationVerifier,
                         },
                     }
-                    : null);
+                    : null,
+                new clientaddr4
+                {
+                    // RFC 7530 16.33.3: NFS4ERR_CLID_INUSE returns the callback address of the client using the id.
+                    r_netid = registration.ClientUsingNetId,
+                    r_addr = registration.ClientUsingAddress,
+                });
         }
 
         private Nfs40CompoundOperationResult HandleSetClientIdConfirm(nfs_argop4 operation)
@@ -2871,7 +2881,32 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             return CreateSetClientIdConfirmResult(
-                _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm));
+                _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm, GetCallerPrincipal()));
+        }
+
+        /// <summary>
+        /// The principal SETCLIENTID and SETCLIENTID_CONFIRM compare (RFC 7530 16.33.5 and 16.34.5): the RPCSEC_GSS
+        /// principal, the AUTH_SYS uid, or the flavor alone.
+        /// </summary>
+        private static string GetCallerPrincipal()
+        {
+            NfsCallerContext? caller = NfsCallerContextScope.Current;
+            if (caller is null)
+            {
+                return string.Empty;
+            }
+
+            if (caller.GssPrincipal is not null)
+            {
+                return "gss:" + caller.GssPrincipal;
+            }
+
+            if (caller.AuthSys is not null)
+            {
+                return "sys:" + caller.AuthSys.Uid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return "flavor:" + caller.AuthFlavor.ToString();
         }
 
         private async Task<Nfs40CompoundOperationResult> HandlePutFileHandleAsync(

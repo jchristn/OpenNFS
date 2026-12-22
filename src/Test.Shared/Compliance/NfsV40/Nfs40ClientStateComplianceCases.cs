@@ -21,9 +21,9 @@ namespace Test.Shared.Compliance
             {
                 ServerRaw("SetClientIdAndConfirm", "RFC 7530 16.33 and 16.34: SETCLIENTID returns a client ID and an 8-byte confirm verifier; SETCLIENTID_CONFIRM with them succeeds and the client ID then holds state", Names("SETCLIENTID", "SETCLIENTID_CONFIRM"), Names(), SetClientIdAndConfirmAsync),
                 Server("SetClientIdConfirmErrors", "RFC 7530 16.34: SETCLIENTID_CONFIRM with a wrong verifier or an unknown client ID is NFS4ERR_STALE_CLIENTID", Names("SETCLIENTID_CONFIRM"), Names("SETCLIENTID_CONFIRM:NFS4ERR_STALE_CLIENTID"), SetClientIdConfirmErrorsAsync),
-                ServerRaw("SetClientIdInUse", "RFC 7530 16.33.5: SETCLIENTID for a confirmed client string from another principal is NFS4ERR_CLID_INUSE", Names("SETCLIENTID"), Names("SETCLIENTID:NFS4ERR_CLID_INUSE"), cancellationToken => WithServerAsync(SetClientIdInUseAsync, cancellationToken), KnownViolations.ClientIdInUse),
+                ServerRaw("SetClientIdInUse", "RFC 7530 16.33.5: SETCLIENTID for a confirmed client string from another principal is NFS4ERR_CLID_INUSE", Names("SETCLIENTID"), Names("SETCLIENTID:NFS4ERR_CLID_INUSE"), cancellationToken => WithServerAsync(SetClientIdInUseAsync, cancellationToken)),
                 Server("RenewPositiveAndErrors", "RFC 7530 16.28: RENEW of a confirmed client ID succeeds; an unknown client ID is NFS4ERR_STALE_CLIENTID", Names("RENEW"), Names("RENEW:NFS4ERR_STALE_CLIENTID"), RenewAsync),
-                ServerRaw("LeaseExpiry", "RFC 7530 9.5 and 9.6.3: after the lease ends without renewal the client ID is NFS4ERR_EXPIRED or NFS4ERR_STALE_CLIENTID and its stateids are no longer valid", Names("RENEW", "READ"), Names("RENEW:NFS4ERR_EXPIRED", "READ:NFS4ERR_EXPIRED"), cancellationToken => WithServerAsync(LeaseExpiryAsync, cancellationToken), KnownViolations.ReadUnknownStateId),
+                ServerRaw("LeaseExpiry", "RFC 7530 9.5 and 9.6.3: after the lease ends without renewal the client ID is NFS4ERR_EXPIRED and its stateids are no longer valid", Names("RENEW", "READ"), Names("RENEW:NFS4ERR_EXPIRED", "READ:NFS4ERR_EXPIRED"), cancellationToken => WithServerAsync(LeaseExpiryAsync, cancellationToken), KnownViolations.ReadUnknownStateId),
                 Server("RenewKeepsLease", "RFC 7530 9.5: RENEW and stateful operations extend the lease, so state outlives several lease periods while renewed", Names("RENEW"), Names(), RenewKeepsLeaseAsync),
             };
         }
@@ -99,7 +99,7 @@ namespace Test.Shared.Compliance
                 "READ with a stateid of an expired lease is NFS4ERR_EXPIRED (RFC 7530 9.6.3), got " + readStatus + ".");
             COMPOUND4res renew = await client.SendAsync(cancellationToken, Nfs40Ops.Renew(client.ClientId)).ConfigureAwait(false);
             nfsstat4 renewStatus = Nfs40Ops.StatusOf(Nfs40Check.Last(renew));
-            Nfs40Check.That(renewStatus == nfsstat4.NFS4ERR_EXPIRED || renewStatus == nfsstat4.NFS4ERR_STALE_CLIENTID, "RENEW after the lease ended is NFS4ERR_EXPIRED or NFS4ERR_STALE_CLIENTID, got " + renewStatus + ".");
+            Nfs40Check.That(renewStatus == nfsstat4.NFS4ERR_EXPIRED, "RENEW after the lease ended is NFS4ERR_EXPIRED (RFC 7530 16.29.4), got " + renewStatus + ".");
 
             ulong fresh = await client.EstablishAsync("onfs-comp-v40-after-expiry", cancellationToken).ConfigureAwait(false);
             Nfs40Check.That(fresh != 0UL, "A new client ID can be established after expiry.");

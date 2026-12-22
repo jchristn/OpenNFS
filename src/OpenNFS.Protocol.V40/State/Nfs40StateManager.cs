@@ -19,6 +19,9 @@ namespace OpenNFS.Protocol.V40.State
         internal const string ClientIdentityPrefix = "nfs4.0:";
         internal const string ProtocolTag = "nfs4.0";
 
+        private const int MaximumRememberedExpiredClients = 1024;
+        private const int MaximumRememberedExpiredStateTokens = 8192;
+
         private readonly Func<DateTimeOffset> _utcNow;
         private readonly TimeSpan _gracePeriodDuration;
         private readonly TimeSpan _leaseWindow;
@@ -31,6 +34,11 @@ namespace OpenNFS.Protocol.V40.State
         private readonly List<Func<CancellationToken, Task>> _pendingStoreWork = new List<Func<CancellationToken, Task>>();
         private readonly Dictionary<ulong, ClientRecord> _clientsById = new Dictionary<ulong, ClientRecord>();
         private readonly Dictionary<string, ClientRecord> _clientsByIdentity = new Dictionary<string, ClientRecord>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ClientRecord> _unconfirmedByIdentity = new Dictionary<string, ClientRecord>(StringComparer.Ordinal);
+        private readonly HashSet<ulong> _expiredClientIds = new HashSet<ulong>();
+        private readonly Queue<ulong> _expiredClientIdOrder = new Queue<ulong>();
+        private readonly HashSet<string> _expiredStateTokens = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Queue<string> _expiredStateTokenOrder = new Queue<string>();
         private readonly Dictionary<string, DelegationStateRecord> _delegationStatesByToken = new Dictionary<string, DelegationStateRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, OpenStateRecord> _statesByToken = new Dictionary<string, OpenStateRecord>(StringComparer.Ordinal);
         private readonly Dictionary<string, LockStateRecord> _lockStatesByToken = new Dictionary<string, LockStateRecord>(StringComparer.Ordinal);
@@ -92,7 +100,8 @@ namespace OpenNFS.Protocol.V40.State
         internal Nfs40ClientRegistrationResult RegisterClient(
             nfs_client_id4? client,
             cb_client4? callback,
-            uint callbackIdent)
+            uint callbackIdent,
+            string principal = "")
         {
             if (client?.verifier?.Value is not { Length: 8 } clientVerifier || client.id is null)
             {
@@ -111,24 +120,67 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
-                if (!_clientsByIdentity.TryGetValue(identityKey, out ClientRecord? record))
+                _clientsByIdentity.TryGetValue(identityKey, out ClientRecord? confirmed);
+                _unconfirmedByIdentity.TryGetValue(identityKey, out ClientRecord? unconfirmed);
+
+                // RFC 7530 16.33.5 and 9.1.2: a confirmed record of another principal is in use while it holds state
+                // under an unexpired lease (expired clients were purged above); without state SETCLIENTID MUST succeed.
+                if (confirmed is not null
+                    && !string.Equals(confirmed.Principal, principal, StringComparison.Ordinal)
+                    && confirmed.HasState)
                 {
-                    record = new ClientRecord(_nextClientId++, identityKey, client.id, now);
-                    record.StoreKey = StateStoreNfsLocking.CreateClientKey(
-                        _instanceId,
-                        "nfs4:" + record.ClientId.ToString(CultureInfo.InvariantCulture));
-                    _clientsByIdentity.Add(identityKey, record);
-                    _clientsById.Add(record.ClientId, record);
+                    return new Nfs40ClientRegistrationResult(
+                        nfsstat4.NFS4ERR_CLID_INUSE,
+                        clientUsingNetId: confirmed.CallbackNetId,
+                        clientUsingAddress: confirmed.CallbackAddress);
                 }
 
+                if (unconfirmed is not null)
+                {
+                    // RFC 7530 16.33.5: every case replaces an unconfirmed record for the same id.
+                    RemoveClientUnlocked(unconfirmed);
+                }
+
+                byte[] confirmVerifier = CreateVerifierUnlocked(_nextConfirmToken++);
+                string callbackNetId = callback?.cb_location?.r_netid ?? string.Empty;
+                string callbackAddress = callback?.cb_location?.r_addr ?? string.Empty;
+                uint callbackProgram = callback?.cb_program ?? 0U;
+                if (confirmed is not null && confirmed.ClientVerifier.AsSpan().SequenceEqual(clientVerifier))
+                {
+                    // RFC 7530 16.33.5: the same verifier is a callback update; the unconfirmed { v, x, c, k, t } keeps the
+                    // client ID c and the confirmed record's state, and only a new confirm verifier t != s is returned.
+                    confirmed.PendingCallbackUpdate = new Nfs40PendingCallbackUpdate(
+                        confirmVerifier,
+                        principal,
+                        callbackProgram,
+                        callbackIdent,
+                        callbackNetId,
+                        callbackAddress);
+                    return new Nfs40ClientRegistrationResult(nfsstat4.NFS4_OK, confirmed.ClientId, confirmVerifier);
+                }
+
+                if (confirmed is not null)
+                {
+                    // RFC 7530 16.33.5: a new verifier (a client reboot) also replaces a pending callback update.
+                    confirmed.PendingCallbackUpdate = null;
+                }
+
+                // RFC 7530 16.33.5: no confirmed record, or a confirmed one with another verifier: an unconfirmed
+                // { v, x, d, k, t } with a new client ID d and a new confirm verifier t.
+                ClientRecord record = new ClientRecord(_nextClientId++, identityKey, client.id, now);
+                record.StoreKey = StateStoreNfsLocking.CreateClientKey(
+                    _instanceId,
+                    "nfs4:" + record.ClientId.ToString(CultureInfo.InvariantCulture));
                 record.ClientVerifier = clientVerifier.AsSpan().ToArray();
-                record.CallbackProgram = callback?.cb_program ?? 0U;
+                record.Principal = principal;
+                record.CallbackProgram = callbackProgram;
                 record.CallbackIdent = callbackIdent;
-                record.CallbackNetId = callback?.cb_location?.r_netid ?? string.Empty;
-                record.CallbackAddress = callback?.cb_location?.r_addr ?? string.Empty;
-                record.CurrentConfirmVerifier = CreateVerifierUnlocked(_nextConfirmToken++);
+                record.CallbackNetId = callbackNetId;
+                record.CallbackAddress = callbackAddress;
+                record.CurrentConfirmVerifier = confirmVerifier;
                 record.IsConfirmed = false;
-                record.LastRenewUtc = now;
+                _unconfirmedByIdentity.Add(identityKey, record);
+                _clientsById.Add(record.ClientId, record);
 
                 return new Nfs40ClientRegistrationResult(
                     nfsstat4.NFS4_OK,
@@ -137,7 +189,7 @@ namespace OpenNFS.Protocol.V40.State
             }
         }
 
-        internal nfsstat4 ConfirmClient(clientid4? clientId, verifier4? confirmVerifier)
+        internal nfsstat4 ConfirmClient(clientid4? clientId, verifier4? confirmVerifier, string principal = "")
         {
             if (clientId is null || confirmVerifier?.Value is not { Length: 8 } confirmationBytes)
             {
@@ -161,12 +213,64 @@ namespace OpenNFS.Protocol.V40.State
                     return nfsstat4.NFS4ERR_EXPIRED;
                 }
 
+                if (record.IsConfirmed)
+                {
+                    Nfs40PendingCallbackUpdate? update = record.PendingCallbackUpdate;
+                    if (update is not null && update.ConfirmVerifier.AsSpan().SequenceEqual(confirmationBytes))
+                    {
+                        if (!string.Equals(update.Principal, principal, StringComparison.Ordinal))
+                        {
+                            return nfsstat4.NFS4ERR_CLID_INUSE;
+                        }
+
+                        // RFC 7530 16.34.5: the callback update replaces the confirmed record's callback; its state stays.
+                        record.CallbackProgram = update.CallbackProgram;
+                        record.CallbackIdent = update.CallbackIdent;
+                        record.CallbackNetId = update.CallbackNetId;
+                        record.CallbackAddress = update.CallbackAddress;
+                        record.CurrentConfirmVerifier = update.ConfirmVerifier;
+                        record.Principal = update.Principal;
+                        record.PendingCallbackUpdate = null;
+                        record.LastRenewUtc = now;
+                        return nfsstat4.NFS4_OK;
+                    }
+
+                    if (record.CurrentConfirmVerifier is not null
+                        && record.CurrentConfirmVerifier.AsSpan().SequenceEqual(confirmationBytes))
+                    {
+                        if (!string.Equals(record.Principal, principal, StringComparison.Ordinal))
+                        {
+                            return nfsstat4.NFS4ERR_CLID_INUSE;
+                        }
+
+                        // RFC 7530 16.34.5: a retransmitted SETCLIENTID_CONFIRM of the confirmed record succeeds again.
+                        record.LastRenewUtc = now;
+                        return nfsstat4.NFS4_OK;
+                    }
+
+                    return nfsstat4.NFS4ERR_STALE_CLIENTID;
+                }
+
                 if (record.CurrentConfirmVerifier is null
                     || !record.CurrentConfirmVerifier.AsSpan().SequenceEqual(confirmationBytes))
                 {
                     return nfsstat4.NFS4ERR_STALE_CLIENTID;
                 }
 
+                if (!string.Equals(record.Principal, principal, StringComparison.Ordinal))
+                {
+                    return nfsstat4.NFS4ERR_CLID_INUSE;
+                }
+
+                if (_clientsByIdentity.TryGetValue(record.IdentityKey, out ClientRecord? previous))
+                {
+                    // RFC 7530 16.34.5: confirming { v, x, d, k, t } beside a confirmed { u, x, c, l, s } is a client
+                    // reboot; the server purges the state of c, whose stateids are then expired (RFC 7530 9.6.3).
+                    RemoveClientUnlocked(previous);
+                }
+
+                _unconfirmedByIdentity.Remove(record.IdentityKey);
+                _clientsByIdentity[record.IdentityKey] = record;
                 record.IsConfirmed = true;
                 record.LastRenewUtc = now;
                 EnqueueClientRegistrationUnlocked(record);
@@ -189,7 +293,11 @@ namespace OpenNFS.Protocol.V40.State
 
                 if (!_clientsById.TryGetValue(clientId.Value, out ClientRecord? record))
                 {
-                    return nfsstat4.NFS4ERR_STALE_CLIENTID;
+                    // RFC 7530 16.29.4: a client ID whose lease expired is NFS4ERR_EXPIRED, one never issued (or from an
+                    // earlier server instance) NFS4ERR_STALE_CLIENTID.
+                    return _expiredClientIds.Contains(clientId.Value)
+                        ? nfsstat4.NFS4ERR_EXPIRED
+                        : nfsstat4.NFS4ERR_STALE_CLIENTID;
                 }
 
                 if (IsExpiredUnlocked(record, now))
@@ -2240,7 +2348,7 @@ namespace OpenNFS.Protocol.V40.State
             string tokenKey = Convert.ToHexString(tokenBytes);
             if (!_statesByToken.TryGetValue(tokenKey, out stateRecord))
             {
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
             if (!BytesEqual(stateRecord.Token, tokenBytes))
@@ -2287,7 +2395,7 @@ namespace OpenNFS.Protocol.V40.State
             string tokenKey = Convert.ToHexString(tokenBytes);
             if (!_lockStatesByToken.TryGetValue(tokenKey, out stateRecord))
             {
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
             if (!BytesEqual(stateRecord.Token, tokenBytes))
@@ -2334,7 +2442,7 @@ namespace OpenNFS.Protocol.V40.State
             string tokenKey = Convert.ToHexString(tokenBytes);
             if (!_delegationStatesByToken.TryGetValue(tokenKey, out stateRecord))
             {
-                return nfsstat4.NFS4ERR_BAD_STATEID;
+                return UnknownStateTokenStatusUnlocked(tokenKey);
             }
 
             if (!BytesEqual(stateRecord.Token, tokenBytes))
@@ -2399,8 +2507,26 @@ namespace OpenNFS.Protocol.V40.State
                 }
             }
 
+            if (client.IsConfirmed)
+            {
+                // RFC 7530 9.6.3 and 16.29.4: the client ID and stateids of a confirmed client whose state is purged stay
+                // recognizable, so their use is NFS4ERR_EXPIRED rather than NFS4ERR_STALE_CLIENTID or NFS4ERR_BAD_STATEID.
+                RememberExpiredClientUnlocked(client);
+            }
+
             _clientsById.Remove(client.ClientId);
-            _clientsByIdentity.Remove(client.IdentityKey);
+            if (_clientsByIdentity.TryGetValue(client.IdentityKey, out ClientRecord? confirmedRecord)
+                && ReferenceEquals(confirmedRecord, client))
+            {
+                _clientsByIdentity.Remove(client.IdentityKey);
+            }
+
+            if (_unconfirmedByIdentity.TryGetValue(client.IdentityKey, out ClientRecord? unconfirmedRecord)
+                && ReferenceEquals(unconfirmedRecord, client))
+            {
+                _unconfirmedByIdentity.Remove(client.IdentityKey);
+            }
+
             string storeKey = client.StoreKey;
             EnqueueStoreWorkUnlocked(token => _store.RemoveClientAsync(storeKey, token));
         }
@@ -2456,7 +2582,9 @@ namespace OpenNFS.Protocol.V40.State
 
             if (!_clientsById.TryGetValue(clientId, out ClientRecord? record))
             {
-                return nfsstat4.NFS4ERR_STALE_CLIENTID;
+                return _expiredClientIds.Contains(clientId)
+                    ? nfsstat4.NFS4ERR_EXPIRED
+                    : nfsstat4.NFS4ERR_STALE_CLIENTID;
             }
 
             if (IsExpiredUnlocked(record, now))
@@ -2472,6 +2600,45 @@ namespace OpenNFS.Protocol.V40.State
 
             clientRecord = record;
             return nfsstat4.NFS4_OK;
+        }
+
+        private void RememberExpiredClientUnlocked(ClientRecord client)
+        {
+            if (_expiredClientIds.Add(client.ClientId))
+            {
+                _expiredClientIdOrder.Enqueue(client.ClientId);
+                while (_expiredClientIdOrder.Count > MaximumRememberedExpiredClients)
+                {
+                    _expiredClientIds.Remove(_expiredClientIdOrder.Dequeue());
+                }
+            }
+
+            RememberExpiredStateTokensUnlocked(client.StateKeys);
+            RememberExpiredStateTokensUnlocked(client.LockStateKeys);
+            RememberExpiredStateTokensUnlocked(client.DelegationStateKeys);
+        }
+
+        private void RememberExpiredStateTokensUnlocked(IEnumerable<string> stateKeys)
+        {
+            foreach (string stateKey in stateKeys)
+            {
+                if (_expiredStateTokens.Add(stateKey))
+                {
+                    _expiredStateTokenOrder.Enqueue(stateKey);
+                }
+            }
+
+            while (_expiredStateTokenOrder.Count > MaximumRememberedExpiredStateTokens)
+            {
+                _expiredStateTokens.Remove(_expiredStateTokenOrder.Dequeue());
+            }
+        }
+
+        private nfsstat4 UnknownStateTokenStatusUnlocked(string tokenKey)
+        {
+            return _expiredStateTokens.Contains(tokenKey)
+                ? nfsstat4.NFS4ERR_EXPIRED
+                : nfsstat4.NFS4ERR_BAD_STATEID;
         }
     }
 }

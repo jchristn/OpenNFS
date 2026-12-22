@@ -11,9 +11,13 @@ namespace OpenNFS.Protocol.V40.State
         internal Nfs40ClientRegistrationResult(
             nfsstat4 status,
             ulong clientId = 0UL,
-            byte[]? confirmationVerifier = null)
+            byte[]? confirmationVerifier = null,
+            string? clientUsingNetId = null,
+            string? clientUsingAddress = null)
         {
             Status = status;
+            ClientUsingNetId = clientUsingNetId ?? string.Empty;
+            ClientUsingAddress = clientUsingAddress ?? string.Empty;
             ClientId = clientId;
             ConfirmationVerifier = confirmationVerifier is null
                 ? Array.Empty<byte>()
@@ -21,6 +25,10 @@ namespace OpenNFS.Protocol.V40.State
         }
 
         internal ulong ClientId { get; }
+
+        internal string ClientUsingAddress { get; }
+
+        internal string ClientUsingNetId { get; }
 
         internal byte[] ConfirmationVerifier { get; }
 
@@ -255,6 +263,8 @@ namespace OpenNFS.Protocol.V40.State
 
         internal HashSet<string> DelegationStateKeys { get; }
 
+        internal bool HasState => StateKeys.Count > 0 || LockStateKeys.Count > 0 || DelegationStateKeys.Count > 0;
+
         internal string IdentityKey { get; }
 
         internal byte[] IdentityBytes { get; }
@@ -262,6 +272,10 @@ namespace OpenNFS.Protocol.V40.State
         internal bool IsConfirmed { get; set; }
 
         internal DateTimeOffset LastRenewUtc { get; set; }
+
+        internal Nfs40PendingCallbackUpdate? PendingCallbackUpdate { get; set; }
+
+        internal string Principal { get; set; } = string.Empty;
 
         internal HashSet<string> LockStateKeys { get; }
 
