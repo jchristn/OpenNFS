@@ -33,6 +33,8 @@ namespace Test.Shared
 
         internal ulong ClientId { get; private set; }
 
+        internal uint LastOpenFlags { get; private set; }
+
         internal async Task ConnectAsync(CancellationToken cancellationToken)
         {
             COMPOUND4res setClientIdResult = await SendAsync(
@@ -71,6 +73,26 @@ namespace Test.Shared
             await ConnectAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        internal uint PeekOpenSequence(string owner)
+        {
+            return GetOpenSequence(owner);
+        }
+
+        internal void SetOpenSequence(string owner, uint sequence)
+        {
+            _OpenOwnerSequence[owner] = sequence;
+        }
+
+        internal uint PeekLockSequence(string lockOwner)
+        {
+            return _LockOwnerSequence.TryGetValue(lockOwner, out uint sequence) ? sequence : 1U;
+        }
+
+        internal void SetLockSequence(string lockOwner, uint sequence)
+        {
+            _LockOwnerSequence[lockOwner] = sequence;
+        }
+
         internal async Task<nfsstat4> RenewAsync(CancellationToken cancellationToken)
         {
             COMPOUND4res result = await SendAsync(
@@ -99,10 +121,12 @@ namespace Test.Shared
             OPEN4resok? resok = result.resarray?.Length > 1 ? result.resarray[1].opopen?.resok4 : null;
             if (StatusOf(result) != nfsstat4.NFS4_OK || resok?.stateid is null)
             {
+                AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
                 return new ClusterStateOpenOutcome(StatusOf(result), null);
             }
 
             _OpenOwnerSequence[owner] = sequence + 1U;
+            LastOpenFlags = resok.rflags;
             stateid4 stateId = resok.stateid;
             if ((resok.rflags & (uint)Nfs40Constants.OPEN4_RESULT_CONFIRM) != 0U)
             {
@@ -139,11 +163,7 @@ namespace Test.Shared
                 },
                 cancellationToken).ConfigureAwait(false);
             stateid4? stateId = result.resarray?.Length > 1 ? result.resarray[1].opopen?.resok4?.stateid : null;
-            if (StatusOf(result) == nfsstat4.NFS4_OK)
-            {
-                _OpenOwnerSequence[owner] = sequence + 1U;
-            }
-
+            AdvanceAfterError(_OpenOwnerSequence, owner, sequence, StatusOf(result));
             return new ClusterStateOpenOutcome(StatusOf(result), StatusOf(result) == nfsstat4.NFS4_OK ? stateId : null);
         }
 
@@ -155,7 +175,8 @@ namespace Test.Shared
             ulong offset,
             ulong length,
             CancellationToken cancellationToken,
-            bool reclaim = false)
+            bool reclaim = false,
+            uint newLockOwnerSequence = 1U)
         {
             LOCK4args arguments;
             if (_LockOwnerSequence.TryGetValue(lockOwner, out uint lockSequence) && _LockStateIds.TryGetValue(lockOwner, out stateid4? lockStateId))
@@ -164,7 +185,7 @@ namespace Test.Shared
             }
             else
             {
-                arguments = CreateLockFromOpenArguments(openStateId, GetOpenSequence(openOwner), ClientId, lockOwner, 1U, lockType, offset, length, reclaim);
+                arguments = CreateLockFromOpenArguments(openStateId, GetOpenSequence(openOwner), ClientId, lockOwner, newLockOwnerSequence, lockType, offset, length, reclaim);
             }
 
             COMPOUND4res result = await SendAsync(
@@ -182,11 +203,20 @@ namespace Test.Shared
                 else
                 {
                     _OpenOwnerSequence[openOwner] = GetOpenSequence(openOwner) + 1U;
-                    _LockOwnerSequence[lockOwner] = 2U;
+                    _LockOwnerSequence[lockOwner] = newLockOwnerSequence + 1U;
                 }
 
                 _LockStateIds[lockOwner] = grantedStateId;
                 return new ClusterStateLockOutcome(nfsstat4.NFS4_OK, grantedStateId, null);
+            }
+
+            if (arguments.locker!.new_lock_owner)
+            {
+                AdvanceAfterError(_OpenOwnerSequence, openOwner, GetOpenSequence(openOwner), StatusOf(result));
+            }
+            else
+            {
+                AdvanceAfterError(_LockOwnerSequence, lockOwner, lockSequence, StatusOf(result));
             }
 
             return new ClusterStateLockOutcome(StatusOf(result), null, lockResult?.denied);
@@ -239,6 +269,26 @@ namespace Test.Shared
             }
 
             return StatusOf(result);
+        }
+
+        // RFC 7530 section 9.1.7: the client advances the seqid after every reply except the listed errors.
+        private static void AdvanceAfterError(Dictionary<string, uint> sequences, string owner, uint usedSequence, nfsstat4 status)
+        {
+            switch (status)
+            {
+                case nfsstat4.NFS4ERR_STALE_CLIENTID:
+                case nfsstat4.NFS4ERR_STALE_STATEID:
+                case nfsstat4.NFS4ERR_BAD_STATEID:
+                case nfsstat4.NFS4ERR_BAD_SEQID:
+                case nfsstat4.NFS4ERR_BADXDR:
+                case nfsstat4.NFS4ERR_RESOURCE:
+                case nfsstat4.NFS4ERR_NOFILEHANDLE:
+                case nfsstat4.NFS4ERR_MOVED:
+                    return;
+                default:
+                    sequences[owner] = usedSequence + 1U;
+                    return;
+            }
         }
 
         private static nfsstat4 StatusOf(COMPOUND4res result)
