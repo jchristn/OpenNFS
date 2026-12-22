@@ -21,6 +21,8 @@ namespace Sample.OpenNfsServer
             int nfs41Port,
             int nfs41LeaseTimeSeconds,
             int nfs41GracePeriodSeconds,
+            bool enableNfs42,
+            int nfs42Port,
             string mappingPath,
             bool denyMounts,
             string? kerberosTargetSpn,
@@ -41,6 +43,8 @@ namespace Sample.OpenNfsServer
             Nfs41Port = nfs41Port;
             Nfs41LeaseTimeSeconds = nfs41LeaseTimeSeconds;
             Nfs41GracePeriodSeconds = nfs41GracePeriodSeconds;
+            EnableNfs42 = enableNfs42;
+            Nfs42Port = nfs42Port;
             MappingPath = mappingPath;
             DenyMounts = denyMounts;
             KerberosTargetSpn = kerberosTargetSpn;
@@ -69,6 +73,10 @@ namespace Sample.OpenNfsServer
         internal int Nfs41LeaseTimeSeconds { get; }
 
         internal int Nfs41GracePeriodSeconds { get; }
+
+        internal bool EnableNfs42 { get; }
+
+        internal int Nfs42Port { get; }
 
         internal string Owner { get; }
 
@@ -106,6 +114,8 @@ namespace Sample.OpenNfsServer
             int nfs41Port = 4049;
             int nfs41LeaseTimeSeconds = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41LeaseTimeSeconds;
             int nfs41GracePeriodSeconds = OpenNFS.Server.OpenNfsServerApplicationOptions.DefaultNfs41GracePeriodSeconds;
+            bool enableNfs42 = false;
+            int nfs42Port = 5049;
             string? mappingPath = null;
             string? configPath = null;
             string? kerberosTargetSpn = null;
@@ -139,6 +149,8 @@ namespace Sample.OpenNfsServer
                 nfs41Port = ReadConfiguredPort(fileConfiguration.Nfs41Port, nfs41Port, "nfs41Port");
                 nfs41LeaseTimeSeconds = fileConfiguration.Nfs41LeaseTimeSeconds ?? nfs41LeaseTimeSeconds;
                 nfs41GracePeriodSeconds = fileConfiguration.Nfs41GracePeriodSeconds ?? nfs41GracePeriodSeconds;
+                enableNfs42 = fileConfiguration.EnableNfs42 ?? enableNfs42;
+                nfs42Port = ReadConfiguredPort(fileConfiguration.Nfs42Port, nfs42Port, "nfs42Port");
                 mappingPath = ResolveConfiguredPath(fileConfiguration.MappingPath, configDirectory) ?? mappingPath;
                 denyMounts = fileConfiguration.DenyMounts ?? denyMounts;
                 kerberosTargetSpn = fileConfiguration.KerberosTargetSpn ?? kerberosTargetSpn;
@@ -212,6 +224,14 @@ namespace Sample.OpenNfsServer
                         nfs41LeaseTimeSeconds = ParseSeconds(ReadRequiredValue(args, ref index, "--nfs41-lease-seconds"), "--nfs41-lease-seconds");
                         break;
 
+                    case "--enable-nfs42":
+                        enableNfs42 = true;
+                        break;
+
+                    case "--nfs42-port":
+                        nfs42Port = ParsePort(ReadRequiredValue(args, ref index, "--nfs42-port"), "--nfs42-port");
+                        break;
+
                     case "--nfs41-grace-seconds":
                         nfs41GracePeriodSeconds = ParseSeconds(ReadRequiredValue(args, ref index, "--nfs41-grace-seconds"), "--nfs41-grace-seconds");
                         break;
@@ -272,6 +292,8 @@ namespace Sample.OpenNfsServer
                 nfs41Port,
                 nfs41LeaseTimeSeconds,
                 nfs41GracePeriodSeconds,
+                enableNfs42,
+                nfs42Port,
                 normalizedMappingPath,
                 denyMounts,
                 kerberosTargetSpn,
@@ -298,6 +320,8 @@ namespace Sample.OpenNfsServer
                 "  --nfs41-port <port>        NFSv4.1 TCP port. Use 0 for an ephemeral port. Default: 4049",
                 "  --nfs41-lease-seconds <n>  NFSv4.1 lease time in seconds (10 to 3600). Default: 90",
                 "  --nfs41-grace-seconds <n>  NFSv4.1 grace period after start, in seconds (0 to 3600). Default: 0",
+                "  --enable-nfs42             Also start the NFSv4.2 (RFC 7862) listener. Default: off",
+                "  --nfs42-port <port>        NFSv4.2 TCP port. Use 0 for an ephemeral port. Default: 5049",
                 "  --mapping-path <path>      Persistent filehandle mapping path. Default: <source-path>.handles.json",
                 "  --deny-mounts              Deny all mount requests while still starting the sample host.",
                 "  --kerberos-spn <spn>       Optional RPCSEC_GSS Kerberos target SPN (e.g. nfs/sample.example.test@EXAMPLE.TEST).",
