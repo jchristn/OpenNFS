@@ -498,6 +498,24 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40OpenStateTransitionResult(validationStatus, recallRequests: recallRequests);
                 }
 
+                // RFC 7530 section 9.11: an OPEN by an open-owner that already has the file open upgrades that open.
+                // The reply carries the same stateid "other" with its seqid incremented, and the share bits become the
+                // union of the old and new ones. A new stateid here leaves the Linux client retrying OPEN forever.
+                OpenStateRecord? existingRecord = FindConfirmedOpenUnlocked(ownerRecord, fileKey);
+                if (existingRecord is not null)
+                {
+                    uint unionAccess = existingRecord.ShareAccess | shareAccess;
+                    uint unionDeny = existingRecord.ShareDeny | shareDeny;
+                    existingRecord.ShareAccess = unionAccess;
+                    existingRecord.ShareDeny = unionDeny;
+                    existingRecord.StateSequenceId++;
+                    ownerRecord.NextExpectedSequenceId++;
+                    clientRecord.LastRenewUtc = now;
+                    string openKey = CreateOpenStoreKey(existingRecord.TokenKey);
+                    EnqueueStoreWorkUnlocked(token => _store.UpdateOpenAsync(openKey, unionAccess, unionDeny, token));
+                    return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4_OK, existingRecord.CreateStateId());
+                }
+
                 stateRecord = ReserveOpenStateUnlocked(clientRecord, ownerRecord, fileKey, shareAccess, shareDeny, requiresConfirmation: true, now);
             }
 
@@ -1762,6 +1780,21 @@ namespace OpenNFS.Protocol.V40.State
             }
 
             return recalls;
+        }
+
+        private OpenStateRecord? FindConfirmedOpenUnlocked(OpenOwnerRecord ownerRecord, string fileKey)
+        {
+            foreach (OpenStateRecord candidate in _statesByToken.Values)
+            {
+                if (ReferenceEquals(candidate.Owner, ownerRecord)
+                    && !candidate.RequiresConfirmation
+                    && NfsStateFileKeys.AreSame(candidate.FileKey, fileKey))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
         }
 
         private OpenStateRecord ReserveOpenStateUnlocked(

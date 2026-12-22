@@ -1,0 +1,16 @@
+# Connectathon (cthon04) tests that are expected to fail against OpenNFS over a Linux kernel vers=4.0 mount.
+#
+# One test per line as <subset>/<test> (printed as "CTHON <subset>/<test> PASS|FAIL" by run-cthon04.sh); MOUNT is the
+# mount itself. Text after "#" is the reason and is required for every entry: name the specification section or the
+# missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
+# Compared by the Touchstone case Compliance-NFSv4-0.Cthon04AgainstOpenNfs.
+
+basic/test7       # numlinks is always 1 for files (Nfs40AttributeEncoder ignores NfsPathInfo.LinkCount), so a hard link reports 1 link; RFC 7530 5.8.2.21 numlinks is the number of hard links
+general/copy      # cp creates with O_EXCL, the Linux client sends OPEN EXCLUSIVE4, and the server declines it with NFS4ERR_NOTSUPP (allowed by RFC 7530 16.16.6); the files are then copied with cat
+special/copy      # same as general/copy
+special/excltest  # O_EXCL create: OPEN EXCLUSIVE4 is NFS4ERR_NOTSUPP (RFC 7530 16.16.6), the client reports ENOTSUPP (524)
+special/op_unlk   # the client's silly rename moves an open, unlinked file; path-mapped filehandles of PersistentMappingHandleProvider go stale (persistent filehandles, RFC 7530 4.2.2, are another 0.3.0 item)
+special/op_ren    # same as op_unlk: a file renamed over while open gets a stale handle
+special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open
+lock/tlocklfs     # LocalNfsFileSystem has no INfsLocking and the NFSv4.0 server answers LOCK, LOCKT and LOCKU with NFS4ERR_NOTSUPP, which RFC 7530 13.2 does not list for them (known violation, reported to the NFSv4.0 compliance item)
+lock/tlock64      # same as tlocklfs

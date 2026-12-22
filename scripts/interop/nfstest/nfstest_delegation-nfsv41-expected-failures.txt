@@ -1,0 +1,18 @@
+# NetApp nfstest_delegation tests that are expected to fail against OpenNFS over a Linux kernel vers=4.1 mount.
+#
+# Same format as nfstest_posix-nfsv41-expected-failures.txt. Only the basic group runs (--runtest=basic): the recall
+# group waits out a recall in every test and runs for over an hour. Compared by
+# Compliance-NFSv4-1.NfstestDelegationAgainstOpenNfs.
+
+nfstest_delegation/basic01   # no delegation is granted to this mount (LocalNfsFileSystem has no delegation support); RFC 8881 10.4 lets a server decline every delegation
+nfstest_delegation/basic02   # same as basic01
+nfstest_delegation/basic03   # same as basic01: the stat variant then sees an OPEN by name instead of by filehandle
+nfstest_delegation/basic04   # same as basic03
+nfstest_delegation/basic05   # same as basic01
+nfstest_delegation/basic06   # same as basic01
+nfstest_delegation/basic07   # same as basic01
+nfstest_delegation/basic08   # same as basic01
+nfstest_delegation/basic09   # same as basic03
+nfstest_delegation/basic10   # same as basic03
+nfstest_delegation/basic11   # same as basic01
+nfstest_delegation/basic12   # same as basic01

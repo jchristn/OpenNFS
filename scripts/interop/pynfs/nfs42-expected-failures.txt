@@ -1,0 +1,8 @@
+# pynfs nfs4.1/testserver.py --minorversion=2 (all, sparse, copy, xattr) against the OpenNFS NFSv4.2 listener.
+#
+# Not run: pynfs cannot build its test tree. --maketree fails with "Trying to create /tmp, should return NFS4_OK,
+# instead got NFS4ERR_NOTSUPP": the NFSv4.2 listener implements only the session operations, PUTFH, PUTROOTFH, SAVEFH,
+# LOOKUP and the NFSv4.2 operations, and answers CREATE, OPEN and the other REQUIRED NFSv4.1 operations with
+# NFS4ERR_NOTSUPP (RFC 7862 builds minor version 2 on RFC 8881, whose REQUIRED operations stay REQUIRED).
+# Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs is skipped with this reason until the listener has them; then
+# list the failures here in the usual "code # reason" form.
