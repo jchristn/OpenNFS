@@ -14,6 +14,7 @@ pynfs `nfs4.1/testserver.py` at commit `cd4701827a8261fedbfb4c6e39029fb9671321a6
 | --- | --- | --- | --- | --- | --- | --- |
 | `OpenNfsServerApplication`, NFSv4.1 listener only, `LocalNfsFileSystem` on Linux (Touchstone `NfsV41ServerSuites.PynfsNfs41SuiteAgainstOpenNfs`, lease 90 s) | 184 | 150 (the results JSON counts the `RNM10` warning as a pass) | 34, all expected | - | 0 | 82 |
 | `Sample.OpenNfsServer` on macOS, `LocalNfsFileSystem` (lease 20 s) | 184 | 149 | 34, all expected | 1 | 0 | 82 |
+| Reference: Linux kernel NFS server (knfsd) in the Docker VM (harness self-check `PynfsNfs41SuiteAgainstKnfsdHarnessSelfCheck`) | 184 | 182 | 2 (`DELEG24`, `DELEG25`, see `nfs41-knfsd-expected-failures.txt`) | - | 0 | 82 |
 
 Every failure is listed, with its reason, in `scripts/interop/pynfs/nfs41-expected-failures.txt`:
 
