@@ -179,7 +179,7 @@ All metric labels are bounded. Unknown numbers collapse to `unknown` or `other`;
 | `opennfs.result` | auth: `accepted`, `rejected`; GSS: `accepted`, `rejected`, `completed`, `error`; mount: `granted`, `denied`, `error`; replay cache: `hit`, `miss`, `mismatch`; pool open: `success`, `failure`; pool acquire: `reused`, `created`, `failed`; TLS: `established`, `failed`, `not_offered`, `cleartext_refused`; SEQUENCE: `fresh`, `replay`, `bad_slot`, `misordered`, `retry_uncached` |
 | `opennfs.gss.procedure` | `data`, `control`, `unknown` |
 | `opennfs.listener` | `nfs3`, `mount`, `nlm`, `nsm`, `nfs4.0`, `nfs4.1`, `nfs4.2`, `nfs` (the single NFS port that serves v3 and v4.x) |
-| `opennfs.reason` | server: `client_closed`, `io_error`, `idle_timeout`, `send_failed`, `protocol_error`, `shutdown`, `tls_handshake_failed`; client pool: `idle`, `retired`, `error`, `peer_closed`, `disposed` |
+| `opennfs.reason` | server: `client_closed`, `io_error`, `idle_timeout`, `send_failed`, `protocol_error`, `shutdown`, `tls_handshake_failed`, `record_too_large`, `record_timeout`, `connection_limit`; client pool: `idle`, `retired`, `error`, `peer_closed`, `disposed` |
 | `nfs.minor_version` | `0`, `1`, `2` |
 | `nfs.operation` | NFSv4 operation names (`PUTFH`, `LOOKUP`, `READ`, `SEQUENCE`, `OPEN`, ...), `other` |
 | `opennfs.capability` | `filesystem`, `locking`, `acls`, `delegations`, `copy_clone`, `sparse`, `id_mapper`, `attribute_mutation`, `mount_authorization`, `file_handles`, `exports`, `gss_mechanism` |

@@ -568,6 +568,15 @@ namespace OpenNFS.Telemetry
         /// <summary>Connection close reason: the RPC-with-TLS handshake after the STARTTLS reply failed.</summary>
         public const string ReasonTlsHandshakeFailed = "tls_handshake_failed";
 
+        /// <summary>Connection close reason: a record exceeded the listener's maximum record length.</summary>
+        public const string ReasonRecordTooLarge = "record_too_large";
+
+        /// <summary>Connection close reason: a record was not complete within the listener's record timeout.</summary>
+        public const string ReasonRecordTimeout = "record_timeout";
+
+        /// <summary>Connection close reason: the server already had its maximum number of connections open.</summary>
+        public const string ReasonConnectionLimit = "connection_limit";
+
         /// <summary>Pooled connection close reason: retired after sitting idle.</summary>
         public const string ReasonIdle = "idle";
 
