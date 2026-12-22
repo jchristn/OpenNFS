@@ -2,6 +2,7 @@ namespace Test.Shared.Infrastructure
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Net;
     using System.Net.Sockets;
     using System.Text;
@@ -11,6 +12,7 @@ namespace Test.Shared.Infrastructure
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Transport;
+    using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Rpc.Xdr;
 
     /// <summary>
@@ -19,15 +21,23 @@ namespace Test.Shared.Infrastructure
     /// </summary>
     internal sealed class Nfs41WireTestClient : IAsyncDisposable
     {
+        private const uint NfsProgram = 100003U;
+        private const uint NfsVersion = 4U;
+
         private readonly TcpClient _TcpClient;
         private readonly RpcTcpTransport _Transport;
         private readonly uint[] _SlotSequence = new uint[16];
         private uint _NextXid = 1;
 
         private Nfs41WireTestClient(TcpClient tcpClient)
+            : this(tcpClient, tcpClient.GetStream())
+        {
+        }
+
+        private Nfs41WireTestClient(TcpClient tcpClient, Stream stream)
         {
             _TcpClient = tcpClient;
-            _Transport = new RpcTcpTransport(tcpClient.GetStream());
+            _Transport = new RpcTcpTransport(stream);
         }
 
         internal uint Uid { get; set; }
@@ -60,6 +70,26 @@ namespace Test.Shared.Infrastructure
             }
 
             return new Nfs41WireTestClient(tcpClient);
+        }
+
+        /// <summary>
+        /// Connects and upgrades the connection to RPC-with-TLS (RFC 9289) with the AUTH_TLS probe before any NFS call.
+        /// </summary>
+        internal static async Task<Nfs41WireTestClient> ConnectTlsAsync(int port, RpcTlsClientOptions tls, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(tls);
+            TcpClient tcpClient = new TcpClient();
+            try
+            {
+                await tcpClient.ConnectAsync(IPAddress.Loopback, port, cancellationToken).ConfigureAwait(false);
+                RpcTlsClientConnection connection = await RpcTlsClient.StartTlsAsync(tcpClient.GetStream(), NfsProgram, NfsVersion, tls, cancellationToken).ConfigureAwait(false);
+                return new Nfs41WireTestClient(tcpClient, connection.Stream);
+            }
+            catch
+            {
+                tcpClient.Dispose();
+                throw;
+            }
         }
 
         internal static nfsstat4 StatusOf(nfs_resop4 result)

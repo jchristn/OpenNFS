@@ -24,7 +24,9 @@ namespace Test.Shared
             cases.AddRange(NfsV41AttributeCodecCases.CreateCases());
             cases.AddRange(NfsV41ServerSessionCases.CreateCases());
             cases.AddRange(NfsV41ServerStateCases.CreateCases());
+            cases.AddRange(NfsV41ServerFileCases.CreateCases());
             cases.AddRange(NfsV41ServerSeamCases.CreateCases());
+            cases.AddRange(NfsV41ServerTlsCases.CreateCases());
             cases.AddRange(NfsV41DockerInteropCases.CreateCases(SuiteId));
             cases.AddRange(NfsV41DockerInteropCases.CreateKnfsdSelfCheckCases(SuiteId));
             return new TestSuiteDescriptor(
