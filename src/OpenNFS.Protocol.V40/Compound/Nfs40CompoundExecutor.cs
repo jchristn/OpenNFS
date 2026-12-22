@@ -300,11 +300,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     | Nfs40Constants.ACCESS4_MODIFY
                     | Nfs40Constants.ACCESS4_EXTEND
                     | Nfs40Constants.ACCESS4_DELETE),
+                // RFC 7530 16.1.4: ACCESS4_LOOKUP and ACCESS4_DELETE have meaning only for a directory.
                 NfsPathKind.File => (uint)(
                     Nfs40Constants.ACCESS4_READ
                     | Nfs40Constants.ACCESS4_MODIFY
                     | Nfs40Constants.ACCESS4_EXTEND
-                    | Nfs40Constants.ACCESS4_DELETE
                     | Nfs40Constants.ACCESS4_EXECUTE),
                 NfsPathKind.SymbolicLink => (uint)Nfs40Constants.ACCESS4_READ,
                 _ => 0U,

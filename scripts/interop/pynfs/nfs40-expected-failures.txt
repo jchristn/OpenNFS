@@ -122,9 +122,6 @@ CID4d    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for diff
 CID4e    # SETCLIENTID cases (RFC 7530 16.33.5): Return a same clientID for different verifier!
 
 # Attribute handling: unknown, write-only and read-only attributes in GETATTR, CREATE, OPEN and SETATTR get the wrong error (RFC 7530 5.2, 16.7.5, 16.16.5, 16.32.5); ACCESS reports bits that were not requested (16.1.5); change does not move on SETATTR (5.8.1.4); READDIR with write-only attributes or maxcount 16 fails.
-ACC2a    # attribute validation: ACCESS4resok.supported = 0x1 is not a subset of requested 0x0
-ACC2d    # attribute validation: ACCESS4resok.supported = 0x1f is not a subset of requested 0x0
-ACC2r    # attribute validation: ACCESS4resok.supported = 0x3d is not a subset of requested 0x0
 CR11     # attribute validation: Using read-only attr in CREATE should return NFS4ERR_INVAL, instead got NFS4_OK
 CR12     # attribute validation: Using unsupported attr acl in CREATE should return NFS4ERR_ATTRNOTSUPP, instead got NFS4_OK
 OPEN14   # attribute validation: Trying to OPEN with read-only attribute should return NFS4ERR_INVAL, instead got NFS4ERR_ATTRNOTSUPP
