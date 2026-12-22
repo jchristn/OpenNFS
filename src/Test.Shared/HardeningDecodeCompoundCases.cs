@@ -328,11 +328,26 @@ namespace Test.Shared
             }
         }
 
-        private static async Task FuzzAsync(uint minorVersion, CancellationToken cancellationToken)
+        internal static Task FuzzV40OnLocalFileSystemAsync(CancellationToken cancellationToken)
         {
-            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(cancellationToken).ConfigureAwait(false);
+            return FuzzAsync(0U, true, cancellationToken);
+        }
+
+        internal static Task FuzzV41OnLocalFileSystemAsync(CancellationToken cancellationToken)
+        {
+            return FuzzAsync(1U, true, cancellationToken);
+        }
+
+        private static Task FuzzAsync(uint minorVersion, CancellationToken cancellationToken)
+        {
+            return FuzzAsync(minorVersion, false, cancellationToken);
+        }
+
+        private static async Task FuzzAsync(uint minorVersion, bool localFileSystem, CancellationToken cancellationToken)
+        {
+            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(localFileSystem, cancellationToken).ConfigureAwait(false);
             HardeningDecodeCompoundFuzz fuzz = new HardeningDecodeCompoundFuzz(harness, minorVersion, HardeningDecodeCompoundSession.CreateDispatch(harness, minorVersion));
-            await fuzz.RunAsync("nfs4." + minorVersion, cancellationToken).ConfigureAwait(false);
+            await fuzz.RunAsync("nfs4." + minorVersion + (localFileSystem ? "-local" : string.Empty), cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task ForEachMinorVersionAsync(

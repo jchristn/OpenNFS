@@ -2,6 +2,7 @@ namespace Test.Shared
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -15,6 +16,7 @@ namespace Test.Shared
     using OpenNFS.Rpc.RpcBind;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Server;
+    using OpenNFS.Server.FileSystems;
     using OpenNFS.Server.Internal.V41;
     using OpenNFS.Server.Internal.V42;
     using Test.Shared.Infrastructure;
@@ -33,15 +35,18 @@ namespace Test.Shared
         internal static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(15);
 
         private readonly Nfs41RequestHandlerHost _Nfs41Host;
+        private readonly string? _ScratchDirectory;
         private uint _NextXid = 0x48440000U;
 
         private HardeningDecodeHarness(
+            string? scratchDirectory,
             OpenNfsServer server,
             byte[] rootHandle,
             byte[] fileHandle,
             Nfs41RequestHandlerHost nfs41Host,
             Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> nfs42)
         {
+            _ScratchDirectory = scratchDirectory;
             Server = server;
             RootHandle = rootHandle;
             FileHandle = fileHandle;
@@ -65,6 +70,8 @@ namespace Test.Shared
 
         internal byte[] RootHandle { get; }
 
+        internal string ExportSource => _ScratchDirectory is null ? ExportRoot : Path.Combine(_ScratchDirectory, "x");
+
         internal byte[] FileHandle { get; }
 
         internal Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> NfsV3 { get; }
@@ -83,28 +90,53 @@ namespace Test.Shared
 
         internal RpcBindService RpcBind { get; }
 
-        internal static async Task<HardeningDecodeHarness> CreateAsync(CancellationToken cancellationToken)
+        internal static Task<HardeningDecodeHarness> CreateAsync(CancellationToken cancellationToken)
         {
-            DictionaryNfsFileSystem fileSystem = new DictionaryNfsFileSystem(
-                new Dictionary<string, NfsPathKind>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [ExportRoot] = NfsPathKind.Directory,
-                    [ExportRoot + @"\hello.txt"] = NfsPathKind.File,
-                    [ExportRoot + @"\dir"] = NfsPathKind.Directory,
-                    [ExportRoot + @"\dir\inner.txt"] = NfsPathKind.File,
-                },
-                new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
-                {
-                    [ExportRoot + @"\hello.txt"] = Encoding.ASCII.GetBytes("hello, hardening"),
-                    [ExportRoot + @"\dir\inner.txt"] = new byte[4096],
-                });
+            return CreateAsync(false, cancellationToken);
+        }
 
-            OpenNfsServer server = new OpenNfsServerBuilder()
-                .UseFileSystem(fileSystem)
-                .AddExport("/", ExportRoot)
+        /// <summary>
+        /// Builds the harness over the in-memory file system, or with <paramref name="localFileSystem"/> over a
+        /// <see cref="LocalNfsFileSystem"/> export in a scratch directory, so host file-system exceptions surface too.
+        /// </summary>
+        internal static async Task<HardeningDecodeHarness> CreateAsync(bool localFileSystem, CancellationToken cancellationToken)
+        {
+            string? scratch = null;
+            string exportSource = ExportRoot;
+            OpenNfsServerBuilder builder = new OpenNfsServerBuilder();
+            if (localFileSystem)
+            {
+                scratch = DurableFileHandleCases.CreateScratchDirectory();
+                exportSource = Path.Combine(scratch, "x");
+                Directory.CreateDirectory(Path.Combine(exportSource, "dir"));
+                File.WriteAllText(Path.Combine(exportSource, "hello.txt"), "hello, hardening");
+                File.WriteAllBytes(Path.Combine(exportSource, "dir", "inner.txt"), new byte[4096]);
+                LocalNfsFileSystem local = new LocalNfsFileSystem();
+                builder.UseFileSystem(local).UseAttributeMutation(local);
+            }
+            else
+            {
+                builder.UseFileSystem(new DictionaryNfsFileSystem(
+                    new Dictionary<string, NfsPathKind>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [ExportRoot] = NfsPathKind.Directory,
+                        [ExportRoot + @"\hello.txt"] = NfsPathKind.File,
+                        [ExportRoot + @"\dir"] = NfsPathKind.Directory,
+                        [ExportRoot + @"\dir\inner.txt"] = NfsPathKind.File,
+                    },
+                    new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [ExportRoot + @"\hello.txt"] = Encoding.ASCII.GetBytes("hello, hardening"),
+                        [ExportRoot + @"\dir\inner.txt"] = new byte[4096],
+                    }));
+            }
+
+            OpenNfsServer server = builder
+                .AddExport("/", exportSource)
                 .Build();
-            NfsFileHandle root = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/", ExportRoot), cancellationToken).ConfigureAwait(false);
-            NfsFileHandle file = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/hello.txt", ExportRoot + @"\hello.txt"), cancellationToken).ConfigureAwait(false);
+            string helloSource = localFileSystem ? Path.Combine(exportSource, "hello.txt") : ExportRoot + @"\hello.txt";
+            NfsFileHandle root = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/", exportSource), cancellationToken).ConfigureAwait(false);
+            NfsFileHandle file = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/hello.txt", helloSource), cancellationToken).ConfigureAwait(false);
 
             Nfs41SessionOperationProcessor sessions = NfsV41SuiteSupport.CreateProcessorWithScope("hardening-decode");
             Nfs41ServerOptions options = OpenNfsTcpNfs41ServerHost.CreateOptions(
@@ -118,7 +150,7 @@ namespace Test.Shared
             Nfs41RequestHandlerHost nfs41Host = OpenNfsTcpNfs41ServerHost.StartRequestHandler(server, options, null);
             Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> nfs42 =
                 OpenNfsTcpNfs42ServerHost.CreateRequestHandler(server, NfsV41SuiteSupport.CreateProcessorWithScope("hardening-decode-42"));
-            return new HardeningDecodeHarness(server, root.ToArray(), file.ToArray(), nfs41Host, nfs42);
+            return new HardeningDecodeHarness(scratch, server, root.ToArray(), file.ToArray(), nfs41Host, nfs42);
         }
 
         internal static async Task<RpcMessageEnvelope> CallAsync(
@@ -147,9 +179,17 @@ namespace Test.Shared
                 // The shared connection loop turns any exception that escapes a handler into SYSTEM_ERR; for an argument
                 // that could not be decoded that is a bug (RFC 5531 Section 9 GARBAGE_ARGS, RFC 8881 15.1.1.1 NFS4ERR_BADXDR).
                 throw new InvalidOperationException(
-                    "The handler threw " + exception.GetType().Name + " (the connection loop would answer SYSTEM_ERR): " + exception.Message + " | " + context,
+                    "The handler threw " + exception.GetType().Name + " (the connection loop would answer SYSTEM_ERR): " + exception.Message + " | " + context
+                    + " | at " + TopFrames(exception),
                     exception);
             }
+        }
+
+        private static string TopFrames(Exception exception)
+        {
+            string trace = exception.StackTrace ?? string.Empty;
+            string[] lines = trace.Split('\n');
+            return string.Join(" <- ", lines, 0, Math.Min(lines.Length, 6)).Replace("\r", string.Empty, StringComparison.Ordinal);
         }
 
         internal static accept_stat? GetAcceptStatus(RpcMessageEnvelope reply)
@@ -206,6 +246,10 @@ namespace Test.Shared
         public async ValueTask DisposeAsync()
         {
             await _Nfs41Host.DisposeAsync().ConfigureAwait(false);
+            if (_ScratchDirectory is not null)
+            {
+                DurableFileHandleCases.DeleteScratchDirectory(_ScratchDirectory);
+            }
         }
     }
 }

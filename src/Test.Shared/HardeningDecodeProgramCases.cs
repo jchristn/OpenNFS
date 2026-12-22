@@ -25,9 +25,19 @@ namespace Test.Shared
         private const int Nfs3ErrBadHandle = 10001;
         private const int Nfs3ErrStale = 70;
 
-        internal static async Task FuzzNfsV3Async(CancellationToken cancellationToken)
+        internal static Task FuzzNfsV3Async(CancellationToken cancellationToken)
         {
-            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(cancellationToken).ConfigureAwait(false);
+            return FuzzNfsV3Async(false, cancellationToken);
+        }
+
+        internal static Task FuzzNfsV3OnLocalFileSystemAsync(CancellationToken cancellationToken)
+        {
+            return FuzzNfsV3Async(true, cancellationToken);
+        }
+
+        private static async Task FuzzNfsV3Async(bool localFileSystem, CancellationToken cancellationToken)
+        {
+            await using HardeningDecodeHarness harness = await HardeningDecodeHarness.CreateAsync(localFileSystem, cancellationToken).ConfigureAwait(false);
             HardeningDecodeXdrGrammar grammar = HardeningDecodeXdrGrammar.Load("nfs3/nfs3.x");
             grammar.Override = (typeName, random, writer) =>
             {
@@ -48,7 +58,7 @@ namespace Test.Shared
             };
 
             await HardeningDecodeProgramFuzz.RunAsync(
-                "nfs3",
+                localFileSystem ? "nfs3-local" : "nfs3",
                 grammar,
                 grammar.GetProcedures("NFS_PROGRAM", "NFS_V3"),
                 (procedure, payload) => harness.CreateCall(NfsProgram, 3U, procedure, payload),
