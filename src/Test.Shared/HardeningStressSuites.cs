@@ -32,8 +32,15 @@ namespace Test.Shared
                     "FsxVers" + compact,
                     "xfstests fsx on a vers=" + version + " kernel mount finds no data mismatch, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsx", cancellationToken)));
+                string fsstressSkip = skip;
+                if (fsstressSkip.Length == 0 && version == "4.0")
+                {
+                    // Probed only when Docker is available, so a machine without Docker never builds a state manager here.
+                    fsstressSkip = HardeningNfs40OpenUpgradeProbe.SkipReason ?? string.Empty;
+                }
+
                 cases.Add(DockerCase(
-                    skip,
+                    fsstressSkip,
                     "FsstressVers" + compact,
                     "xfstests fsstress (4 processes) on a vers=" + version + " kernel mount completes without errors or hangs, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsstress", cancellationToken)));
