@@ -10,6 +10,7 @@ namespace OpenNFS.Rpc.Xdr
     /// </summary>
     public sealed class XdrReader
     {
+        private const int MinimumEncodedElementLength = 4;
         private static readonly UTF8Encoding Utf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         private readonly ReadOnlyMemory<byte> buffer;
         private int offset;
@@ -183,6 +184,8 @@ namespace OpenNFS.Rpc.Xdr
         /// <param name="maximumCount">The optional maximum allowed element count.</param>
         /// <param name="readElement">The delegate used to decode each element.</param>
         /// <returns>The decoded array.</returns>
+        /// <exception cref="XdrDataException">Thrown when the count exceeds <paramref name="maximumCount"/>, or exceeds the
+        /// remaining data divided by four (the smallest encoded XDR item), or an element fails to decode.</exception>
         public IReadOnlyList<T> ReadVariableArray<T>(uint? maximumCount, Func<XdrReader, T> readElement)
         {
             ArgumentNullException.ThrowIfNull(readElement);
@@ -191,6 +194,16 @@ namespace OpenNFS.Rpc.Xdr
             uint encodedCount = ReadUInt32();
             ValidateMaximumValue(encodedCount, maximumCount, position, "array");
             int count = ConvertToInt32Length(encodedCount, position, "array");
+
+            // RFC 4506 Section 4: every XDR item occupies a multiple of four bytes and at least four, so a count larger than
+            // the remaining data divided by four can never decode. Refusing it here keeps the allocation below bounded by
+            // the bytes actually received instead of by an attacker-chosen count.
+            if (count > RemainingLength / MinimumEncodedElementLength)
+            {
+                throw new XdrDataException(
+                    "The encoded array count " + encodedCount + " exceeds what the remaining " + RemainingLength + " bytes can hold.",
+                    position);
+            }
 
             T[] values = new T[count];
             for (int index = 0; index < count; index++)
