@@ -70,6 +70,12 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 // from the host's parent lookup (the export root is its own parent, as on a local file system).
                 childPathInfo = await ResolveDotEntryAsync(directoryResolution, entryName, cancellationToken).ConfigureAwait(false);
             }
+            else if (entryName == "." || entryName == "..")
+            {
+                // RFC 1813 3.3.3: "." is the directory and ".." its parent. The parent is taken from the path, never by
+                // asking the host for a ".." entry, and stays inside the export: the export root is its own parent.
+                childPathInfo = await ResolvePathDotEntryAsync(directoryResolution, entryName, cancellationToken).ConfigureAwait(false);
+            }
             else
             {
                 NfsLookupPathResponse lookupResponse =
@@ -164,6 +170,38 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                         directoryTarget.SourcePath,
                         cancellationToken)).ConfigureAwait(false);
             return parentResponse.Parent ?? new NfsPathInfo(directoryTarget.SourcePath, NfsPathKind.Missing);
+        }
+
+        private async Task<NfsPathInfo> ResolvePathDotEntryAsync(
+            Nfs3ObjectResolution directoryResolution,
+            string entryName,
+            CancellationToken cancellationToken)
+        {
+            NfsFileHandleTarget directoryTarget = directoryResolution.Target!;
+            NfsPathInfo directoryPathInfo = directoryResolution.PathInfo!;
+            if (entryName == ".")
+            {
+                return directoryPathInfo;
+            }
+
+            OpenNfsExportDefinition? export =
+                await NfsNamespaceSupport.FindExportAsync(_server, directoryTarget.ExportPath, cancellationToken).ConfigureAwait(false);
+            if (export is null || !NfsExportConfinement.IsLexicallyInside(directoryTarget.SourcePath, export.SourcePath))
+            {
+                return new NfsPathInfo(directoryTarget.SourcePath, NfsPathKind.Missing);
+            }
+
+            string? parent = NfsSourcePath.GetDirectoryName(directoryTarget.SourcePath);
+            if (parent is null || !NfsExportConfinement.IsLexicallyInside(parent, export.SourcePath))
+            {
+                // The export root.
+                return directoryPathInfo;
+            }
+
+            NfsGetPathInfoResponse parentResponse =
+                await _server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
+                    new NfsGetPathInfoRequest(parent, cancellationToken)).ConfigureAwait(false);
+            return parentResponse.PathInfo;
         }
 
         protected override void WriteResult(LOOKUP3res result, XdrWriter writer)
