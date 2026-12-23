@@ -417,6 +417,15 @@ namespace OpenNFS.Server
             TimeSpan minimumIdleTimeout,
             int minimumRecordLength)
         {
+            // A READ reply or WRITE call of MaximumIoSize bytes must fit in one record on every listener (RFC 1813 3.3.19,
+            // RFC 7530 18.22), so the record limit never falls below it.
+            long ioRecordLength = (long)MaximumIoSize + RpcServerLimits.RecordOverheadAllowance;
+            int ioMinimum = (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, ioRecordLength);
+            if (ioMinimum > minimumRecordLength)
+            {
+                minimumRecordLength = ioMinimum;
+            }
+
             return RpcServerConnectionOptions.Create(
                 listenerName,
                 Tls,

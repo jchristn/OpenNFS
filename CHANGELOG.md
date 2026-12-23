@@ -11,6 +11,20 @@ See [docs/transport-limits.md](./docs/transport-limits.md).
 - Connection close reasons `record_too_large`, `record_timeout` and `connection_limit` (TELEMETRY.md).
 - `HardeningRpcSuites`: call-header rejections on every listener, record-marking and limit cases, and seeded fuzzing of the header decoder and record marking (`OPENNFS_FUZZ_ITERATIONS`, `OPENNFS_FUZZ_SEED`).
 
+### Added: state, cache and I/O limits (hardening)
+
+See [docs/hardening-limits.md](./docs/hardening-limits.md).
+
+- `NfsStateLimits` on `NfsStateSettings.Limits`, each validated when set: `MaximumClients` (4096), `MaximumOpenOwnersPerClient` (4096), `MaximumOpensPerClient` (16384), `MaximumLockOwnersPerClient` (4096), `MaximumLockRangesPerOwner` (4096), `MaximumSessionsPerClient` (16), `MaximumSlotsPerSession` (64), `MaximumConnectionsPerSession` (64), `MaximumSessionReplyCacheBytes` (256 MiB), `MaximumDuplicateRequestEntries` (4096) and `MaximumDuplicateRequestBytes` (32 MiB). Each bound is checked before anything is allocated. NFSv4.0 refuses with `NFS4ERR_RESOURCE` (RFC 7530 16.33, 16.16, 16.10); NFSv4.1 with the error RFC 8881 lists for the operation (`NFS4ERR_DELAY` on EXCHANGE_ID, BIND_CONN_TO_SESSION and LOCK, `NFS4ERR_NOSPC` on CREATE_SESSION and OPEN, `ca_maxrequests` lowered); NLM with `NLM4_DENIED_NOLOCKS`.
+- `OpenNfsServerSettings.MaximumIoSize` (default 1 MiB, 4096 to 16 MiB): NFSv3 `rtmax`/`wtmax` and NFSv4.0 `maxread`/`maxwrite`. READ is clamped to it, WRITE writes at most it, and READDIR and READDIRPLUS stay within the client's count and it (RFC 1813 3.3.6, 3.3.7, 3.3.16, 3.3.17, 3.3.19; RFC 7530 16.23.4, 16.24.4, 16.36.4). Every listener's record limit is at least `MaximumIoSize` plus 64 KiB.
+- `HardeningLimitSuites` and `HardeningIoLimitSuites`.
+
+### Fixed: unbounded server state
+
+- The NFSv3 duplicate request cache kept every reply, including idempotent ones, without bound. It now keeps only the non-idempotent procedures (RFC 1813 Section 4.11) within the entry and byte bounds, oldest first out.
+- NFSv4.0 lease expiry ran only when another request arrived, so an idle server kept an expired client's opens, locks and retained files forever. A sweeper now runs every quarter lease (RFC 7530 Section 9.6.3), and expiry frees the client record, sessions, slot caches, owners, opens, lock ranges, delegations and retained files.
+- The NFSv4.1 fore channel granted `ca_maxrequestsize` and `ca_maxresponsesize` larger than the listener accepts; both now follow `Nfs41MaximumIoSize` plus 64 KiB and never exceed the record limit (RFC 8881 18.36.3). NFSv4.1 WRITE writes at most `maxwrite`, and a READDIR `maxcount` too small for an empty reply gets `NFS4ERR_TOOSMALL` (RFC 8881 18.32.3, 18.23.3).
+
 ### Security: filehandles and export confinement
 
 - **A client could forge a filehandle naming any host path and read or write any file the server process could reach.** For example, the intrinsic handle `ONFSH1\0/\0/etc/hosts\0\0` answered PUTFH + READ with the contents of `/etc/hosts`. Every resolved handle, from every provider (`IntrinsicHandleProvider`, `PersistentMappingHandleProvider`, `DurableFileHandleProvider`, or a host's own), must now lie inside a configured export, or the answer is `NFS3ERR_STALE`, `NFS4ERR_STALE` or `NLM4_STALE_FH` (RFC 1813 2.6, RFC 8881 15.1.2.7). How containment is checked depends on the host:
