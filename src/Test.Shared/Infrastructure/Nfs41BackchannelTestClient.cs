@@ -54,7 +54,7 @@ namespace Test.Shared.Infrastructure
         /// <summary>Gets or sets the status CB_RECALL answers with.</summary>
         internal nfsstat4 RecallStatus { get; set; } = nfsstat4.NFS4_OK;
 
-        /// <summary>Gets or sets a value indicating whether CB_COMPOUND calls get no answer at all.</summary>
+        /// <summary>Gets or sets a value indicating whether callbacks, CB_NULL included, get no answer at all.</summary>
         internal bool Silent { get; set; }
 
         /// <summary>Gets the number of CB_NULL calls answered.</summary>
@@ -265,7 +265,11 @@ namespace Test.Shared.Infrastructure
                 }
 
                 RpcMessageEnvelope? reply;
-                if (call.prog != CallbackProgram || call.vers != 1U)
+                if (Silent)
+                {
+                    reply = null;
+                }
+                else if (call.prog != CallbackProgram || call.vers != 1U)
                 {
                     reply = RpcMessageFactory.CreateAcceptedReply(message.Header.xid, accept_stat.PROG_UNAVAIL);
                 }
@@ -276,7 +280,7 @@ namespace Test.Shared.Infrastructure
                 }
                 else if (call.proc == 1U)
                 {
-                    reply = Silent ? null : RpcMessageFactory.CreateAcceptedReply(message.Header.xid, accept_stat.SUCCESS, procedurePayload: AnswerCompound(message.ProcedurePayload));
+                    reply = RpcMessageFactory.CreateAcceptedReply(message.Header.xid, accept_stat.SUCCESS, procedurePayload: AnswerCompound(message.ProcedurePayload));
                 }
                 else
                 {

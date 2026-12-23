@@ -456,7 +456,7 @@ namespace OpenNFS.Protocol.V40.State
 
         /// <summary>
         /// Revokes every recalled delegation not returned within the recall timeout (RFC 7530 Sections 10.2 and 10.4.6),
-        /// measured from the recall. The revoked stateids become NFS4ERR_BAD_STATEID (RFC 7530 Section 10.2.1).
+        /// measured from the recall or from the client's last RENEW that was answered NFS4ERR_CB_PATH_DOWN. The revoked stateids become NFS4ERR_BAD_STATEID (RFC 7530 Section 10.2.1).
         /// </summary>
         /// <returns>The revoked delegations.</returns>
         internal IReadOnlyList<Nfs40DelegationRecallInfo> RevokeOverdueRecalls()
@@ -468,9 +468,18 @@ namespace OpenNFS.Protocol.V40.State
                 List<DelegationStateRecord>? overdue = null;
                 foreach (DelegationStateRecord delegation in _delegationStatesByToken.Values)
                 {
+                    // RFC 7530 10.4.6: not while the client keeps renewing after RENEW answered NFS4ERR_CB_PATH_DOWN; it
+                    // gets a further recall timeout from its last such RENEW to return the delegation.
+                    DateTimeOffset? since = delegation.RecallRequestedUtc;
+                    DateTimeOffset? renewed = delegation.Client.RenewedWithPathDownUtc;
+                    if (since.HasValue && renewed.HasValue && renewed.Value > since.Value)
+                    {
+                        since = renewed;
+                    }
+
                     if (delegation.RecallRequested
-                        && delegation.RecallRequestedUtc.HasValue
-                        && now - delegation.RecallRequestedUtc.Value >= timeout)
+                        && since.HasValue
+                        && now - since.Value >= timeout)
                     {
                         overdue ??= new List<DelegationStateRecord>();
                         overdue.Add(delegation);

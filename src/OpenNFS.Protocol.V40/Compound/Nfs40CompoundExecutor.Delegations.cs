@@ -1,12 +1,14 @@
 namespace OpenNFS.Protocol.V40.Compound
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V40.Callbacks;
     using OpenNFS.Protocol.V40.Generated;
     using OpenNFS.Protocol.V40.State;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Server;
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Requests;
@@ -19,6 +21,8 @@ namespace OpenNFS.Protocol.V40.Compound
     /// </summary>
     internal sealed partial class Nfs40CompoundExecutor
     {
+        private readonly ConcurrentDictionary<string, ulong> _ClientsByConnection = new ConcurrentDictionary<string, ulong>(StringComparer.Ordinal);
+
         /// <summary>
         /// Gets the delegation service of this executor.
         /// </summary>
@@ -179,7 +183,8 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             string fileKey = BuildOpenFileKey(handle);
-            Nfs40WriteDelegationSnapshot? delegation = _stateManager.FindForeignWriteDelegation(fileKey, state.LastClientId);
+            ulong requester = ResolveRequester(state);
+            Nfs40WriteDelegationSnapshot? delegation = _stateManager.FindForeignWriteDelegation(fileKey, requester);
             if (delegation is null)
             {
                 return handle.PathInfo;
@@ -194,7 +199,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (attributes is null)
             {
                 // RFC 7530 10.4.3: the server may recall instead; GETATTR waits for the return or revocation.
-                IReadOnlyList<Nfs40DelegationRecallInfo> recalls = _stateManager.RequestConflictRecalls(fileKey, state.LastClientId, true);
+                IReadOnlyList<Nfs40DelegationRecallInfo> recalls = _stateManager.RequestConflictRecalls(fileKey, requester, true);
                 await _delegations.StartRecallsAsync(recalls, NfsDelegationRecallReason.Read, cancellationToken).ConfigureAwait(false);
                 return null;
             }
@@ -229,6 +234,44 @@ namespace OpenNFS.Protocol.V40.Compound
                 FileId = info.FileId,
                 SpecialFileKind = info.SpecialFileKind,
             };
+        }
+
+        /// <summary>
+        /// Records which client last used this connection, so an operation that names no client (GETATTR) can still be
+        /// told apart from the delegation holder's own requests.
+        /// </summary>
+        private void RememberConnectionClient(Nfs40CompoundState state)
+        {
+            RpcServerConnectionChannel? channel = RpcServerConnectionChannel.Current;
+            if (state.LastClientId == 0UL || channel is null || !_delegations.Enabled)
+            {
+                return;
+            }
+
+            if (_ClientsByConnection.TryAdd(channel.Identity, state.LastClientId))
+            {
+                string identity = channel.Identity;
+                channel.ClosedToken.Register(() => _ClientsByConnection.TryRemove(identity, out _));
+            }
+            else
+            {
+                _ClientsByConnection[channel.Identity] = state.LastClientId;
+            }
+        }
+
+        /// <summary>
+        /// The client an operation comes from: the one the COMPOUND named, or else the one that last used the connection.
+        /// Zero when unknown, which conflicts with every delegation.
+        /// </summary>
+        private ulong ResolveRequester(Nfs40CompoundState state)
+        {
+            if (state.LastClientId != 0UL)
+            {
+                return state.LastClientId;
+            }
+
+            RpcServerConnectionChannel? channel = RpcServerConnectionChannel.Current;
+            return channel is not null && _ClientsByConnection.TryGetValue(channel.Identity, out ulong clientId) ? clientId : 0UL;
         }
 
         private static bool RequestsSizeOrChange(bitmap4? request)

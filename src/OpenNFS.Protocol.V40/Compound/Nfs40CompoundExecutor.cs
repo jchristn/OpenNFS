@@ -189,6 +189,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 }
 
                 OpenNfsServerInstrumentation.EndCompoundOperation(operationActivity, operationStartTimestamp, MinorVersionName, operationNumber, (int)operationResult.Status);
+                RememberConnectionClient(state);
                 await ReleaseExpiredLocksAsync(cancellationToken).ConfigureAwait(false);
                 results.Add(operationResult.ResponseOperation);
 
@@ -1078,6 +1079,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleRenameAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_RENEW:
+                    state.LastClientId = operation.oprenew?.clientid?.Value ?? state.LastClientId;
                     return HandleRenew(operation);
 
                 case nfs_opnum4.OP_RESTOREFH:

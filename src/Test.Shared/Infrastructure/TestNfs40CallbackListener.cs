@@ -66,8 +66,7 @@ namespace Test.Shared.Infrastructure
         }
 
         /// <summary>
-        /// Gets or sets a value indicating whether CB_COMPOUND calls go unanswered (a client that stopped answering).
-        /// CB_NULL is still answered.
+        /// Gets or sets a value indicating whether calls go unanswered (a client that stopped answering), CB_NULL included.
         /// </summary>
         internal bool Silent
         {
@@ -192,6 +191,10 @@ namespace Test.Shared.Infrastructure
                     {
                         reply = RpcMessageFactory.CreateAcceptedReply(call.Header.xid, accept_stat.PROG_UNAVAIL);
                     }
+                    else if (Silent)
+                    {
+                        continue;
+                    }
                     else if (body.proc == 0U)
                     {
                         Interlocked.Increment(ref _NullCount);
@@ -199,11 +202,6 @@ namespace Test.Shared.Infrastructure
                     }
                     else if (body.proc == 1U)
                     {
-                        if (Silent)
-                        {
-                            continue;
-                        }
-
                         reply = RpcMessageFactory.CreateAcceptedReply(call.Header.xid, accept_stat.SUCCESS, procedurePayload: AnswerCompound(call.ProcedurePayload));
                     }
                     else

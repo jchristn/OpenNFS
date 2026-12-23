@@ -6,11 +6,6 @@ namespace Test.Shared.Compliance
     /// </summary>
     internal static class KnownViolations
     {
-        /// <summary>The callback program.</summary>
-        internal const string NoCallbacks =
-            "Known gap (RFC 7530 10.2, 10.4.1, 17, 18): the server never calls the client's callback program. It grants delegations only when the host implements INfsDelegations and recalls them through INfsDelegations.RecallDelegationAsync, not CB_RECALL over the callback path from SETCLIENTID, so CB_NULL, CB_COMPOUND, CB_GETATTR, CB_RECALL and CB_ILLEGAL are not implemented. Without a delegation host the server grants no delegations, which needs no callback path (case NoCallbackPathNeeded).";
-
-
         /// <summary>SETCLIENTID from another principal.</summary>
         internal const string ClientIdInUse =
             "Known violation of RFC 7530 16.33.5: SETCLIENTID for a client string confirmed by another principal (AUTH_SYS uid) succeeds instead of NFS4ERR_CLID_INUSE; the state manager does not record the principal of a client record.";

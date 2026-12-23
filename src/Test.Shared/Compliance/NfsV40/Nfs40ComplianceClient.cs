@@ -38,10 +38,10 @@ namespace Test.Shared.Compliance
         /// <summary>Gets or sets the AUTH_SYS gid (default 0).</summary>
         internal uint Gid { get; set; }
 
-        /// <summary>Gets the confirmed client ID, or 0 before <see cref="EstablishAsync"/>.</summary>
+        /// <summary>Gets the confirmed client ID, or 0 before <see cref="EstablishAsync(string, CancellationToken)"/>.</summary>
         internal ulong ClientId { get; private set; }
 
-        /// <summary>Gets the SETCLIENTID confirmation verifier of the last <see cref="EstablishAsync"/>.</summary>
+        /// <summary>Gets the SETCLIENTID confirmation verifier of the last <see cref="EstablishAsync(string, CancellationToken)"/>.</summary>
         internal byte[] Confirm { get; private set; } = Array.Empty<byte>();
 
         internal static async Task<Nfs40ComplianceClient> ConnectAsync(int port, CancellationToken cancellationToken)
@@ -134,10 +134,22 @@ namespace Test.Shared.Compliance
         }
 
         /// <summary>SETCLIENTID and SETCLIENTID_CONFIRM; sets <see cref="ClientId"/>.</summary>
-        internal async Task<ulong> EstablishAsync(string identity, CancellationToken cancellationToken)
+        internal Task<ulong> EstablishAsync(string identity, CancellationToken cancellationToken)
         {
-            byte[] verifier = Encoding.ASCII.GetBytes("verf0001");
-            COMPOUND4res set = await SendAsync(cancellationToken, Nfs40Ops.SetClientId(identity, verifier)).ConfigureAwait(false);
+            return EstablishCoreAsync(Nfs40Ops.SetClientId(identity, Encoding.ASCII.GetBytes("verf0001")), cancellationToken);
+        }
+
+        /// <summary>SETCLIENTID naming <paramref name="callback"/> and SETCLIENTID_CONFIRM; sets <see cref="ClientId"/>.</summary>
+        internal Task<ulong> EstablishAsync(string identity, cb_client4 callback, CancellationToken cancellationToken)
+        {
+            nfs_argop4 setClientId = Nfs40Ops.SetClientId(identity, Encoding.ASCII.GetBytes("verf0001"));
+            setClientId.opsetclientid!.callback = callback;
+            return EstablishCoreAsync(setClientId, cancellationToken);
+        }
+
+        private async Task<ulong> EstablishCoreAsync(nfs_argop4 setClientId, CancellationToken cancellationToken)
+        {
+            COMPOUND4res set = await SendAsync(cancellationToken, setClientId).ConfigureAwait(false);
             Nfs40Check.Ok(set, "SETCLIENTID");
             SETCLIENTID4resok resok = set.resarray![0].opsetclientid!.resok4!;
             ulong clientId = resok.clientid!.Value;
