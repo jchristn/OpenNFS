@@ -4417,6 +4417,9 @@ namespace OpenNFS.Protocol.V40.Compound
             };
         }
 
+        // RFC 7530 10.4 and 16.16.5: the ACE names who may access the file without an ACCESS check at the server. An empty
+        // ACE (no access, no principal) grants nothing, so the client keeps asking the server, which enforces the export's
+        // access control.
         private static nfsace4 CreateDelegationPermissionsAce()
         {
             return new nfsace4
@@ -4431,13 +4434,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 },
                 access_mask = new acemask4
                 {
-                    Value = 0xFFFFFFFFU,
+                    Value = 0U,
                 },
                 who = new utf8str_mixed
                 {
                     Value = new utf8string
                     {
-                        Value = Encoding.UTF8.GetBytes("EVERYONE@"),
+                        Value = Array.Empty<byte>(),
                     },
                 },
             };

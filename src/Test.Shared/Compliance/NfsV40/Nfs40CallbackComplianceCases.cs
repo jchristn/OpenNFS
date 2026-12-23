@@ -28,7 +28,7 @@ namespace Test.Shared.Compliance
         {
             return new List<TestCaseDescriptor>
             {
-                ServerRaw("Callback.ProbeBeforeGrant", "RFC 7530 10.2 and 16.34.4: the server probes the SETCLIENTID callback path with CB_NULL and grants a delegation only once it answered; a callback address nobody answers gets none", Names("CB_NULL", "OPEN"), None.ToArray(), ProbeBeforeGrantAsync),
+                ServerRaw("Callback.ProbeBeforeGrant", "RFC 7530 10.2, 10.4 and 16.34.4: the server probes the SETCLIENTID callback path with CB_NULL and grants a delegation only once it answered; a callback address nobody answers gets none; the permissions ACE grants nothing", Names("CB_NULL", "OPEN"), None.ToArray(), ProbeBeforeGrantAsync),
                 ServerRaw("Callback.RecallOnOpen", "RFC 7530 10.4.4, 16.16.5, 17 and 18.2: another client's conflicting OPEN is NFS4ERR_DELAY while CB_COMPOUND (minor version 0, the SETCLIENTID callback_ident) carries CB_RECALL with the delegation stateid and filehandle; after DELEGRETURN the OPEN succeeds", Names("CB_COMPOUND", "CB_RECALL", "OPEN", "DELEGRETURN"), Names("OPEN:NFS4ERR_DELAY"), RecallOnOpenAsync),
                 ServerRaw("Callback.RecallOnOperations", "RFC 7530 10.4.4 and 10.2: another client's WRITE, SETATTR, REMOVE and RENAME of a delegated file is NFS4ERR_DELAY and recalls the delegation; READ under a read delegation is not a conflict", Names("WRITE", "SETATTR", "REMOVE", "RENAME", "READ", "CB_RECALL"), Names("WRITE:NFS4ERR_DELAY", "SETATTR:NFS4ERR_DELAY", "REMOVE:NFS4ERR_DELAY", "RENAME:NFS4ERR_DELAY"), RecallOnOperationsAsync),
                 ServerRaw("Callback.CbGetattr", "RFC 7530 10.4.3 and 18.1: GETATTR of size or change by another client while a write delegation is held asks the holder with CB_GETATTR; an unmodified answer leaves the server's values, a modified one reports the holder's size and a greater change each time", Names("CB_GETATTR", "GETATTR"), None.ToArray(), CbGetattrAsync),
@@ -92,6 +92,8 @@ namespace Test.Shared.Compliance
             Nfs40Check.That(listener.NullCount > probes, "The server sent CB_NULL to the SETCLIENTID callback address.");
             Nfs40OpenedFile opened = await client.OpenAsync(string.Empty, "file.txt", "probe-owner", 0U, Nfs40Ops.AccessRead, Nfs40Ops.DenyNone, false, cancellationToken).ConfigureAwait(false);
             Nfs40Check.That(opened.OpenResult.delegation?.delegation_type == open_delegation_type4.OPEN_DELEGATE_READ, "Once CB_NULL answered, OPEN for read grants OPEN_DELEGATE_READ, got " + opened.OpenResult.delegation?.delegation_type + ".");
+            nfsace4? permissions = opened.OpenResult.delegation?.read?.permissions;
+            Nfs40Check.That(permissions?.access_mask?.Value == 0U, "The delegation's permissions ACE lets no one skip ACCESS at the server (RFC 7530 10.4).");
         }
 
         private static async Task RecallOnOpenAsync(CancellationToken cancellationToken)
