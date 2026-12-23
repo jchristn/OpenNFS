@@ -32,15 +32,8 @@ namespace Test.Shared
                     "FsxVers" + compact,
                     "xfstests fsx on a vers=" + version + " kernel mount finds no data mismatch, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsx", cancellationToken)));
-                string fsstressSkip = skipReason;
-                if (fsstressSkip.Length == 0 && version == "4.0")
-                {
-                    // Probed only when Docker is available, so a machine without Docker never builds a state manager here.
-                    fsstressSkip = HardeningNfs40OpenUpgradeProbe.SkipReason ?? string.Empty;
-                }
-
                 cases.Add(DockerCase(
-                    fsstressSkip,
+                    skipReason,
                     "FsstressVers" + compact,
                     "xfstests fsstress (4 processes) on a vers=" + version + " kernel mount completes without errors or hangs, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsstress", cancellationToken)));
@@ -61,15 +54,8 @@ namespace Test.Shared
                 "InProcessRestartVers41",
                 "A vers=4.1 kernel client keeps writing while the in-process server application is stopped and restarted with no NFSv4 state; every fsync'd generation is intact and the server holds nothing afterwards",
                 cancellationToken => HardeningStressCrashSupport.RunInProcessRestartAsync("4.1", cancellationToken)));
-            string sharedSkip = HardeningStressEnvironment.SkipReason;
-            if (sharedSkip.Length == 0)
-            {
-                // The vers=4.0 client in this case leaks opens on a server that does not upgrade an open (RFC 7530 9.11).
-                sharedSkip = HardeningNfs40OpenUpgradeProbe.SkipReason ?? string.Empty;
-            }
-
             cases.Add(DockerCase(
-                sharedSkip,
+                HardeningStressEnvironment.SkipReason,
                 "SharedFilesFourClientsMixedVersions",
                 "Four kernel clients (vers=3, 4.0, 4.1, 4.1) write their own stripes of the same files concurrently; peers only ever read whole sectors, and after a remount all four read identical, complete files",
                 HardeningStressSharedSupport.RunSharedFilesAsync));

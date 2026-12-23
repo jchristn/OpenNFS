@@ -186,7 +186,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 {
                     Value = CreateUInt32(pathInfo.Mode ?? GetModeValue(pathInfo.Kind)),
                 },
-                nlink = CreateUInt32(pathInfo.Kind == NfsPathKind.Directory ? DirectoryLinkCount : DefaultLinkCount),
+                // RFC 1813 2.5 (fattr3 nlink) and 3.3.15: the host's link count when it reports one, so LINK raises it.
+                nlink = CreateUInt32(pathInfo.LinkCount ?? (pathInfo.Kind == NfsPathKind.Directory ? DirectoryLinkCount : DefaultLinkCount)),
                 uid = new uid3
                 {
                     Value = CreateUInt32(0),

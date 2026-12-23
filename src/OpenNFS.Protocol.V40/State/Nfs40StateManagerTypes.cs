@@ -11,9 +11,13 @@ namespace OpenNFS.Protocol.V40.State
         internal Nfs40ClientRegistrationResult(
             nfsstat4 status,
             ulong clientId = 0UL,
-            byte[]? confirmationVerifier = null)
+            byte[]? confirmationVerifier = null,
+            string? clientUsingNetId = null,
+            string? clientUsingAddress = null)
         {
             Status = status;
+            ClientUsingNetId = clientUsingNetId ?? string.Empty;
+            ClientUsingAddress = clientUsingAddress ?? string.Empty;
             ClientId = clientId;
             ConfirmationVerifier = confirmationVerifier is null
                 ? Array.Empty<byte>()
@@ -21,6 +25,10 @@ namespace OpenNFS.Protocol.V40.State
         }
 
         internal ulong ClientId { get; }
+
+        internal string ClientUsingAddress { get; }
+
+        internal string ClientUsingNetId { get; }
 
         internal byte[] ConfirmationVerifier { get; }
 
@@ -255,6 +263,8 @@ namespace OpenNFS.Protocol.V40.State
 
         internal HashSet<string> DelegationStateKeys { get; }
 
+        internal bool HasState => StateKeys.Count > 0 || LockStateKeys.Count > 0 || DelegationStateKeys.Count > 0;
+
         internal string IdentityKey { get; }
 
         internal byte[] IdentityBytes { get; }
@@ -262,6 +272,10 @@ namespace OpenNFS.Protocol.V40.State
         internal bool IsConfirmed { get; set; }
 
         internal DateTimeOffset LastRenewUtc { get; set; }
+
+        internal Nfs40PendingCallbackUpdate? PendingCallbackUpdate { get; set; }
+
+        internal string Principal { get; set; } = string.Empty;
 
         internal HashSet<string> LockStateKeys { get; }
 
@@ -288,6 +302,8 @@ namespace OpenNFS.Protocol.V40.State
 
         internal ClientRecord Client { get; }
 
+        internal Nfs40SeqidReplayEntry? LastReply { get; set; }
+
         internal uint NextExpectedSequenceId { get; set; } = 1U;
 
         internal byte[] OwnerBytes { get; }
@@ -312,6 +328,8 @@ namespace OpenNFS.Protocol.V40.State
         }
 
         internal ClientRecord Client { get; }
+
+        internal Nfs40SeqidReplayEntry? LastReply { get; set; }
 
         internal uint NextExpectedSequenceId { get; set; }
 
@@ -347,6 +365,7 @@ namespace OpenNFS.Protocol.V40.State
             Owner = owner;
             ShareAccess = shareAccess;
             ShareDeny = shareDeny;
+            OpenModes = Nfs40StateManager.CreateOpenModeBit(shareAccess, shareDeny);
             RequiresConfirmation = requiresConfirmation;
             DelegationStateKeys = new HashSet<string>(StringComparer.Ordinal);
             LockStateKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -357,6 +376,11 @@ namespace OpenNFS.Protocol.V40.State
         internal string FileKey { get; set; }
 
         internal HashSet<string> LockStateKeys { get; }
+
+        /// <summary>
+        /// The share_access and share_deny pairs of the OPENs in effect on this open, one bit per pair (RFC 7530 16.19.4).
+        /// </summary>
+        internal uint OpenModes { get; set; }
 
         internal OpenOwnerRecord Owner { get; }
 

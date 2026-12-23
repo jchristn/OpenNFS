@@ -67,8 +67,19 @@ namespace OpenNFS.Server.Internal.V41
 
         internal async Task<NfsPathInfo> LookupPathAsync(string directorySourcePath, string entryName, CancellationToken cancellationToken)
         {
-            NfsLookupPathResponse response = await _Server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                new NfsLookupPathRequest(directorySourcePath, entryName, cancellationToken, Caller)).ConfigureAwait(false);
+            NfsLookupPathResponse response;
+            try
+            {
+                response = await _Server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                    new NfsLookupPathRequest(directorySourcePath, entryName, cancellationToken, Caller)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // A directory the host may not search (mode 000) is reported as a missing entry, as before the host
+                // distinguished the two.
+                return new NfsPathInfo(NfsSourcePath.Combine(directorySourcePath, entryName), NfsPathKind.Missing);
+            }
+
             return response.PathInfo;
         }
 
@@ -127,6 +138,29 @@ namespace OpenNFS.Server.Internal.V41
         {
             return _Server.Settings.InstrumentedFileSystem.CreateSymbolicLinkAsync(
                 new NfsCreateSymbolicLinkRequest(parentDirectorySourcePath, entryName, targetPath, failIfExists: true, cancellationToken, Caller));
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the host creates named pipes, sockets and devices (INfsSpecialFiles).
+        /// </summary>
+        internal bool HasSpecialFiles => _Server.Settings.SpecialFiles is not null;
+
+        internal Task<NfsCreatePathResponse> CreateSpecialFileAsync(
+            string parentDirectorySourcePath,
+            string entryName,
+            NfsSpecialFileKind specialFileKind,
+            uint deviceMajor,
+            uint deviceMinor,
+            CancellationToken cancellationToken)
+        {
+            INfsSpecialFiles? specialFiles = _Server.Settings.SpecialFiles;
+            if (specialFiles is null)
+            {
+                throw new NotSupportedException("The host does not create special files.");
+            }
+
+            return specialFiles.CreateSpecialFileAsync(
+                new NfsCreateSpecialFileRequest(parentDirectorySourcePath, entryName, specialFileKind, deviceMajor, deviceMinor, cancellationToken));
         }
 
         internal Task<NfsCreateHardLinkResponse> CreateHardLinkAsync(

@@ -113,6 +113,13 @@ namespace OpenNFS.Server.Internal.Telemetry
             ArgumentNullException.ThrowIfNull(request);
             string removed = NfsSourcePath.Combine(request.ParentDirectorySourcePath, request.EntryName);
             string? retainedPath = null;
+
+            // The check for open state and the removal must not interleave with an OPEN of the same name on another
+            // connection, or the OPEN could get state on a file that is then removed without being kept.
+            using NfsSourcePathLock names = _RemovedFiles is null
+                ? NfsSourcePathLock.None
+                : await _RemovedFiles.LockNamesAsync(new string?[] { removed }, request.CancellationToken).ConfigureAwait(false);
+            names.EnterFlow();
             if (_RemovedFiles is not null && request.PathKind == NfsPathKind.File)
             {
                 // RFC 7530 section 16.16, RFC 8881 section 18.25: a file a client holds open continues to exist until its
@@ -149,6 +156,10 @@ namespace OpenNFS.Server.Internal.Telemetry
             string source = NfsSourcePath.Combine(request.SourceParentDirectorySourcePath, request.SourceEntryName);
             string destination = NfsSourcePath.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
             string? retainedPath = null;
+            using NfsSourcePathLock names = _RemovedFiles is null
+                ? NfsSourcePathLock.None
+                : await _RemovedFiles.LockNamesAsync(new string?[] { source, destination }, request.CancellationToken).ConfigureAwait(false);
+            names.EnterFlow();
             if (_RemovedFiles is not null
                 && request.ReplaceExistingDestination
                 && request.SourcePathKind != NfsPathKind.Directory

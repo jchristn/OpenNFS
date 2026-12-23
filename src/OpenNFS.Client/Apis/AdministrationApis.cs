@@ -35,13 +35,13 @@ namespace OpenNFS.Client.Apis
         }
 
         /// <summary>
-        /// Prepares a MOUNT v3 <c>NULL</c> plan for connectivity checks.
+        /// Prepares a MOUNT v3 <c>NULL</c> plan for connectivity checks, addressed to the MOUNT endpoint (the primary endpoint when no separate MOUNT endpoint is configured).
         /// </summary>
         /// <param name="cancellationToken">Cancellation token for the planning operation.</param>
         /// <returns>The validated raw procedure plan.</returns>
         public Task<OpenNfsV3ProcedurePlan> PreparePingMountV3Async(CancellationToken cancellationToken)
         {
-            return _client.PrepareV3ProcedureAsync(CreateNullRequest(
+            return _client.PrepareMountV3ProcedureAsync(CreateNullRequest(
                 OpenNfsV3RpcConstants.MountNullProcedure,
                 OpenNfsV3RpcConstants.MountProgram,
                 OpenNfsV3RpcConstants.MountVersion),
@@ -81,13 +81,13 @@ namespace OpenNFS.Client.Apis
         }
 
         /// <summary>
-        /// Executes a MOUNT v3 <c>NULL</c> request for connectivity validation.
+        /// Executes a MOUNT v3 <c>NULL</c> request for connectivity validation on the MOUNT endpoint (the primary endpoint when no separate MOUNT endpoint is configured).
         /// </summary>
         /// <param name="cancellationToken">Cancellation token for the execution operation.</param>
         /// <returns>A task that completes when the reply has been validated.</returns>
         public Task PingMountV3Async(CancellationToken cancellationToken)
         {
-            return _client.ExecuteV3ProcedureAsync(
+            return _client.ExecuteMountV3ProcedureAsync(
                 CreateNullRequest(
                     OpenNfsV3RpcConstants.MountNullProcedure,
                     OpenNfsV3RpcConstants.MountProgram,

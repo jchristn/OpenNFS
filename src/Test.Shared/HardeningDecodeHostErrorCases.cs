@@ -135,7 +135,9 @@ namespace Test.Shared
                 Nfs4OpReadDir,
                 "NFSv4.0 READDIR asking for every attribute",
                 cancellationToken).ConfigureAwait(false);
-            ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp);
+            // Every bit includes time_access_set and time_modify_set, which are write-only: RFC 7530 5.5 and 16.24.4 make
+            // asking for them NFS4ERR_INVAL.
+            ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp, Nfs4ErrInval);
         }
 
         internal static async Task HostPermissionErrorsAreAccesAsync(CancellationToken cancellationToken)
@@ -160,7 +162,13 @@ namespace Test.Shared
                 read.WriteVariableOpaque(harness.FileHandle);
                 read.WriteUInt64(0UL);
                 read.WriteUInt32(16U);
-                int readStatus = await CallNfs3Async(harness, 6U, read.ToArray(), "NFSv3 READ of an unreadable file", cancellationToken).ConfigureAwait(false);
+                // AUTH_NONE: an AUTH_SYS uid 0 caller is the owner the server reports and gets the RFC 1813 4.4 owner override.
+                RpcMessageEnvelope readReply = await HardeningDecodeHarness.CallAsync(
+                    token => harness.NfsV3(harness.CreateCall(NfsProgram, 3U, 6U, read.ToArray(), RpcAuthenticationCodec.CreateNone()), token),
+                    "NFSv3 READ of an unreadable file",
+                    cancellationToken).ConfigureAwait(false);
+                HardeningDecodeProgramCases.ExpectAccept(readReply, accept_stat.SUCCESS, "NFSv3 READ of an unreadable file");
+                int readStatus = new XdrReader(readReply.ProcedurePayload).ReadInt32();
                 ExpectStatus(readStatus, "NFSv3 READ of an unreadable file", Nfs3ErrAcces);
 
                 // RMDIR of a directory the server cannot list to see whether it is empty (RFC 1813 Section 3.3.13).

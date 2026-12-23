@@ -132,6 +132,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,
@@ -275,6 +276,7 @@ namespace Test.Shared
                                         0U,
                                         new[]
                                         {
+                                            CreatePutFileHandleArgop(notesHandle),
                                             new nfs_argop4
                                             {
                                                 argop = nfs_opnum4.OP_CLOSE,

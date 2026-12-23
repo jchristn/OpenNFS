@@ -119,12 +119,23 @@ namespace OpenNFS.Protocol.V40.Compound
             int[] supportedAttributeIds = CreateSupportedAttributeIds(
                 server.Capabilities.IdMapper is not null,
                 server.Capabilities.Acls is not null);
-            List<int> requestedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
-            for (int index = 0; index < requestedAttributeIds.Count; index++)
+            if (RequestsWriteOnlyAttribute(requestedAttributes))
             {
-                if (!IsSupportedAttribute(requestedAttributeIds[index], supportedAttributeIds))
+                // RFC 7530 5.5 and 16.7.4: asking for a write-only attribute is NFS4ERR_INVAL.
+                return new TryCreateAttributesResult(null, nfsstat4.NFS4ERR_INVAL);
+            }
+
+            List<int> requestedAttributeIds = new List<int>();
+            List<int> askedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
+            for (int index = 0; index < askedAttributeIds.Count; index++)
+            {
+                int attributeId = askedAttributeIds[index];
+
+                // RFC 7530 16.7.4 (and 16.24.4 for READDIR): an attribute the server does not support is left out of
+                // the reply and its bit stays clear in the result bitmap; it is not an error.
+                if (IsSupportedAttribute(attributeId, supportedAttributeIds))
                 {
-                    return new TryCreateAttributesResult(null, nfsstat4.NFS4ERR_ATTRNOTSUPP);
+                    requestedAttributeIds.Add(attributeId);
                 }
             }
 
@@ -193,6 +204,21 @@ namespace OpenNFS.Protocol.V40.Compound
                     },
                 },
                 nfsstat4.NFS4_OK);
+        }
+
+        internal static bool RequestsWriteOnlyAttribute(bitmap4? requestedAttributes)
+        {
+            List<int> requestedAttributeIds = GetRequestedAttributeIds(requestedAttributes);
+            for (int index = 0; index < requestedAttributeIds.Count; index++)
+            {
+                if (requestedAttributeIds[index] == (int)Nfs40Constants.FATTR4_TIME_ACCESS_SET
+                    || requestedAttributeIds[index] == (int)Nfs40Constants.FATTR4_TIME_MODIFY_SET)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal static bool TryValidateAttributePayload(
@@ -388,7 +414,9 @@ namespace OpenNFS.Protocol.V40.Compound
                             break;
 
                         default:
-                            errorStatus = nfsstat4.NFS4ERR_ATTRNOTSUPP;
+                            // RFC 7530 16.32.4 (and 16.4.4, 16.16.4 for createattrs): setting a read-only attribute
+                            // is NFS4ERR_INVAL; an attribute the server does not support is NFS4ERR_ATTRNOTSUPP.
+                            errorStatus = IsReadOnlyAttribute(attributeId) ? nfsstat4.NFS4ERR_INVAL : nfsstat4.NFS4ERR_ATTRNOTSUPP;
                             return false;
                     }
                 }
@@ -436,6 +464,31 @@ namespace OpenNFS.Protocol.V40.Compound
                 update = null;
                 return false;
             }
+        }
+
+        private static bool IsReadOnlyAttribute(int attributeId)
+        {
+            // RFC 7530 5.6 and 5.7: the NFSv4.0 attributes 0 to 55 are read-only except size, acl, archive, hidden,
+            // mimetype, mode, owner, owner_group, system, time_access_set, time_backup, time_create and
+            // time_modify_set.
+            if (attributeId < 0 || attributeId > (int)Nfs40Constants.FATTR4_MOUNTED_ON_FILEID)
+            {
+                return false;
+            }
+
+            return attributeId != (int)Nfs40Constants.FATTR4_SIZE
+                && attributeId != (int)Nfs40Constants.FATTR4_ACL
+                && attributeId != (int)Nfs40Constants.FATTR4_ARCHIVE
+                && attributeId != (int)Nfs40Constants.FATTR4_HIDDEN
+                && attributeId != (int)Nfs40Constants.FATTR4_MIMETYPE
+                && attributeId != (int)Nfs40Constants.FATTR4_MODE
+                && attributeId != (int)Nfs40Constants.FATTR4_OWNER
+                && attributeId != (int)Nfs40Constants.FATTR4_OWNER_GROUP
+                && attributeId != (int)Nfs40Constants.FATTR4_SYSTEM
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_ACCESS_SET
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_BACKUP
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_CREATE
+                && attributeId != (int)Nfs40Constants.FATTR4_TIME_MODIFY_SET;
         }
 
         private static DateTimeOffset ReadSetTime(settime4? value)
@@ -670,9 +723,21 @@ namespace OpenNFS.Protocol.V40.Compound
             return false;
         }
 
-        private static nfs_ftype4 MapPathKind(NfsPathKind pathKind)
+        private static nfs_ftype4 MapPathKind(NfsPathInfo pathInfo)
         {
-            return pathKind switch
+            if (pathInfo.Kind == NfsPathKind.Other && pathInfo.SpecialFileKind.HasValue)
+            {
+                // RFC 7530 5.8.1.2: the type attribute of a named pipe, a socket or a device.
+                return pathInfo.SpecialFileKind.Value switch
+                {
+                    NfsSpecialFileKind.Fifo => nfs_ftype4.NF4FIFO,
+                    NfsSpecialFileKind.Socket => nfs_ftype4.NF4SOCK,
+                    NfsSpecialFileKind.CharacterDevice => nfs_ftype4.NF4CHR,
+                    _ => nfs_ftype4.NF4BLK,
+                };
+            }
+
+            return pathInfo.Kind switch
             {
                 NfsPathKind.Directory => nfs_ftype4.NF4DIR,
                 NfsPathKind.File => nfs_ftype4.NF4REG,
@@ -889,7 +954,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_TYPE:
                     new fattr4_type
                     {
-                        Value = MapPathKind(resolvedHandle.PathInfo.Kind),
+                        Value = MapPathKind(resolvedHandle.PathInfo),
                     }.WriteTo(writer);
                     break;
 
@@ -1089,7 +1154,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_NUMLINKS:
                     new fattr4_numlinks
                     {
-                        Value = checked((uint)CreateLinkCount(resolvedHandle.PathInfo.Kind)),
+                        // RFC 7530 5.8.2.21: the host's link count when it reports one (st_nlink).
+                        Value = resolvedHandle.PathInfo.LinkCount ?? checked((uint)CreateLinkCount(resolvedHandle.PathInfo.Kind)),
                     }.WriteTo(writer);
                     break;
 

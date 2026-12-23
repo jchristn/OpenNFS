@@ -1,6 +1,8 @@
 namespace OpenNFS.Client.Internal
 {
     using System;
+    using System.Buffers;
+    using System.Buffers.Binary;
     using System.Net.Security;
     using System.Threading;
     using System.Threading.Tasks;
@@ -16,6 +18,7 @@ namespace OpenNFS.Client.Internal
     internal sealed class OpenNfsRpcSecGssExecutionSupport
     {
         private const int MaximumTokenExchangeRounds = 8;
+        private const uint NullProcedure = 0;
         private readonly Func<uint> _getNextXid;
         private readonly IOpenNfsRpcExecutor _rpcExecutor;
         private readonly OpenNfsClientSettings _settings;
@@ -100,6 +103,7 @@ namespace OpenNFS.Client.Internal
         {
             OpenNfsRpcSecGssOptions options = RequireRpcSecGssOptions();
             EnsureSupportedService(options);
+            EnsureIntegrityChecksAvailable(operationName);
 
             using NegotiateAuthentication clientAuthentication = CreateClientAuthentication(options);
             ReadOnlyMemory<byte> contextHandle = await EstablishContextAsync(
@@ -113,29 +117,43 @@ namespace OpenNFS.Client.Internal
                 procedureNumber,
                 cancellationToken).ConfigureAwait(false);
 
-            RpcSecGssCredentialBody credentialBody = new RpcSecGssCredentialBody(
-                version: RpcSecGssProtocolConstants.Version,
-                procedure: RpcSecGssProcedure.Data,
-                sequenceNumber: 1,
-                service: RpcSecGssService.None,
-                contextHandle: contextHandle);
-
-            opaque_auth credential = RpcSecGssCredentialCodec.Write(credentialBody);
-            opaque_auth verifier = RpcSecGssVerifierCodec.WriteCallVerifier(ReadOnlySpan<byte>.Empty);
-
-            RpcMessageEnvelope replyEnvelope = await SendCallAsync(
-                operationName,
-                programBinding,
-                transportPolicy,
-                candidateEndpoints,
-                programNumber,
-                versionNumber,
-                procedureNumber,
-                credential,
-                verifier,
-                procedurePayload,
-                idempotency,
-                cancellationToken).ConfigureAwait(false);
+            // RFC 2203 Section 5.3.1: DATA carries the service, the context handle, a sequence number and a verifier
+            // holding the MIC of the header through the credential; Section 5.3.3.2: the reply verifier is the MIC of
+            // that sequence number. Section 5.4: the context is destroyed when the client is done with it.
+            const uint DataSequenceNumber = 1;
+            RpcMessageEnvelope replyEnvelope;
+            try
+            {
+                replyEnvelope = await SendCallAsync(
+                    operationName,
+                    programBinding,
+                    transportPolicy,
+                    candidateEndpoints,
+                    programNumber,
+                    versionNumber,
+                    procedureNumber,
+                    CreateCredential(RpcSecGssProcedure.Data, DataSequenceNumber, contextHandle),
+                    null,
+                    procedurePayload,
+                    idempotency,
+                    cancellationToken,
+                    clientAuthentication).ConfigureAwait(false);
+                VerifyDataReplyVerifier(clientAuthentication, replyEnvelope, DataSequenceNumber, operationName);
+            }
+            finally
+            {
+                await DestroyContextAsync(
+                    clientAuthentication,
+                    operationName,
+                    programBinding,
+                    transportPolicy,
+                    candidateEndpoints,
+                    programNumber,
+                    versionNumber,
+                    contextHandle,
+                    DataSequenceNumber + 1,
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             return RpcMessageCodec.Encode(replyEnvelope);
         }
@@ -154,6 +172,8 @@ namespace OpenNFS.Client.Internal
             byte[]? inboundToken = null;
             ReadOnlyMemory<byte> contextHandle = ReadOnlyMemory<byte>.Empty;
             bool clientCompleted = false;
+            uint? completedWindow = null;
+            opaque_auth? completedVerifier = null;
 
             for (int round = 0; round < MaximumTokenExchangeRounds; round++)
             {
@@ -174,8 +194,9 @@ namespace OpenNFS.Client.Internal
 
                 if (outboundToken is null || outboundToken.Length < 1)
                 {
-                    if (clientCompleted && !contextHandle.IsEmpty)
+                    if (clientCompleted && !contextHandle.IsEmpty && completedWindow.HasValue)
                     {
+                        VerifyWindowVerifier(clientAuthentication, completedVerifier, completedWindow.Value, operationName);
                         return contextHandle;
                     }
 
@@ -191,6 +212,7 @@ namespace OpenNFS.Client.Internal
                     service: RpcSecGssService.None,
                     contextHandle: contextHandle);
 
+                // RFC 2203 Section 5.2.2: creation requests use NULLPROC and the NULL verifier.
                 RpcMessageEnvelope replyEnvelope = await SendCallAsync(
                     operationName + " RPCSEC_GSS INIT",
                     programBinding,
@@ -198,7 +220,7 @@ namespace OpenNFS.Client.Internal
                     candidateEndpoints,
                     programNumber,
                     versionNumber,
-                    procedureNumber,
+                    NullProcedure,
                     RpcSecGssCredentialCodec.Write(credentialBody),
                     RpcAuthenticationCodec.CreateNone(),
                     RpcSecGssInitArgumentsCodec.Write(new RpcSecGssInitArguments(outboundToken)),
@@ -213,12 +235,17 @@ namespace OpenNFS.Client.Internal
                 contextHandle = initResult.ContextHandle;
                 inboundToken = initResult.Token.IsEmpty ? null : initResult.Token.ToArray();
 
+
                 if (initResult.MajorStatus == RpcSecGssMajorStatus.Complete)
                 {
+                    completedWindow = initResult.SequenceWindow;
+                    completedVerifier = replyEnvelope.Header.body?.rbody?.areply?.verf;
                     if (!clientCompleted)
                     {
                         continue;
                     }
+
+                    VerifyWindowVerifier(clientAuthentication, completedVerifier, completedWindow.Value, operationName);
 
                     if (contextHandle.IsEmpty)
                     {
@@ -254,10 +281,11 @@ namespace OpenNFS.Client.Internal
             uint versionNumber,
             uint procedureNumber,
             opaque_auth credential,
-            opaque_auth verifier,
+            opaque_auth? verifier,
             ReadOnlyMemory<byte> procedurePayload,
             OpenNfsTransportPipelineIdempotency idempotency,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NegotiateAuthentication? headerSigner = null)
         {
             uint xid = _getNextXid();
             RpcMessageEnvelope callEnvelope = RpcMessageFactory.CreateCall(
@@ -266,8 +294,22 @@ namespace OpenNFS.Client.Internal
                 version: versionNumber,
                 procedure: procedureNumber,
                 credential: credential,
-                verifier: verifier,
+                verifier: verifier ?? RpcAuthenticationCodec.CreateNone(),
                 procedurePayload: procedurePayload);
+            if (headerSigner is not null)
+            {
+                // RFC 2203 Section 5.3.1: the verifier is the MIC of the header from xid through the credential.
+                byte[] encoded = RpcMessageCodec.Encode(callEnvelope);
+                int headerLength = 32 + (((credential.body?.Length ?? 0) + 3) & ~3);
+                callEnvelope = RpcMessageFactory.CreateCall(
+                    xid: xid,
+                    program: programNumber,
+                    version: versionNumber,
+                    procedure: procedureNumber,
+                    credential: credential,
+                    verifier: RpcSecGssVerifierCodec.WriteCallVerifier(ComputeMic(headerSigner, encoded.AsSpan(0, headerLength))),
+                    procedurePayload: procedurePayload);
+            }
             OpenNfsRpcExecutionRequest executionRequest = new OpenNfsRpcExecutionRequest(
                 operationName,
                 programBinding,
@@ -286,6 +328,131 @@ namespace OpenNFS.Client.Internal
                 (attempt, token) => _rpcExecutor.ExecuteAsync(executionRequest, attempt, token),
                 (attempt, replyEnvelope) => OpenNfsRpcReplyDecoder.ValidateReplyEnvelope(replyEnvelope, xid, operationName),
                 cancellationToken).ConfigureAwait(false);
+        }
+
+        private static opaque_auth CreateCredential(RpcSecGssProcedure procedure, uint sequenceNumber, ReadOnlyMemory<byte> contextHandle)
+        {
+            return RpcSecGssCredentialCodec.Write(new RpcSecGssCredentialBody(
+                version: RpcSecGssProtocolConstants.Version,
+                procedure: procedure,
+                sequenceNumber: sequenceNumber,
+                service: RpcSecGssService.None,
+                contextHandle: contextHandle));
+        }
+
+        private static void VerifyWindowVerifier(NegotiateAuthentication clientAuthentication, opaque_auth? verifier, uint window, string operationName)
+        {
+            // RFC 2203 Section 5.2.3.1: a GSS_S_COMPLETE reply carries the MIC of seq_window.
+            if (!VerifyMic(clientAuthentication, EncodeUInt32(window), verifier))
+            {
+                throw CreateAuthenticationException(
+                    operationName,
+                    "The RPCSEC_GSS context creation reply verifier is not the MIC of seq_window (RFC 2203 Section 5.2.3.1).");
+            }
+        }
+
+        private static void VerifyDataReplyVerifier(NegotiateAuthentication clientAuthentication, RpcMessageEnvelope reply, uint sequenceNumber, string operationName)
+        {
+            reply_body? body = reply.Header.body?.rbody;
+            if (body?.stat != reply_stat.MSG_ACCEPTED)
+            {
+                return;
+            }
+
+            // RFC 2203 Section 5.3.3.2: an accepted data reply carries the MIC of the request's sequence number.
+            if (!VerifyMic(clientAuthentication, EncodeUInt32(sequenceNumber), body.areply?.verf))
+            {
+                throw CreateAuthenticationException(
+                    operationName,
+                    "The RPCSEC_GSS reply verifier is not the MIC of the request sequence number (RFC 2203 Section 5.3.3.2).");
+            }
+        }
+
+        private static bool VerifyMic(NegotiateAuthentication clientAuthentication, byte[] message, opaque_auth? verifier)
+        {
+            if (verifier?.flavor != auth_flavor.RPCSEC_GSS || verifier.body is null || verifier.body.Length == 0)
+            {
+                return false;
+            }
+
+#if NET10_0_OR_GREATER
+            return clientAuthentication.VerifyIntegrityCheck(message, verifier.body);
+#else
+            _ = clientAuthentication;
+            _ = message;
+            return false;
+#endif
+        }
+
+        private static byte[] ComputeMic(NegotiateAuthentication clientAuthentication, ReadOnlySpan<byte> message)
+        {
+#if NET10_0_OR_GREATER
+            ArrayBufferWriter<byte> writer = new ArrayBufferWriter<byte>();
+            clientAuthentication.ComputeIntegrityCheck(message, writer);
+            return writer.WrittenSpan.ToArray();
+#else
+            _ = clientAuthentication;
+            _ = message.Length;
+            throw new PlatformNotSupportedException("GSS_GetMIC is not exposed by .NET 8 NegotiateAuthentication.");
+#endif
+        }
+
+        private static byte[] EncodeUInt32(uint value)
+        {
+            byte[] bytes = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+            return bytes;
+        }
+
+        private static void EnsureIntegrityChecksAvailable(string operationName)
+        {
+#if NET10_0_OR_GREATER
+            _ = operationName;
+#else
+            // RFC 2203 Sections 5.3.1 and 5.3.3.2: every data request and reply carries a MIC, which .NET 8
+            // NegotiateAuthentication cannot compute or verify.
+            throw new OpenNfsClientProtocolException(
+                "RPCSEC_GSS needs GSS_GetMIC and GSS_VerifyMIC for the call and reply verifiers (RFC 2203 Sections 5.3.1 and 5.3.3.2), which .NET 8 NegotiateAuthentication does not expose. Use the net10.0 build of OpenNFS.Client.",
+                contextName: operationName,
+                category: OpenNfsErrorCategory.Unsupported,
+                isRetryable: false,
+                innerException: null);
+#endif
+        }
+
+        private async Task DestroyContextAsync(
+            NegotiateAuthentication clientAuthentication,
+            string operationName,
+            RpcProgramBinding programBinding,
+            OpenNfsClientTransportPolicy transportPolicy,
+            System.Collections.Generic.IReadOnlyList<OpenNfsEndpoint> candidateEndpoints,
+            uint programNumber,
+            uint versionNumber,
+            ReadOnlyMemory<byte> contextHandle,
+            uint sequenceNumber,
+            CancellationToken cancellationToken)
+        {
+            // RFC 2203 Section 5.4: DESTROY is a NULLPROC data-style request; when it fails the client needs no special action.
+            try
+            {
+                await SendCallAsync(
+                    operationName + " RPCSEC_GSS DESTROY",
+                    programBinding,
+                    transportPolicy,
+                    candidateEndpoints,
+                    programNumber,
+                    versionNumber,
+                    NullProcedure,
+                    CreateCredential(RpcSecGssProcedure.Destroy, sequenceNumber, contextHandle),
+                    null,
+                    ReadOnlyMemory<byte>.Empty,
+                    OpenNfsTransportPipelineIdempotency.NonIdempotent,
+                    cancellationToken,
+                    clientAuthentication).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+            }
         }
 
         private static NegotiateAuthentication CreateClientAuthentication(OpenNfsRpcSecGssOptions options)

@@ -104,8 +104,16 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             ArgumentNullException.ThrowIfNull(result);
 
+            // RFC 7530 16.24.4: maxcount bounds the READDIR4resok structure, so the nfsstat4 in front of it is
+            // not counted (an empty directory needs 16 bytes: the verifier, the end of the entry list and eof).
             XdrWriter writer = new XdrWriter();
-            result.WriteTo(writer);
+            if (result.resok4 is null)
+            {
+                result.WriteTo(writer);
+                return writer.ToArray().Length;
+            }
+
+            result.resok4.WriteTo(writer);
             return writer.ToArray().Length;
         }
 

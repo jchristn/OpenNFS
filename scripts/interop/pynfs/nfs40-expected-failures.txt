@@ -1,0 +1,27 @@
+# pynfs nfs4.0/testserver.py --minorversion=0 all noCOMP6 tests that are expected to fail against the OpenNFS
+# NFSv4.0 listener (LocalNfsFileSystem over a temporary directory, run by an unprivileged host user).
+#
+# Same format as nfs41-expected-failures.txt. A failure not listed here fails the run, and so does a listed test that
+# passes. Compared by Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs. COMP6 is not selected: it grows a COMPOUND until
+# the server answers NFS4ERR_RESOURCE, which this listener never does, so the run never ends.
+# Every entry names the RFC 7530 text that permits our behaviour, or says plainly that it is an open gap.
+
+# Host limitation: an unprivileged host cannot mknod block or character devices, so CREATE of NF4BLK and NF4CHR is
+# NFS4ERR_BADTYPE, "an attempt to create an object of a type not supported by the server" (RFC 7530 13.1.4.1, 16.4.5).
+# pynfs then has no such object in its tree to look up.
+LOOKBLK  # no block device in the tree: CREATE of NF4BLK is NFS4ERR_BADTYPE on this host (RFC 7530 13.1.4.1, 16.4.5)
+LOOKCHAR # no character device in the tree: CREATE of NF4CHR is NFS4ERR_BADTYPE on this host (RFC 7530 13.1.4.1, 16.4.5)
+
+# owner and owner_group are RECOMMENDED attributes (RFC 7530 5.7); without an INfsIdMapper the server does not support
+# them, so SETATTR of them is NFS4ERR_ATTRNOTSUPP (13.1.11.1, 16.32.5), not the INVAL or OK pynfs expects.
+SATT16   # owner unsupported without INfsIdMapper: SETATTR of it is NFS4ERR_ATTRNOTSUPP (RFC 7530 5.7, 13.1.11.1, 16.32.5)
+SATT17   # owner_group unsupported without INfsIdMapper: SETATTR of it is NFS4ERR_ATTRNOTSUPP (RFC 7530 5.7, 13.1.11.1, 16.32.5)
+SATT18   # owner unsupported without INfsIdMapper: SETATTR of it is NFS4ERR_ATTRNOTSUPP (RFC 7530 5.7, 13.1.11.1, 16.32.5)
+
+# pynfs disagrees with the RFC.
+LOCK24   # RFC 7530 16.10.5: LOCK with new_lock_owner TRUE for a lock-owner that already has lock state for the open file "the server rejects ... with the error NFS4ERR_BAD_SEQID"; pynfs expects NFS4_OK
+
+# OPEN GAP, not permitted behaviour: the server makes no AUTH_SYS mode-bit permission check against the caller (no
+# owner uid/gid in NfsPathInfo), so another principal is not refused with NFS4ERR_ACCESS (RFC 7530 16.16.5, 16.36.5).
+OPEN20   # open gap: OPEN of a mode 0700 file by another principal is not NFS4ERR_ACCESS (no AUTH_SYS permission model, RFC 7530 16.16.5)
+WRT19    # open gap: WRITE by another principal to a mode 0600 file is not NFS4ERR_ACCESS or NFS4ERR_PERM (no AUTH_SYS permission model, RFC 7530 16.36.5)

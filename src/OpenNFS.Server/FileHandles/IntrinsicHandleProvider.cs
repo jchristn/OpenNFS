@@ -345,7 +345,9 @@ namespace OpenNFS.Server.FileHandles
                 || handleBytes.Length > InlineHandleLimitBytes
                 || !handleBytes.Slice(0, _PrefixBytes.Length).SequenceEqual(_PrefixBytes))
             {
-                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
+                // Bytes of a length or prefix this provider never writes fail its consistency checks: malformed, not stale
+                // (RFC 7530 4.2.3, RFC 8881 15.1.2.1 NFS4ERR_BADHANDLE).
+                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false) { IsMalformed = true }));
             }
 
             ReadOnlySpan<byte> payloadBytes = handleBytes.Slice(0, handleBytes.Length - AuthenticatorLengthBytes);
@@ -362,7 +364,8 @@ namespace OpenNFS.Server.FileHandles
 
             if (components.Length != 5 || !string.Equals(components[0], Prefix, StringComparison.Ordinal))
             {
-                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
+                // Not a path handle or a digest handle of this provider: malformed, not stale.
+                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false) { IsMalformed = true }));
             }
 
             // The bytes come from the client: a handle whose fields could not have been written by CreateAsync (an empty or

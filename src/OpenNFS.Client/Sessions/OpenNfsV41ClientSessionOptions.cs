@@ -141,5 +141,17 @@ namespace OpenNFS.Client.Sessions
         /// Default value: null (cleartext).
         /// </summary>
         public RpcTlsClientOptions? Tls { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether <see cref="OpenNfsV41ClientSession.EstablishAsync"/> sends a global
+        /// <c>RECLAIM_COMPLETE</c> (rca_one_fs FALSE) right after <c>CREATE_SESSION</c>. RFC 8881 Section 18.51.3
+        /// requires a client to send it before any non-reclaim locking operation; a compliant server answers OPEN,
+        /// LOCK and other state-creating operations with <c>NFS4ERR_GRACE</c> until it has. A client that has no
+        /// state to reclaim enables this; one that reclaims calls
+        /// <see cref="OpenNfsV41ClientSession.ReclaimCompleteAsync"/> after reclaiming. An
+        /// <c>NFS4ERR_COMPLETE_ALREADY</c> answer is treated as success.
+        /// Default value: false (the earlier behavior).
+        /// </summary>
+        public bool ReclaimCompleteOnEstablish { get; set; }
     }
 }

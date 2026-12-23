@@ -33,5 +33,12 @@ namespace OpenNFS.Server
         /// Gets the resolved target when <see cref="Found"/> is true; otherwise null.
         /// </summary>
         public NfsFileHandleTarget? Target { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the filehandle bytes do not have the format of any handle the provider issues,
+        /// so the handle is malformed rather than stale (RFC 7530 4.2.3 and RFC 8881 4.2.3: NFS4ERR_BADHANDLE instead of
+        /// NFS4ERR_STALE). Only meaningful when <see cref="Found"/> is false.
+        /// </summary>
+        public bool IsMalformed { get; init; }
     }
 }

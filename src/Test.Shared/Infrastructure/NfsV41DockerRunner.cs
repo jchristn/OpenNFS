@@ -85,13 +85,13 @@ namespace Test.Shared.Infrastructure
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
-            return RunPynfsAsync(target, testSelection, timeout, 1U, "onfs-v41-pynfs-", cancellationToken);
+            return RunPynfsAsync(target, "nfs4.1", 1, "onfs-v41-pynfs-", testSelection, timeout, cancellationToken);
         }
 
         /// <summary>
         /// Runs pynfs nfs4.1/testserver.py with the given --minorversion in a container whose name starts with the given prefix.
         /// </summary>
-        internal static async Task<NfsV41PynfsRunResult> RunPynfsAsync(
+        internal static Task<NfsV41PynfsRunResult> RunPynfsAsync(
             NfsV41DockerTarget target,
             IReadOnlyList<string> testSelection,
             TimeSpan timeout,
@@ -99,15 +99,33 @@ namespace Test.Shared.Infrastructure
             string containerNamePrefix,
             CancellationToken cancellationToken)
         {
+            return RunPynfsAsync(target, "nfs4.1", (int)minorVersion, containerNamePrefix, testSelection, timeout, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs a pynfs test server suite: <paramref name="suiteDirectory"/> is <c>nfs4.0</c> or <c>nfs4.1</c>, and
+        /// <paramref name="minorVersion"/> the <c>--minorversion</c> passed to it. The container is named with
+        /// <paramref name="containerPrefix"/> and removed afterwards.
+        /// </summary>
+        internal static async Task<NfsV41PynfsRunResult> RunPynfsAsync(
+            NfsV41DockerTarget target,
+            string suiteDirectory,
+            int minorVersion,
+            string containerPrefix,
+            IReadOnlyList<string> testSelection,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+        {
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(testSelection);
-            ArgumentException.ThrowIfNullOrWhiteSpace(containerNamePrefix);
+            ArgumentException.ThrowIfNullOrWhiteSpace(suiteDirectory);
+            ArgumentException.ThrowIfNullOrWhiteSpace(containerPrefix);
             await NfsV41DockerImages.EnsurePynfsAsync(cancellationToken).ConfigureAwait(false);
 
-            string containerName = containerNamePrefix + Guid.NewGuid().ToString("N");
+            string containerName = containerPrefix + Guid.NewGuid().ToString("N");
             List<string> words = new List<string>
             {
-                "cd", "nfs4.1", "&&", "python3", "testserver.py",
+                "cd", suiteDirectory, "&&", "python3", "testserver.py",
                 QuoteShell(target.ToPynfsUrl()),
                 "--maketree",
                 "--minorversion=" + minorVersion.ToString(CultureInfo.InvariantCulture),

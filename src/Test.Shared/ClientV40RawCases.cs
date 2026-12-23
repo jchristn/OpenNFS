@@ -327,12 +327,12 @@
                                     COMPOUND4res decodedReleaseLockOwnerReply = OpenNfsV40ReplyDecoder.ReadCompoundResult(
                                         releaseLockOwnerReply.EncodedReply,
                                         "Raw NFSv4.0 COMPOUND");
-                                    if (decodedReleaseLockOwnerReply.status != nfsstat4.NFS4ERR_NOTSUPP
+                                    if (decodedReleaseLockOwnerReply.status != nfsstat4.NFS4ERR_STALE_CLIENTID
                                         || decodedReleaseLockOwnerReply.resarray is null
                                         || decodedReleaseLockOwnerReply.resarray.Length != 1
-                                        || decodedReleaseLockOwnerReply.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_NOTSUPP)
+                                        || decodedReleaseLockOwnerReply.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_STALE_CLIENTID)
                                     {
-                                        throw new InvalidOperationException("Expected the raw NFSv4.0 client surface to preserve RELEASE_LOCKOWNER capability-gated NOTSUPP results.");
+                                        throw new InvalidOperationException("Expected the raw NFSv4.0 client surface to preserve the RELEASE_LOCKOWNER NFS4ERR_STALE_CLIENTID result for an unknown client ID (RFC 7530 16.37).");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);

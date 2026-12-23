@@ -60,6 +60,13 @@ namespace OpenNFS.Client
                     isRetryable: false,
                     innerException: null);
 
+            if (attributes.Owner is null && attributes.OwnerGroup is null)
+            {
+                // RFC 7530 16.7.4: a server that does not support owner and owner_group leaves them out of a successful
+                // GETATTR instead of failing it.
+                return new OpenNfsV40GetIdentityResult(OpenNfsV40Status.AttributeNotSupported);
+            }
+
             if (string.IsNullOrWhiteSpace(attributes.Owner) || string.IsNullOrWhiteSpace(attributes.OwnerGroup))
             {
                 throw new OpenNfsClientProtocolException(

@@ -14,7 +14,7 @@ namespace OpenNFS.Server.FileSystems
     /// Built-in disk-backed <see cref="INfsFileSystem"/> implementation for host-local exports.
     /// Also implements <see cref="INfsAttributeMutation"/>, so NFS clients can truncate or extend files and change timestamps and modes.
     /// </summary>
-    public sealed class LocalNfsFileSystem : INfsFileSystem, INfsAttributeMutation, INfsRemovedFileRetention
+    public sealed class LocalNfsFileSystem : INfsFileSystem, INfsAttributeMutation, INfsRemovedFileRetention, INfsSpecialFiles
     {
         private const uint OwnerWriteBit = 0x80;
         private const uint WritePermissionBits = 0x92;
@@ -48,6 +48,7 @@ namespace OpenNFS.Server.FileSystems
         /// </summary>
         /// <param name="request">Request context for the child-lookup operation.</param>
         /// <returns>Resolved path information for the requested child entry.</returns>
+        /// <exception cref="UnauthorizedAccessException">The host may not search the directory (for example mode 000).</exception>
         public Task<NfsLookupPathResponse> LookupPathAsync(NfsLookupPathRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
@@ -68,7 +69,14 @@ namespace OpenNFS.Server.FileSystems
                 return Task.FromResult(new NfsLookupPathResponse(new NfsPathInfo(resolvedSourcePath, NfsPathKind.Missing)));
             }
 
-            return Task.FromResult(new NfsLookupPathResponse(GetPathInfo(resolvedSourcePath)));
+            NfsPathInfo pathInfo = GetPathInfo(resolvedSourcePath);
+            if (!pathInfo.Exists && LocalNfsFileSystemHardLinks.IsSearchDenied(resolvedSourcePath))
+            {
+                // The directory may not be searched (for example mode 000): the entry is not known to be missing.
+                throw new UnauthorizedAccessException("The host denied searching the directory for the entry.");
+            }
+
+            return Task.FromResult(new NfsLookupPathResponse(pathInfo));
         }
 
         /// <summary>
@@ -115,7 +123,7 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.ReadAsync(retained, request.Offset, request.Count, request.CancellationToken).ConfigureAwait(false);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Read);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Read, request.Caller);
             if (stream is null)
             {
                 return new NfsReadFileResponse(Array.Empty<byte>(), endOfFile: true, found: false);
@@ -195,7 +203,7 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.WriteAsync(retained, request.Offset, request.Data, request.Stability, request.CancellationToken).ConfigureAwait(false);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Write, request.Caller);
             if (stream is null)
             {
                 return new NfsWriteFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing), 0, request.Stability);
@@ -244,7 +252,7 @@ namespace OpenNFS.Server.FileSystems
                 return LocalNfsFileSystemRetainedFiles.Commit(retained);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Write, request.Caller);
             if (stream is null)
             {
                 return new NfsCommitFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing));
@@ -338,6 +346,38 @@ namespace OpenNFS.Server.FileSystems
         }
 
         /// <summary>
+        /// Creates a named pipe, a socket or a device beneath a directory path, on Linux and macOS hosts. A socket is created
+        /// by binding a Unix domain socket to the name and closing it. Creating a device needs the privilege to call
+        /// <c>mknod</c> (root on macOS and, outside a user namespace, on Linux).
+        /// </summary>
+        /// <param name="request">Request context for the special-file create operation.</param>
+        /// <returns>The create result for the supplied parent path and entry name.</returns>
+        /// <exception cref="NotSupportedException">
+        /// The host is not Linux or macOS, or the server process lacks the privilege to create a device.
+        /// </exception>
+        public Task<NfsCreatePathResponse> CreateSpecialFileAsync(NfsCreateSpecialFileRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            request.CancellationToken.ThrowIfCancellationRequested();
+
+            RequireRepresentableEntryName(request.EntryName);
+            string resolvedSourcePath = Path.Combine(request.ParentDirectorySourcePath, request.EntryName);
+            NfsPathInfo existingPathInfo = GetPathInfo(resolvedSourcePath);
+            if (existingPathInfo.Exists)
+            {
+                return Task.FromResult(new NfsCreatePathResponse(existingPathInfo, createdNew: false));
+            }
+
+            LocalNfsFileSystemSpecialFiles.Create(
+                request.ParentDirectorySourcePath,
+                request.EntryName,
+                request.SpecialFileKind,
+                request.DeviceMajor,
+                request.DeviceMinor);
+            return Task.FromResult(new NfsCreatePathResponse(GetPathInfo(resolvedSourcePath), createdNew: true));
+        }
+
+        /// <summary>
         /// Creates a new host-local hard link beneath a directory path.
         /// </summary>
         /// <param name="request">Request context for the hard-link-create operation.</param>
@@ -350,10 +390,14 @@ namespace OpenNFS.Server.FileSystems
             RequireRepresentableEntryName(request.DestinationEntryName);
             LocalNfsFileSystemNoFollow.RequireRealDirectory(request.DestinationParentDirectorySourcePath);
             string linkPath = Path.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
-            if (!LocalNfsFileSystemNoFollow.IsRegularFile(request.SourcePath))
+            NfsPathInfo sourcePathInfo = GetPathInfo(request.SourcePath);
+            if (sourcePathInfo.Kind != NfsPathKind.File
+                && sourcePathInfo.Kind != NfsPathKind.SymbolicLink
+                && !sourcePathInfo.SpecialFileKind.HasValue)
             {
-                // link(2) follows a symbolic link on macOS, so a link source would give a second name to its target.
-                throw new FileNotFoundException("The hard-link source does not exist or is not a regular file.", request.SourcePath);
+                // LocalNfsFileSystemHardLinks.Create uses linkat without AT_SYMLINK_FOLLOW, so a symbolic link source is
+                // linked itself, never its target (RFC 7530 16.9 LINK applies to any non-directory object).
+                throw new FileNotFoundException("The hard-link source does not exist or is a directory.", request.SourcePath);
             }
 
             LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);
@@ -381,6 +425,7 @@ namespace OpenNFS.Server.FileSystems
             {
                 case NfsPathKind.File:
                 case NfsPathKind.SymbolicLink:
+                case NfsPathKind.Other when GetPathInfo(resolvedSourcePath).SpecialFileKind.HasValue:
                     // File.Exists and File.Delete act on a symbolic link itself, never on its target.
                     if (LocalNfsFileSystemNoFollow.EntryExists(resolvedSourcePath) && !LocalNfsFileSystemNoFollow.IsRealDirectory(resolvedSourcePath))
                     {
@@ -448,6 +493,7 @@ namespace OpenNFS.Server.FileSystems
             {
                 case NfsPathKind.File:
                 case NfsPathKind.SymbolicLink:
+                case NfsPathKind.Other when sourcePathInfo.SpecialFileKind.HasValue:
                     if (replacedExistingDestination && request.ReplaceExistingDestination && File.Exists(destinationSourcePath))
                     {
                         ClearWindowsReadOnlyAttribute(destinationSourcePath);
@@ -533,7 +579,7 @@ namespace OpenNFS.Server.FileSystems
                 }
 
                 long newLength = checked((long)request.Size.Value);
-                using (FileStream stream = LocalNfsFileSystemNoFollow.OpenRegularFile(sourcePath, FileAccess.Write)
+                using (FileStream stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(sourcePath, FileAccess.Write, request.Caller)
                     ?? throw new FileNotFoundException("The source path is no longer a regular file.", sourcePath))
                 {
                     stream.SetLength(newLength);
@@ -772,6 +818,16 @@ namespace OpenNFS.Server.FileSystems
                 bool isSymbolicLink = (attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
                 bool isDirectory = (attributes & FileAttributes.Directory) == FileAttributes.Directory;
 
+                // RFC 7530 5.8.1.4 and RFC 1813 2.3.5: the change attribute follows st_ctime where the host has one,
+                // so a chmod or chown also changes it.
+                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(
+                    sourcePath,
+                    out uint linkCount,
+                    out ulong fileId,
+                    out DateTimeOffset statChangeTimeUtc,
+                    out uint fileMode);
+                DateTimeOffset? changeTimeUtc = statted ? statChangeTimeUtc : null;
+
                 if (isSymbolicLink)
                 {
                     FileSystemInfo fileSystemInfo = CreateFileSystemInfo(sourcePath, isDirectory);
@@ -782,10 +838,11 @@ namespace OpenNFS.Server.FileSystems
                         (ulong)Encoding.UTF8.GetByteCount(targetPath),
                         CreateAccessTime(fileSystemInfo),
                         CreateModificationTime(fileSystemInfo),
-                        CreateChangeTime(fileSystemInfo),
+                        changeTimeUtc ?? CreateChangeTime(fileSystemInfo),
                         GetMode(fileSystemInfo, isDirectory, isSymbolicLink: true))
                     {
-                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                        LinkCount = statted ? linkCount : null,
+                        FileId = statted ? fileId : null,
                     };
                 }
 
@@ -798,22 +855,42 @@ namespace OpenNFS.Server.FileSystems
                         0,
                         CreateAccessTime(directoryInfo),
                         CreateModificationTime(directoryInfo),
-                        CreateChangeTime(directoryInfo),
+                        changeTimeUtc ?? CreateChangeTime(directoryInfo),
                         GetMode(directoryInfo, isDirectory: true, isSymbolicLink: false))
                     {
-                        FileId = LocalNfsFileSystemHardLinks.TryGetFileId(sourcePath),
+                        LinkCount = statted ? linkCount : null,
+                        FileId = statted ? fileId : null,
                     };
                 }
 
                 FileInfo fileInfo = new FileInfo(sourcePath);
-                bool statted = LocalNfsFileSystemHardLinks.TryReadStat(sourcePath, out uint linkCount, out ulong fileId);
+
+                // .NET reports a named pipe, a socket or a device as a regular file; st_mode tells them apart.
+                NfsSpecialFileKind? specialFileKind = statted ? LocalNfsFileSystemSpecialFiles.FromFileMode(fileMode) : null;
+                if (specialFileKind.HasValue)
+                {
+                    return new NfsPathInfo(
+                        sourcePath,
+                        NfsPathKind.Other,
+                        0,
+                        CreateAccessTime(fileInfo),
+                        CreateModificationTime(fileInfo),
+                        changeTimeUtc ?? CreateChangeTime(fileInfo),
+                        fileMode & 0xFFFU)
+                    {
+                        LinkCount = linkCount,
+                        FileId = fileId,
+                        SpecialFileKind = specialFileKind,
+                    };
+                }
+
                 return new NfsPathInfo(
                     sourcePath,
                     NfsPathKind.File,
                     (ulong)fileInfo.Length,
                     CreateAccessTime(fileInfo),
                     CreateModificationTime(fileInfo),
-                    CreateChangeTime(fileInfo),
+                    changeTimeUtc ?? CreateChangeTime(fileInfo),
                     GetMode(fileInfo, isDirectory: false, isSymbolicLink: false))
                 {
                     LinkCount = statted ? linkCount : null,

@@ -250,12 +250,23 @@ namespace OpenNFS.Protocol.V40.Compound
             return path.TrimEnd('/', '\\');
         }
 
+        /// <summary>The maxname attribute the server reports (FATTR4_MAXNAME), in bytes.</summary>
+        internal const int MaximumNameLength = 255;
+
         private static bool TryReadPathSegment(byte[]? bytes, out string componentValue, out nfsstat4 errorStatus)
         {
             if (bytes is null)
             {
                 componentValue = string.Empty;
                 errorStatus = nfsstat4.NFS4ERR_BADXDR;
+                return false;
+            }
+
+            if (bytes.Length > MaximumNameLength)
+            {
+                // RFC 7530 13.1.7.3: a name longer than the maxname attribute is NFS4ERR_NAMETOOLONG.
+                componentValue = string.Empty;
+                errorStatus = nfsstat4.NFS4ERR_NAMETOOLONG;
                 return false;
             }
 

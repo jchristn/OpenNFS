@@ -52,7 +52,7 @@ namespace Test.Shared
                     Case("HostileArgumentsOverTcp", "Over a real TCP connection (single NFS port 46610), hostile NFSv3 and NFSv4.0 arguments get GARBAGE_ARGS, NFS4ERR_BADXDR, and OP_ILLEGAL, and the connection keeps answering", HardeningDecodeTcpCases.HostileArgumentsOverTcpAsync),
                     Case("MalformedIntrinsicHandlesNameNothing", "A client-written intrinsic handle with an empty source path, a relative export path, or half a stable identity is NFS3ERR_STALE / NFS4ERR_STALE or BADHANDLE, never an exception (RFC 1813 Section 2.6, RFC 8881 Section 15.1.2.1)", HardeningDecodeHandleCases.MalformedIntrinsicHandlesNameNothingAsync),
                     Case("NamesTheHostCannotHoldAreBadName", "NFSv4.0 CREATE, REMOVE, OPEN, and LOOKUP of a name with a NUL or only whitespace on a local export are NFS4ERR_BADNAME (or INVAL / NOENT), never SYSTEM_ERR (RFC 7530 Section 12.7)", HardeningDecodeHostErrorCases.NamesTheHostCannotHoldAreBadNameAsync),
-                    Case("ReadDirAttributesItCannotEncodeAreAStatus", "NFSv4.0 READDIR asking for attributes an entry cannot encode is NFS4ERR_ATTRNOTSUPP or success, never SYSTEM_ERR (RFC 7530 Section 16.24.4)", HardeningDecodeHostErrorCases.ReadDirAttributesItCannotEncodeAreAStatusAsync),
+                    Case("ReadDirAttributesItCannotEncodeAreAStatus", "NFSv4.0 READDIR asking for attributes an entry cannot encode is NFS4ERR_ATTRNOTSUPP, NFS4ERR_INVAL (write-only attributes) or success, never SYSTEM_ERR (RFC 7530 Sections 5.5, 16.24.4)", HardeningDecodeHostErrorCases.ReadDirAttributesItCannotEncodeAreAStatusAsync),
                     new TestCaseDescriptor(
                         suiteId: SuiteId,
                         caseId: "HostPermissionErrorsAreAcces",

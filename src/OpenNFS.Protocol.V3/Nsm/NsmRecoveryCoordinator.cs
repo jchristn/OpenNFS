@@ -10,7 +10,6 @@ namespace OpenNFS.Protocol.V3.Nsm
     {
         private readonly Func<DateTimeOffset> _utcNow;
         private readonly Dictionary<string, RegisteredMonitor> _registeredMonitors;
-        private readonly Dictionary<string, int> _remoteHostStates;
         private readonly TimeSpan _gracePeriodDuration;
         private readonly object _syncRoot;
         private DateTimeOffset? _gracePeriodEndsUtc;
@@ -32,7 +31,6 @@ namespace OpenNFS.Protocol.V3.Nsm
             _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
             _gracePeriodDuration = resolvedGracePeriodDuration;
             _registeredMonitors = new Dictionary<string, RegisteredMonitor>(StringComparer.Ordinal);
-            _remoteHostStates = new Dictionary<string, int>(StringComparer.Ordinal);
             _syncRoot = new object();
             _localState = 1;
         }
@@ -44,11 +42,10 @@ namespace OpenNFS.Protocol.V3.Nsm
                 throw new ArgumentException("The monitored host name must be non-empty.", nameof(monitoredHostName));
             }
 
+            // SM_STAT reports the state of the local status monitor (X/Open XNFS 11), whatever host it names.
             lock (_syncRoot)
             {
-                return _remoteHostStates.TryGetValue(monitoredHostName, out int remoteState)
-                    ? remoteState
-                    : _localState;
+                return _localState;
             }
         }
 
@@ -172,7 +169,6 @@ namespace OpenNFS.Protocol.V3.Nsm
 
             lock (_syncRoot)
             {
-                _remoteHostStates[monitoredHostName] = stateChange.state;
                 List<NsmNotificationCallback> callbacks = new List<NsmNotificationCallback>();
                 foreach (RegisteredMonitor registration in _registeredMonitors.Values)
                 {
@@ -200,7 +196,9 @@ namespace OpenNFS.Protocol.V3.Nsm
         {
             lock (_syncRoot)
             {
-                _localState = unchecked(_localState + 1);
+                // A crash makes the state even (down) and the recovery odd again (X/Open XNFS 11), so a simulated
+                // crash and restart advances it by two and the running monitor always reports an odd number.
+                _localState = unchecked(_localState + 2);
                 if (_localState <= 0)
                 {
                     _localState = 1;

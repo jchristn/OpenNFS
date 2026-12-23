@@ -140,10 +140,18 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
                     return RpcSecGssAuthenticationResult.Accept(body, null);
 
                 case RpcSecGssProcedure.ContinueInit:
-                    // RFC 2203 Section 5.2.2: the handle must be the one the server returned; Section 5.2.3.2: neither
-                    // RPCSEC_GSS_CREDPROBLEM nor RPCSEC_GSS_CTXPROBLEM may answer a creation request.
-                    if (body.ContextHandle.IsEmpty
-                        || !contextStore.TryGet(body.ContextHandle, out context)
+                    // RFC 2203 Section 5.2.2: a later creation request echoes the handle the server returned, so one
+                    // without a handle is a malformed credential (AUTH_BADCRED, as for INIT carrying a handle).
+                    if (body.ContextHandle.IsEmpty)
+                    {
+                        return RpcSecGssAuthenticationResult.Reject(
+                            RpcSecGssAuthenticationOutcome.CredentialProblem,
+                            auth_stat.AUTH_BADCRED);
+                    }
+
+                    // A handle with no context in creation means the client must start over (AUTH_REJECTEDCRED); Section
+                    // 5.2.3.2: neither RPCSEC_GSS_CREDPROBLEM nor RPCSEC_GSS_CTXPROBLEM may answer a creation request.
+                    if (!contextStore.TryGet(body.ContextHandle, out context)
                         || context is null)
                     {
                         return RpcSecGssAuthenticationResult.Reject(
@@ -162,9 +170,17 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
 
                 case RpcSecGssProcedure.Data:
                 case RpcSecGssProcedure.Destroy:
+                    // RFC 2203 Section 5.2.3.1: every context handle is non-NULL, so a data or destroy request without
+                    // one is a malformed credential, not a reference to a lost context (AUTH_BADCRED, Section 5.3.3.3).
+                    if (body.ContextHandle.IsEmpty)
+                    {
+                        return RpcSecGssAuthenticationResult.Reject(
+                            RpcSecGssAuthenticationOutcome.CredentialProblem,
+                            auth_stat.AUTH_BADCRED);
+                    }
+
                     // RFC 2203 Section 5.3.3.3: no context for the handle is RPCSEC_GSS_CREDPROBLEM.
-                    if (body.ContextHandle.IsEmpty
-                        || !contextStore.TryGet(body.ContextHandle, out context)
+                    if (!contextStore.TryGet(body.ContextHandle, out context)
                         || context is null
                         || !context.IsEstablished)
                     {

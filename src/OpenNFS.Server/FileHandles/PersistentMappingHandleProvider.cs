@@ -27,6 +27,9 @@ namespace OpenNFS.Server.FileHandles
     public sealed class PersistentMappingHandleProvider : IFileHandleProvider, IFileHandleLifecycle
     {
         private const string TemporarySuffix = ".tmp";
+        private const byte HandleVersion = 0x01;
+        private const int MinimumHandleLengthBytes = 9;
+        private const int MaximumHandleLengthBytes = 65;
 
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         private PersistentHandleProviderState? _State;
@@ -119,7 +122,7 @@ namespace OpenNFS.Server.FileHandles
                 {
                     RandomNumberGenerator.Fill(randomPayload);
                     byte[] encodedHandle = new byte[randomPayload.Length + 1];
-                    encodedHandle[0] = 0x01;
+                    encodedHandle[0] = HandleVersion;
                     Buffer.BlockCopy(randomPayload, 0, encodedHandle, 1, randomPayload.Length);
                     newHandleKey = Convert.ToBase64String(encodedHandle);
                 }
@@ -152,6 +155,13 @@ namespace OpenNFS.Server.FileHandles
 
             try
             {
+                ReadOnlySpan<byte> handleBytes = request.FileHandle.Bytes.Span;
+                if (handleBytes.Length < MinimumHandleLengthBytes || handleBytes.Length > MaximumHandleLengthBytes || handleBytes[0] != HandleVersion)
+                {
+                    // Every handle this provider issues is the version byte and 8 to 64 random bytes.
+                    return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false) { IsMalformed = true });
+                }
+
                 PersistentHandleProviderState state = await LoadStateAsync(request.CancellationToken).ConfigureAwait(false);
                 string handleKey = Convert.ToBase64String(request.FileHandle.ToArray());
 

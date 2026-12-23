@@ -14,6 +14,7 @@ namespace OpenNFS.Server
     {
         private readonly NfsCapabilityKind[] _AdvertisedCapabilities;
         private INfsLocking? _TrackedLocking;
+        private INfsLocking? _ServerArbitratedLocking;
         private INfsAcls? _TrackedAcls;
         private INfsDelegations? _TrackedDelegations;
         private INfsCopyClone? _TrackedCopyClone;
@@ -122,6 +123,23 @@ namespace OpenNFS.Server
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
                 : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity, RemovedFiles);
+
+        /// <summary>
+        /// Gets the locking the NFSv4.0 server uses: the host's (<see cref="TrackedLocking"/>) when it implements
+        /// <see cref="INfsLocking"/>, otherwise locks the server arbitrates itself (through the state store when state settings are configured).
+        /// </summary>
+        internal INfsLocking? ProtocolLocking => TrackedLocking ?? (_ServerArbitratedLocking ??= StateSettings is null
+            ? CreateServerArbitratedLocking()
+            : new StateStoreNfsLocking(CreateServerArbitratedLocking(), StateSettings, UsesOpaqueIdentity));
+
+        private ServerArbitratedNfsLocking CreateServerArbitratedLocking()
+        {
+            // The lock table is keyed by source path; the removed-file coordinator moves it when a locked file is renamed
+            // or kept at a retained path, and keeps a removed file while it is locked.
+            ServerArbitratedNfsLocking locking = new ServerArbitratedNfsLocking();
+            RemovedFiles?.Register(locking);
+            return locking;
+        }
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

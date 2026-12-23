@@ -925,6 +925,7 @@ namespace Test.Shared
                 1U,
                 cancellationToken).ConfigureAwait(false);
             OpenNfsV40StateIdResult badStateCloseResult = await client.Files.CloseV40Async(
+                noteLookupResult.ObjectFileHandle.ToArray(),
                 new OpenNfsV40StateId(1U, new byte[12]),
                 1U,
                 cancellationToken).ConfigureAwait(false);

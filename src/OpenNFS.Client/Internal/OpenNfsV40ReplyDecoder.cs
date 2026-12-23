@@ -155,8 +155,19 @@ namespace OpenNFS.Client.Internal
                 return new OpenNfsV40StateIdResult(ReadTerminalStatus(result, overallStatus));
             }
 
-            EnsureSuccessOperationCount(result, 1, "NFSv4.0 OPEN_DOWNGRADE");
-            OPEN_DOWNGRADE4res openDowngradeResult = ReadExpectedOperation(result, 0, nfs_opnum4.OP_OPEN_DOWNGRADE, "NFSv4.0 OPEN_DOWNGRADE").opopen_downgrade
+            if (result.resarray is null || (result.resarray.Length != 1 && result.resarray.Length != 2))
+            {
+                throw new InvalidDataException(
+                    "The successful NFSv4.0 OPEN_DOWNGRADE reply was expected to contain either one operation (OPEN_DOWNGRADE) or two operations (PUTFH + OPEN_DOWNGRADE).");
+            }
+
+            if (result.resarray.Length == 2)
+            {
+                ReadExpectedOperation(result, 0, nfs_opnum4.OP_PUTFH, "NFSv4.0 OPEN_DOWNGRADE");
+            }
+
+            int openDowngradeIndex = result.resarray.Length - 1;
+            OPEN_DOWNGRADE4res openDowngradeResult = ReadExpectedOperation(result, openDowngradeIndex, nfs_opnum4.OP_OPEN_DOWNGRADE, "NFSv4.0 OPEN_DOWNGRADE").opopen_downgrade
                 ?? throw new InvalidDataException("The successful NFSv4.0 OPEN_DOWNGRADE reply omitted the OPEN_DOWNGRADE result arm.");
             OPEN_DOWNGRADE4resok resok = openDowngradeResult.resok4
                 ?? throw new InvalidDataException("The successful NFSv4.0 OPEN_DOWNGRADE reply omitted the OPEN_DOWNGRADE success arm.");

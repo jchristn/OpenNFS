@@ -149,5 +149,17 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
         {
             result.WriteTo(writer);
         }
+
+        private static READ3res CreateFailureResult(nfsstat3 status, post_op_attr fileAttributes)
+        {
+            return new READ3res
+            {
+                status = status,
+                resfail = new READ3resfail
+                {
+                    file_attributes = fileAttributes,
+                },
+            };
+        }
     }
 }

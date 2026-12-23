@@ -63,11 +63,29 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
-            NfsPathInfo childPathInfo;
-            if (_server.Settings.UsesOpaqueIdentity && (entryName == "." || entryName == ".."))
+            if (Nfs3NameSupport.IsTooLong(entryName))
             {
-                // Opaque identifiers cannot be navigated by name arithmetic: "." is the directory itself and ".." comes
-                // from the host's parent lookup (the export root is its own parent, as on a local file system).
+                return new LOOKUP3res
+                {
+                    status = nfsstat3.NFS3ERR_NAMETOOLONG,
+                    resfail = new LOOKUP3resfail
+                    {
+                        dir_attributes = directoryResolution.PostOperationAttributes,
+                    },
+                };
+            }
+
+            NfsPathInfo childPathInfo;
+            if (entryName == ".")
+            {
+                // RFC 1813 3.3.3: "." names the directory itself; the server must handle it even when the host file
+                // system has no such entry.
+                childPathInfo = directoryResolution.PathInfo!;
+            }
+            else if (entryName == "..")
+            {
+                // ".." of the export root is the root itself, as on a local file system; below it, opaque identifiers
+                // ask the host for the parent and path identities take the containing directory.
                 childPathInfo = await ResolveDotEntryAsync(directoryResolution, entryName, cancellationToken).ConfigureAwait(false);
             }
             else if (entryName == "." || entryName == "..")
@@ -78,12 +96,29 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
             else
             {
-                NfsLookupPathResponse lookupResponse =
-                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                        new NfsLookupPathRequest(
-                            directoryResolution.Target!.SourcePath,
-                            entryName,
-                            cancellationToken)).ConfigureAwait(false);
+                NfsLookupPathResponse lookupResponse;
+                try
+                {
+                    lookupResponse =
+                        await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                            new NfsLookupPathRequest(
+                                directoryResolution.Target!.SourcePath,
+                                entryName,
+                                cancellationToken)).ConfigureAwait(false);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // RFC 1813 3.3.3: a directory that may not be searched (mode 000) is NFS3ERR_ACCES.
+                    return new LOOKUP3res
+                    {
+                        status = nfsstat3.NFS3ERR_ACCES,
+                        resfail = new LOOKUP3resfail
+                        {
+                            dir_attributes = directoryResolution.PostOperationAttributes,
+                        },
+                    };
+                }
+
                 childPathInfo = lookupResponse.PathInfo;
             }
 
@@ -160,6 +195,20 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             if (NfsObjectIdentitySupport.IsSameObject(directoryTarget.SourcePath, export.SourcePath))
             {
                 return directoryPathInfo;
+            }
+
+            if (!_server.Settings.UsesOpaqueIdentity)
+            {
+                // Path identity: ".." is the containing host directory, which is inside the export because the export
+                // root was handled above (RFC 1813 3.3.3: ".." is an alias for the parent directory).
+                string? parentPath = System.IO.Path.GetDirectoryName(
+                    directoryTarget.SourcePath.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrEmpty(parentPath))
+                {
+                    return directoryPathInfo;
+                }
+
+                return await Nfs3DirectoryMutationSupport.GetPathInfoAsync(_server, parentPath, cancellationToken).ConfigureAwait(false);
             }
 
             NfsGetParentResponse parentResponse =

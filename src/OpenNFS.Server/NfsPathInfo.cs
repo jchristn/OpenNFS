@@ -165,6 +165,13 @@ namespace OpenNFS.Server
         public ulong? FileId { get; init; }
 
         /// <summary>
+        /// Gets the kind of special file the path is (a named pipe, a socket or a device), or <c>null</c> when it is not one.
+        /// A host that sets it also reports <see cref="Kind"/> as <see cref="NfsPathKind.Other"/>; the server then serves the
+        /// object as that NFS file type instead of refusing it as an unsupported object.
+        /// </summary>
+        public NfsSpecialFileKind? SpecialFileKind { get; init; }
+
+        /// <summary>
         /// Gets a value indicating whether the source path currently exists.
         /// </summary>
         public bool Exists

@@ -37,12 +37,21 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             ArgumentNullException.ThrowIfNull(entryName);
             cancellationToken.ThrowIfCancellationRequested();
 
-            NfsLookupPathResponse lookupResponse =
-                await server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        directoryTarget.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            directoryTarget.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The directory may not be searched; the procedure that asked fails on the host call it makes next.
+                return new NfsPathInfo(Path.Combine(directoryTarget.SourcePath, entryName), NfsPathKind.Missing);
+            }
 
             return lookupResponse.PathInfo;
         }

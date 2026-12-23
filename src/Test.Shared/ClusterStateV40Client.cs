@@ -132,6 +132,7 @@ namespace Test.Shared
             {
                 COMPOUND4res confirmResult = await SendAsync(
                     "open-confirm",
+                    CreatePutFileHandleArgop(Node.NotesHandle),
                     new nfs_argop4
                     {
                         argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -142,7 +143,7 @@ namespace Test.Shared
                         },
                     },
                     cancellationToken).ConfigureAwait(false);
-                stateId = confirmResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+                stateId = confirmResult.resarray?[1].opopen_confirm?.resok4?.open_stateid
                     ?? throw new InvalidOperationException("OPEN_CONFIRM failed with " + StatusOf(confirmResult) + ".");
                 _OpenOwnerSequence[owner] = sequence + 2U;
             }

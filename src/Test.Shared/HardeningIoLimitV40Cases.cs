@@ -265,8 +265,18 @@ namespace Test.Shared
 
         private static int Measure(READDIR4res result)
         {
+            // RFC 7530 16.24.4: maxcount is "all of the data being returned within the READDIR4resok structure",
+            // so the nfsstat4 in front of it is not counted.
             XdrWriter writer = new XdrWriter();
-            result.WriteTo(writer);
+            if (result.resok4 is null)
+            {
+                result.WriteTo(writer);
+            }
+            else
+            {
+                result.resok4.WriteTo(writer);
+            }
+
             return writer.ToArray().Length;
         }
 

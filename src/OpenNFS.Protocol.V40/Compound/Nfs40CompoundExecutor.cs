@@ -13,6 +13,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Protocol.V40.State;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
@@ -22,9 +23,11 @@ namespace OpenNFS.Protocol.V40.Compound
     internal sealed class Nfs40CompoundExecutor
     {
         private const string MinorVersionName = "0";
+        private const int MaximumOpenNameLockAttempts = 3;
 
         private readonly OpenNfsServer _server;
         private readonly Nfs40StateManager _stateManager;
+        private readonly Nfs40CompoundSeqidReplay _seqidReplay;
         private readonly Nfs40WriteStateTracker _writeState;
         private readonly Dictionary<string, Nfs40RetainedObject> _retainedObjects = new Dictionary<string, Nfs40RetainedObject>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _retainedObjectsGate = new SemaphoreSlim(1, 1);
@@ -45,6 +48,7 @@ namespace OpenNFS.Protocol.V40.Compound
             _server = server;
             _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
             server.Settings.RemovedFiles?.Register(_stateManager);
+            _seqidReplay = new Nfs40CompoundSeqidReplay(_stateManager);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
 
@@ -133,7 +137,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups =
                 _stateManager.DrainExpiredLockCleanups();
-            if (expiredLockCleanups.Count == 0 || _server.Capabilities.Locking is null)
+            if (expiredLockCleanups.Count == 0 || _server.Capabilities.ProtocolLocking is null)
             {
                 return;
             }
@@ -155,7 +159,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     block: false,
                     reclaim: false,
                     cancellationToken);
-                _ = await _server.Capabilities.TrackedLocking!.ProcessLockAsync(unlockRequest).ConfigureAwait(false);
+                _ = await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(unlockRequest).ConfigureAwait(false);
             }
         }
 
@@ -202,7 +206,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 Nfs40CompoundOperationResult operationResult;
                 try
                 {
-                    operationResult = await ExecuteOperationAsync(operations[index], state, cancellationToken).ConfigureAwait(false);
+                    nfs_argop4 operation = operations[index];
+                    operationResult = await _seqidReplay.ExecuteAsync(
+                        operation,
+                        state,
+                        () => ExecuteOperationAsync(operation, state, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -334,13 +343,18 @@ namespace OpenNFS.Protocol.V40.Compound
                     | Nfs40Constants.ACCESS4_MODIFY
                     | Nfs40Constants.ACCESS4_EXTEND
                     | Nfs40Constants.ACCESS4_DELETE),
+                // RFC 7530 16.1.4: ACCESS4_LOOKUP and ACCESS4_DELETE have meaning only for a directory.
                 NfsPathKind.File => (uint)(
                     Nfs40Constants.ACCESS4_READ
                     | Nfs40Constants.ACCESS4_MODIFY
                     | Nfs40Constants.ACCESS4_EXTEND
-                    | Nfs40Constants.ACCESS4_DELETE
                     | Nfs40Constants.ACCESS4_EXECUTE),
                 NfsPathKind.SymbolicLink => (uint)Nfs40Constants.ACCESS4_READ,
+                // A special file (the only Other objects that get this far) is read and written like a file, not executed.
+                NfsPathKind.Other => (uint)(
+                    Nfs40Constants.ACCESS4_READ
+                    | Nfs40Constants.ACCESS4_MODIFY
+                    | Nfs40Constants.ACCESS4_EXTEND),
                 _ => 0U,
             };
         }
@@ -919,7 +933,8 @@ namespace OpenNFS.Protocol.V40.Compound
 
         private static Nfs40CompoundOperationResult CreateSetClientIdResult(
             nfsstat4 status,
-            SETCLIENTID4resok? successPayload = null)
+            SETCLIENTID4resok? successPayload = null,
+            clientaddr4? clientUsing = null)
         {
             return new Nfs40CompoundOperationResult(
                 status,
@@ -930,6 +945,9 @@ namespace OpenNFS.Protocol.V40.Compound
                     {
                         status = status,
                         resok4 = successPayload,
+                        client_using = status == nfsstat4.NFS4ERR_CLID_INUSE
+                            ? clientUsing ?? new clientaddr4 { r_netid = string.Empty, r_addr = string.Empty }
+                            : null,
                     },
                 });
         }
@@ -976,13 +994,31 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateIllegalOperationResult();
             }
 
+            nfsstat4 precheck = PrecheckOperation(operation, state);
+            if (precheck != nfsstat4.NFS4_OK)
+            {
+                return new Nfs40CompoundOperationResult(precheck, Nfs40ResultFactory.CreateStatus(operationNumber.Value, precheck));
+            }
+
+            if (await ModifiesReadOnlyExportAsync(operation, state, cancellationToken).ConfigureAwait(false))
+            {
+                // RFC 7530 13.1.4.13: a modifying operation on an export the host exported read-only is
+                // NFS4ERR_ROFS.
+                return new Nfs40CompoundOperationResult(
+                    nfsstat4.NFS4ERR_ROFS,
+                    Nfs40ResultFactory.CreateStatus(operationNumber.Value, nfsstat4.NFS4ERR_ROFS));
+            }
+
             switch (operationNumber.Value)
             {
                 case nfs_opnum4.OP_ACCESS:
-                    return await HandleAccessAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    return await RestrictAccessOnReadOnlyExportAsync(
+                        await HandleAccessAsync(operation, state, cancellationToken).ConfigureAwait(false),
+                        state,
+                        cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_CLOSE:
-                    return HandleClose(operation);
+                    return HandleClose(operation, state);
 
                 case nfs_opnum4.OP_CREATE:
                     return await HandleCreateAsync(operation, state, cancellationToken).ConfigureAwait(false);
@@ -1034,10 +1070,10 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleOpenAttributeAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_OPEN_CONFIRM:
-                    return HandleOpenConfirm(operation);
+                    return HandleOpenConfirm(operation, state);
 
                 case nfs_opnum4.OP_OPEN_DOWNGRADE:
-                    return HandleOpenDowngrade(operation);
+                    return HandleOpenDowngrade(operation, state);
 
                 case nfs_opnum4.OP_PUTFH:
                     return await HandlePutFileHandleAsync(operation, state, cancellationToken).ConfigureAwait(false);
@@ -1134,12 +1170,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateAccessResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateAccessResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
-            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind);
+            // RFC 7530 16.1.4: supported holds only rights the client asked for.
+            uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind) & arguments.access;
             return CreateAccessResult(
                 nfsstat4.NFS4_OK,
                 new ACCESS4resok
@@ -1175,7 +1212,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCreateResult(refreshStatus);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1188,6 +1225,21 @@ namespace OpenNFS.Protocol.V40.Compound
             if (!Nfs40MutationSupport.TryReadComponent(arguments.objname, out string entryName, out nfsstat4 nameStatus))
             {
                 return CreateCreateResult(nameStatus);
+            }
+
+            Nfs40SetAttributeUpdate? createAttributes = null;
+            if (HasRequestedAttributes(arguments.createattrs)
+                && !Nfs40AttributeEncoder.TryReadSettableAttributes(
+                    arguments.createattrs,
+                    includeIdentityAttributes: _server.Capabilities.IdMapper is not null,
+                    includeAclAttributes: _server.Capabilities.Acls is not null,
+                    includeMutationAttributes: _server.Capabilities.AttributeMutation is not null,
+                    out createAttributes,
+                    out nfsstat4 createAttributesStatus))
+            {
+                // RFC 7530 16.4.4: a read-only attribute in createattrs is NFS4ERR_INVAL, an unsupported one
+                // NFS4ERR_ATTRNOTSUPP.
+                return CreateCreateResult(createAttributesStatus);
             }
 
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
@@ -1217,7 +1269,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
                         }
 
-                        if (createDirectoryResponse.PathInfo.Kind == NfsPathKind.Other)
+                        if (IsUnsupportedObject(createDirectoryResponse.PathInfo))
                         {
                             return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
                         }
@@ -1275,7 +1327,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
                         }
 
-                        if (createLinkResponse.PathInfo.Kind == NfsPathKind.Other)
+                        if (IsUnsupportedObject(createLinkResponse.PathInfo))
                         {
                             return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
                         }
@@ -1306,18 +1358,103 @@ namespace OpenNFS.Protocol.V40.Compound
 
                     break;
 
+                case nfs_ftype4.NF4FIFO:
+                case nfs_ftype4.NF4SOCK:
+                case nfs_ftype4.NF4CHR:
+                case nfs_ftype4.NF4BLK:
+                    NfsSpecialFileKind specialFileKind = MapSpecialFileKind(requestedType.Value);
+                    INfsSpecialFiles? specialFiles = _server.Settings.SpecialFiles;
+                    if (specialFiles is null)
+                    {
+                        // RFC 7530 13.1.4.1 and 16.4.4: a type the server does not support is NFS4ERR_BADTYPE.
+                        return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
+                    }
+
+                    try
+                    {
+                        NfsCreatePathResponse createSpecialResponse =
+                            await specialFiles.CreateSpecialFileAsync(
+                                new NfsCreateSpecialFileRequest(
+                                    refreshedDirectory.Target.SourcePath,
+                                    entryName,
+                                    specialFileKind,
+                                    objectType.devdata?.specdata1 ?? 0U,
+                                    objectType.devdata?.specdata2 ?? 0U,
+                                    cancellationToken)).ConfigureAwait(false);
+
+                        if (!createSpecialResponse.CreatedNew)
+                        {
+                            return CreateCreateResult(nfsstat4.NFS4ERR_EXIST);
+                        }
+
+                        if (createSpecialResponse.PathInfo.SpecialFileKind != specialFileKind)
+                        {
+                            return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
+                        }
+
+                        createdHandle = await CreateResolvedHandleAsync(
+                            new NfsFileHandleTarget(
+                                refreshedDirectory.Target.ExportPath,
+                                createSpecialResponse.PathInfo.Path,
+                                createSpecialResponse.PathInfo.Identity),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        // The host cannot create this type, for example a device without the privilege to do so.
+                        return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
+                    }
+                    catch (Exception exception) when (
+                        exception is UnauthorizedAccessException
+                        || exception is IOException
+                        || exception is DirectoryNotFoundException
+                        || exception is FileNotFoundException
+                        || exception is PathTooLongException
+                        || exception is ArgumentException)
+                    {
+                        return CreateCreateResult(Nfs40MutationSupport.MapCreateException(exception));
+                    }
+
+                    break;
+
                 case nfs_ftype4.NF4REG:
                 case nfs_ftype4.NF4ATTRDIR:
                 case nfs_ftype4.NF4NAMEDATTR:
                     return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
 
                 default:
-                    return CreateCreateResult(nfsstat4.NFS4ERR_NOTSUPP);
+                    // RFC 7530 13.1.4.1: an undefined type is NFS4ERR_BADTYPE.
+                    return CreateCreateResult(nfsstat4.NFS4ERR_BADTYPE);
             }
 
             if (createdHandle is null)
             {
                 return CreateCreateResult(nfsstat4.NFS4ERR_SERVERFAULT);
+            }
+
+            int[] appliedAttributeIds = Array.Empty<int>();
+            if (createAttributes is not null)
+            {
+                // RFC 7530 16.4.4: createattrs are set on the new object and attrset reports the ones that were. The
+                // mode of a symbolic link is not set: the host would follow the link.
+                Nfs40SetAttributeUpdate objectAttributes = createdHandle.PathInfo.Kind == NfsPathKind.SymbolicLink
+                    ? new Nfs40SetAttributeUpdate(
+                        createAttributes.HasAclUpdate ? createAttributes.AclEntries : null,
+                        createAttributes.Owner,
+                        createAttributes.OwnerGroup,
+                        null,
+                        null,
+                        null,
+                        null)
+                    : createAttributes;
+                (nfsstat4 attributeStatus, int[] attributeIds) =
+                    await ApplyCreateAttributesAsync(createdHandle, objectAttributes, existingFile: false, cancellationToken).ConfigureAwait(false);
+                if (attributeStatus != nfsstat4.NFS4_OK)
+                {
+                    return CreateCreateResult(attributeStatus);
+                }
+
+                appliedAttributeIds = attributeIds;
             }
 
             NfsPathInfo afterDirectoryPathInfo =
@@ -1328,7 +1465,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 new CREATE4resok
                 {
                     cinfo = Nfs40MutationSupport.CreateChangeInfo(beforeDirectoryPathInfo, afterDirectoryPathInfo),
-                    attrset = Nfs40MutationSupport.CreateEmptyAttributeSet(),
+                    attrset = appliedAttributeIds.Length == 0
+                        ? Nfs40MutationSupport.CreateEmptyAttributeSet()
+                        : Nfs40AttributeEncoder.CreateBitmap(appliedAttributeIds),
                 });
         }
 
@@ -1355,7 +1494,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateGetAttrResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateGetAttrResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1407,14 +1546,11 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSecurityInfoResult(refreshStatus);
             }
 
-            switch (refreshedHandle.PathInfo.Kind)
+            if (refreshedHandle.PathInfo.Kind != NfsPathKind.Directory)
             {
-                case NfsPathKind.SymbolicLink:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_SYMLINK);
-                case NfsPathKind.Other:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTSUPP);
-                case not NfsPathKind.Directory:
-                    return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTDIR);
+                // RFC 7530 13.2 lists NFS4ERR_NOTDIR for SECINFO on a non-directory, and neither NFS4ERR_SYMLINK nor
+                // NFS4ERR_NOTSUPP.
+                return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTDIR);
             }
 
             if (!Nfs40MutationSupport.TryReadComponent(
@@ -1448,7 +1584,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1484,7 +1620,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSetAttrResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateSetAttrResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1510,11 +1646,20 @@ namespace OpenNFS.Protocol.V40.Compound
 
             if (update.Size.HasValue)
             {
+                // RFC 7530 9.1.4.5, 9.1.6 and 16.32.4: a SETATTR that sets the size has the stateid checks of a WRITE.
+                // RFC 7530 9.6.2: during grace a conflict with state that may still be reclaimed is NFS4ERR_GRACE, which
+                // comes before the NFS4ERR_LOCKED of a share reservation in effect.
+                nfsstat4 sizeStateStatus = _stateManager.ValidateIoState(arguments.stateid, BuildOpenFileKey(refreshedHandle), write: true);
+                if (sizeStateStatus != nfsstat4.NFS4_OK && sizeStateStatus != nfsstat4.NFS4ERR_LOCKED)
+                {
+                    return CreateSetAttrResult(sizeStateStatus);
+                }
+
                 nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                     arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Write, Math.Min(update.Size.Value, refreshedHandle.PathInfo.Length), 0UL, cancellationToken).ConfigureAwait(false);
-                if (graceStatus != nfsstat4.NFS4_OK)
+                if (graceStatus != nfsstat4.NFS4_OK || sizeStateStatus != nfsstat4.NFS4_OK)
                 {
-                    return CreateSetAttrResult(graceStatus);
+                    return CreateSetAttrResult(graceStatus != nfsstat4.NFS4_OK ? graceStatus : sizeStateStatus);
                 }
             }
 
@@ -1654,15 +1799,18 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLinkResult(nfsstat4.NFS4ERR_ISDIR);
             }
 
-            if (refreshedSource.PathInfo.Kind != NfsPathKind.File)
+            // RFC 7530 16.9: LINK gives any object but a directory another name, a symbolic link included.
+            if (refreshedSource.PathInfo.Kind != NfsPathKind.File
+                && refreshedSource.PathInfo.Kind != NfsPathKind.SymbolicLink
+                && !refreshedSource.PathInfo.SpecialFileKind.HasValue)
             {
                 return CreateLinkResult(
-                    refreshedSource.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedSource.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateLinkResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1690,7 +1838,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (existingChildPathInfo.Exists)
             {
                 return CreateLinkResult(
-                    existingChildPathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(existingChildPathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_EXIST);
             }
@@ -1712,11 +1860,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateLinkResult(nfsstat4.NFS4ERR_SERVERFAULT);
                 }
 
-                if (createResponse.SourcePathInfo.Kind != NfsPathKind.File || createResponse.LinkPathInfo.Kind != NfsPathKind.File)
+                if (createResponse.LinkPathInfo.Kind != refreshedSource.PathInfo.Kind)
                 {
                     return CreateLinkResult(
-                        createResponse.SourcePathInfo.Kind == NfsPathKind.Other
-                        || createResponse.LinkPathInfo.Kind == NfsPathKind.Other
+                        IsUnsupportedObject(createResponse.SourcePathInfo)
+                        || IsUnsupportedObject(createResponse.LinkPathInfo)
                             ? nfsstat4.NFS4ERR_NOTSUPP
                             : nfsstat4.NFS4ERR_SERVERFAULT);
                 }
@@ -1764,7 +1912,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1776,7 +1924,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockResult(handleStatus);
@@ -1833,6 +1981,17 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockResult(preparation.Status);
             }
 
+            // RFC 7530 16.10.5 leaves the open modes a lock needs to the exported file system; the files here follow POSIX
+            // fcntl, where a write lock needs an open for writing and a read lock an open for reading (NFS4ERR_OPENMODE).
+            // RFC 7530 9.1.7: NFS4ERR_OPENMODE advances the seqid like any refused LOCK.
+            uint openAccess = preparation.PendingOperation.OpenState.ShareAccess;
+            if ((exclusive && (openAccess & (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_WRITE) == 0U)
+                || (!exclusive && (openAccess & (uint)Nfs40Constants.OPEN4_SHARE_ACCESS_READ) == 0U))
+            {
+                _stateManager.CommitLockRefused(preparation.PendingOperation);
+                return CreateLockResult(nfsstat4.NFS4ERR_OPENMODE);
+            }
+
             preparation.PendingOperation.Target = refreshedHandle.Target;
             preparation.PendingOperation.Offset = arguments.offset.Value;
             preparation.PendingOperation.Length = arguments.length.Value;
@@ -1850,7 +2009,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 arguments.reclaim,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition == NfsLockDisposition.Granted)
             {
                 Nfs40LockTransitionResult transition =
@@ -1889,7 +2048,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockTestResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1901,7 +2060,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockTestResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockTestResult(handleStatus);
@@ -1935,7 +2094,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 reclaim: false,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             return CreateLockTestResult(
                 MapLockDisposition(response.Disposition),
                 deniedPayload: response.Disposition == NfsLockDisposition.Denied
@@ -1959,7 +2118,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
-            if (_server.Capabilities.Locking is null)
+            if (_server.Capabilities.ProtocolLocking is null)
             {
                 return CreateLockUnlockResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -1971,7 +2130,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(refreshStatus);
             }
 
-            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo.Kind);
+            nfsstat4 handleStatus = ValidateLockableFile(refreshedHandle.PathInfo);
             if (handleStatus != nfsstat4.NFS4_OK)
             {
                 return CreateLockUnlockResult(handleStatus);
@@ -2010,7 +2169,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 reclaim: false,
                 cancellationToken);
             NfsLockResponse response =
-                await _server.Capabilities.TrackedLocking!.ProcessLockAsync(request).ConfigureAwait(false);
+                await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition != NfsLockDisposition.Granted)
             {
                 _stateManager.CommitLockRefused(preparation.PendingOperation);
@@ -2050,7 +2209,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(
                     refreshedHandle.PathInfo.Kind == NfsPathKind.SymbolicLink
                         ? nfsstat4.NFS4ERR_SYMLINK
-                        : refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                        : IsUnsupportedObject(refreshedHandle.PathInfo)
                             ? nfsstat4.NFS4ERR_NOTSUPP
                             : nfsstat4.NFS4ERR_NOTDIR);
             }
@@ -2060,12 +2219,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(nameStatus);
             }
 
-            NfsLookupPathResponse lookupResponse =
-                await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        refreshedHandle.Target.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            refreshedHandle.Target.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 7530 16.13.4: a directory that may not be searched (mode 000) is NFS4ERR_ACCESS.
+                return CreateLookupResult(nfsstat4.NFS4ERR_ACCESS);
+            }
 
             NfsPathInfo childPathInfo = lookupResponse.PathInfo;
             if (!childPathInfo.Exists)
@@ -2073,7 +2241,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateLookupResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2104,7 +2272,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLookupParentResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateLookupParentResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2125,7 +2293,7 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateLookupParentResult(nfsstat4.NFS4_OK);
         }
 
-        private Nfs40CompoundOperationResult HandleClose(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleClose(nfs_argop4 operation, Nfs40CompoundState state)
         {
             CLOSE4args? arguments = operation.opclose;
             if (arguments is null)
@@ -2133,8 +2301,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateCloseResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateCloseResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
-                _stateManager.CloseOpen(arguments.open_stateid, arguments.seqid);
+                _stateManager.CloseOpen(arguments.open_stateid, arguments.seqid, fileKey);
             return CreateCloseResult(transition.Status, transition.StateId);
         }
 
@@ -2169,7 +2343,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateCommitResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -2211,7 +2385,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (commitResponse.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateCommitResult(
-                    commitResponse.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(commitResponse.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -2225,6 +2399,61 @@ namespace OpenNFS.Protocol.V40.Compound
         }
 
         private async Task<Nfs40CompoundOperationResult> HandleOpenAsync(
+            nfs_argop4 operation,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            OpenNFS.Server.Internal.State.NfsRemovedFileCoordinator? removedFiles = _server.Settings.RemovedFiles;
+            if (removedFiles is null || !removedFiles.RetainsRemovedFiles)
+            {
+                return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+            }
+
+            // RFC 7530 16.25: a REMOVE of an open file keeps it until the last CLOSE. The OPEN holds the name it opens from
+            // the lookup until its state is recorded, so a REMOVE on another connection either sees the open and keeps the
+            // file, or removes the name first and this OPEN gets NFS4ERR_NOENT; it never yields an open of a file that was
+            // removed without being kept.
+            for (int attempt = 0; attempt < MaximumOpenNameLockAttempts; attempt++)
+            {
+                string? name = await GetOpenNameAsync(operation.opopen, state, cancellationToken).ConfigureAwait(false);
+                using OpenNFS.Server.Internal.State.NfsSourcePathLock names =
+                    await removedFiles.LockNamesAsync(new string?[] { name }, cancellationToken).ConfigureAwait(false);
+                names.EnterFlow();
+                string? lockedName = await GetOpenNameAsync(operation.opopen, state, cancellationToken).ConfigureAwait(false);
+                if (name is null || string.Equals(name, lockedName, StringComparison.Ordinal) || attempt == MaximumOpenNameLockAttempts - 1)
+                {
+                    return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return await HandleOpenUnderNameLockAsync(operation, state, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<string?> GetOpenNameAsync(OPEN4args? arguments, Nfs40CompoundState state, CancellationToken cancellationToken)
+        {
+            if (arguments?.claim?.claim is null || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle))
+            {
+                return null;
+            }
+
+            Nfs40CompoundResolvedHandle? refreshedHandle = (await TryRefreshResolvedHandleAsync(currentHandle!, cancellationToken).ConfigureAwait(false)).Item1;
+            if (refreshedHandle is null)
+            {
+                return null;
+            }
+
+            string sourcePath = refreshedHandle.Target.SourcePath;
+            if (arguments.claim.claim.Value != open_claim_type4.CLAIM_NULL)
+            {
+                return sourcePath;
+            }
+
+            return Nfs40MutationSupport.TryReadComponent(arguments.claim.file, out string entryName, out _)
+                ? OpenNFS.Server.Internal.NfsSourcePath.Combine(sourcePath, entryName)
+                : null;
+        }
+
+        private async Task<Nfs40CompoundOperationResult> HandleOpenUnderNameLockAsync(
             nfs_argop4 operation,
             Nfs40CompoundState state,
             CancellationToken cancellationToken)
@@ -2247,7 +2476,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedHandle.PathInfo))
             {
                 return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -2364,6 +2593,16 @@ namespace OpenNFS.Protocol.V40.Compound
                                 cancellationToken).ConfigureAwait(false);
                         }
 
+                        // RFC 7530 16.16.5: a GUARDED4 create of a name that exists is NFS4ERR_EXIST, whatever the share
+                        // reservations of the existing file would say about an OPEN of it.
+                        if (validationStatus == nfsstat4.NFS4ERR_SHARE_DENIED
+                            && openType == opentype4.OPEN4_CREATE
+                            && arguments.openhow?.how?.mode == createmode4.GUARDED4
+                            && (await LookupChildPathInfoAsync(refreshedHandle.Target, entryName, cancellationToken).ConfigureAwait(false)).Exists)
+                        {
+                            return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
+                        }
+
                         return CreateOpenResult(validationStatus);
                     }
 
@@ -2378,7 +2617,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_NOENT);
                             }
 
-                            if (childPathInfo.Kind == NfsPathKind.Other)
+                            if (IsUnsupportedObject(childPathInfo))
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                             }
@@ -2388,7 +2627,8 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_ISDIR);
                             }
 
-                            if (childPathInfo.Kind == NfsPathKind.SymbolicLink)
+                            // RFC 7530 16.16.5: a symbolic link or a special file is NFS4ERR_SYMLINK.
+                            if (childPathInfo.Kind == NfsPathKind.SymbolicLink || childPathInfo.Kind == NfsPathKind.Other)
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
                             }
@@ -2408,37 +2648,48 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
                             }
 
-                            if (createMode.Value == createmode4.EXCLUSIVE4)
+                            // RFC 7530 16.16.5: EXCLUSIVE4 carries a verifier instead of attributes; the server keeps it
+                            // in time_access and time_modify of the new file, so a retransmission finds the same verifier.
+                            bool exclusive = createMode.Value == createmode4.EXCLUSIVE4;
+                            byte[]? exclusiveVerifier = null;
+                            if (exclusive)
                             {
-                                return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
+                                exclusiveVerifier = createHow!.createverf?.Value;
+                                if (exclusiveVerifier is null || exclusiveVerifier.Length != 8)
+                                {
+                                    return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
+                                }
                             }
-
-                            if (createHow?.createattrs is null)
+                            else if (createHow?.createattrs is null)
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
                             }
 
                             Nfs40SetAttributeUpdate? createAttributes = null;
-                            if (HasRequestedAttributes(createHow.createattrs))
+                            if (exclusive)
                             {
-                                if (_server.Capabilities.AttributeMutation is null
-                                    || !Nfs40AttributeEncoder.TryReadSettableAttributes(
-                                        createHow.createattrs,
-                                        includeIdentityAttributes: false,
-                                        includeAclAttributes: false,
-                                        includeMutationAttributes: true,
-                                        out createAttributes,
-                                        out _))
-                                {
-                                    return CreateOpenResult(nfsstat4.NFS4ERR_ATTRNOTSUPP);
-                                }
+                                Nfs40ExclusiveCreateVerifier.ToTimes(exclusiveVerifier!, out DateTimeOffset verifierAccessTime, out DateTimeOffset verifierModifyTime);
+                                createAttributes = new Nfs40SetAttributeUpdate(null, null, null, accessTimeUtc: verifierAccessTime, modificationTimeUtc: verifierModifyTime);
+                            }
+                            else if (HasRequestedAttributes(createHow!.createattrs!)
+                                && !Nfs40AttributeEncoder.TryReadSettableAttributes(
+                                    createHow.createattrs,
+                                    includeIdentityAttributes: _server.Capabilities.IdMapper is not null,
+                                    includeAclAttributes: _server.Capabilities.Acls is not null,
+                                    includeMutationAttributes: _server.Capabilities.AttributeMutation is not null,
+                                    out createAttributes,
+                                    out nfsstat4 createAttributesStatus))
+                            {
+                                // RFC 7530 16.16.4: a read-only attribute in createattrs is NFS4ERR_INVAL, an
+                                // unsupported one NFS4ERR_ATTRNOTSUPP.
+                                return CreateOpenResult(createAttributesStatus);
                             }
 
                             NfsPathInfo childPathInfo =
                                 await LookupChildPathInfoAsync(refreshedHandle.Target, entryName, cancellationToken).ConfigureAwait(false);
                             if (childPathInfo.Exists)
                             {
-                                if (childPathInfo.Kind == NfsPathKind.Other)
+                                if (IsUnsupportedObject(childPathInfo))
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                                 }
@@ -2448,12 +2699,29 @@ namespace OpenNFS.Protocol.V40.Compound
                                     return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
                                 }
 
+                                if (exclusive)
+                                {
+                                    // RFC 7530 16.16.5: an existing file with the same verifier is a retransmitted
+                                    // exclusive create and is opened; anything else is NFS4ERR_EXIST.
+                                    if (childPathInfo.Kind != NfsPathKind.File || !Nfs40ExclusiveCreateVerifier.Matches(childPathInfo, exclusiveVerifier!))
+                                    {
+                                        return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
+                                    }
+
+                                    openedHandle = await CreateResolvedHandleAsync(
+                                        new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path, childPathInfo.Identity),
+                                        cancellationToken).ConfigureAwait(false);
+                                    appliedCreateAttributeIds = Nfs40ExclusiveCreateVerifier.AttributeIds;
+                                    break;
+                                }
+
                                 if (childPathInfo.Kind == NfsPathKind.Directory)
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_ISDIR);
                                 }
 
-                                if (childPathInfo.Kind == NfsPathKind.SymbolicLink)
+                                // RFC 7530 16.16.5: a symbolic link or a special file is NFS4ERR_SYMLINK.
+                                if (childPathInfo.Kind == NfsPathKind.SymbolicLink || childPathInfo.Kind == NfsPathKind.Other)
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
                                 }
@@ -2498,7 +2766,7 @@ namespace OpenNFS.Protocol.V40.Compound
                                     return CreateOpenResult(nfsstat4.NFS4ERR_SERVERFAULT);
                                 }
 
-                                if (createResponse.PathInfo.Kind == NfsPathKind.Other)
+                                if (IsUnsupportedObject(createResponse.PathInfo))
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
                                 }
@@ -2701,7 +2969,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     rflags = (transition.RequiresConfirmation
                         ? (uint)Nfs40Constants.OPEN4_RESULT_CONFIRM
                         : 0U)
-                        | (_server.Capabilities.Locking is null ? 0U : (uint)Nfs40Constants.OPEN4_RESULT_LOCKTYPE_POSIX),
+                        | (_server.Capabilities.ProtocolLocking is null ? 0U : (uint)Nfs40Constants.OPEN4_RESULT_LOCKTYPE_POSIX),
                     attrset = appliedCreateAttributeIds.Length == 0
                         ? Nfs40MutationSupport.CreateEmptyAttributeSet()
                         : Nfs40AttributeEncoder.CreateBitmap(appliedCreateAttributeIds),
@@ -2709,7 +2977,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 });
         }
 
-        private Nfs40CompoundOperationResult HandleOpenConfirm(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleOpenConfirm(nfs_argop4 operation, Nfs40CompoundState state)
         {
             OPEN_CONFIRM4args? arguments = operation.opopen_confirm;
             if (arguments is null)
@@ -2717,8 +2985,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenConfirmResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateOpenConfirmResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
-                _stateManager.ConfirmOpen(arguments.open_stateid, arguments.seqid);
+                _stateManager.ConfirmOpen(arguments.open_stateid, arguments.seqid, fileKey);
             return CreateOpenConfirmResult(
                 transition.Status,
                 transition.Status == nfsstat4.NFS4_OK
@@ -2729,7 +3003,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     : null);
         }
 
-        private Nfs40CompoundOperationResult HandleOpenDowngrade(nfs_argop4 operation)
+        private Nfs40CompoundOperationResult HandleOpenDowngrade(nfs_argop4 operation, Nfs40CompoundState state)
         {
             OPEN_DOWNGRADE4args? arguments = operation.opopen_downgrade;
             if (arguments is null)
@@ -2737,12 +3011,19 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenDowngradeResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
+            nfsstat4 handleStatus = GetOpenStateFileKey(state, out string fileKey);
+            if (handleStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateOpenDowngradeResult(handleStatus);
+            }
+
             Nfs40OpenStateTransitionResult transition =
                 _stateManager.DowngradeOpen(
                     arguments.open_stateid,
                     arguments.seqid,
                     arguments.share_access,
-                    arguments.share_deny);
+                    arguments.share_deny,
+                    fileKey);
             return CreateOpenDowngradeResult(
                 transition.Status,
                 transition.Status == nfsstat4.NFS4_OK
@@ -2751,6 +3032,28 @@ namespace OpenNFS.Protocol.V40.Compound
                         open_stateid = transition.StateId,
                     }
                     : null);
+        }
+
+        /// <summary>
+        /// RFC 7530 16.2.4, 16.18.4 and 16.19.4: CLOSE, OPEN_CONFIRM and OPEN_DOWNGRADE act on the open of the current
+        /// filehandle, so without one they are NFS4ERR_NOFILEHANDLE and on a directory NFS4ERR_ISDIR; the open stateid must
+        /// then belong to that file (9.1.4.4, NFS4ERR_BAD_STATEID otherwise).
+        /// </summary>
+        private nfsstat4 GetOpenStateFileKey(Nfs40CompoundState state, out string fileKey)
+        {
+            fileKey = string.Empty;
+            if (!state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle) || currentHandle is null)
+            {
+                return nfsstat4.NFS4ERR_NOFILEHANDLE;
+            }
+
+            if (currentHandle.PathInfo.Kind == NfsPathKind.Directory)
+            {
+                return nfsstat4.NFS4ERR_ISDIR;
+            }
+
+            fileKey = BuildOpenFileKey(currentHandle);
+            return nfsstat4.NFS4_OK;
         }
 
         private Nfs40CompoundOperationResult HandleRenew(nfs_argop4 operation)
@@ -2819,7 +3122,7 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             Nfs40ClientRegistrationResult registration =
-                _stateManager.RegisterClient(arguments.client, arguments.callback, arguments.callback_ident);
+                _stateManager.RegisterClient(arguments.client, arguments.callback, arguments.callback_ident, GetCallerPrincipal());
             return CreateSetClientIdResult(
                 registration.Status,
                 registration.Status == nfsstat4.NFS4_OK
@@ -2834,7 +3137,13 @@ namespace OpenNFS.Protocol.V40.Compound
                             Value = registration.ConfirmationVerifier,
                         },
                     }
-                    : null);
+                    : null,
+                new clientaddr4
+                {
+                    // RFC 7530 16.33.3: NFS4ERR_CLID_INUSE returns the callback address of the client using the id.
+                    r_netid = registration.ClientUsingNetId,
+                    r_addr = registration.ClientUsingAddress,
+                });
         }
 
         private Nfs40CompoundOperationResult HandleSetClientIdConfirm(nfs_argop4 operation)
@@ -2846,7 +3155,32 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             return CreateSetClientIdConfirmResult(
-                _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm));
+                _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm, GetCallerPrincipal()));
+        }
+
+        /// <summary>
+        /// The principal SETCLIENTID and SETCLIENTID_CONFIRM compare (RFC 7530 16.33.5 and 16.34.5): the RPCSEC_GSS
+        /// principal, the AUTH_SYS uid, or the flavor alone.
+        /// </summary>
+        private static string GetCallerPrincipal()
+        {
+            NfsCallerContext? caller = NfsCallerContextScope.Current;
+            if (caller is null)
+            {
+                return string.Empty;
+            }
+
+            if (caller.GssPrincipal is not null)
+            {
+                return "gss:" + caller.GssPrincipal;
+            }
+
+            if (caller.AuthSys is not null)
+            {
+                return "sys:" + caller.AuthSys.Uid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return "flavor:" + caller.AuthFlavor.ToString();
         }
 
         private async Task<Nfs40CompoundOperationResult> HandlePutFileHandleAsync(
@@ -2954,17 +3288,22 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateWriteResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
             string fileKey = BuildOpenFileKey(refreshedHandle);
-            nfsstat4 stateStatus = _stateManager.ValidateWriteState(arguments.stateid, fileKey);
-            if (stateStatus == nfsstat4.NFS4_OK)
+            nfsstat4 stateStatus = _stateManager.ValidateIoState(arguments.stateid, fileKey, write: true);
+            if (stateStatus == nfsstat4.NFS4_OK || stateStatus == nfsstat4.NFS4ERR_LOCKED)
             {
-                stateStatus = await _stateManager.CheckGraceIoAsync(
+                // RFC 7530 9.6.2: NFS4ERR_GRACE for a conflict with reclaimable state comes before NFS4ERR_LOCKED.
+                nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
                     arguments.stateid, fileKey, NfsStateIoKind.Write, arguments.offset!.Value, Math.Max(1UL, (ulong)(arguments.data?.Length ?? 0)), cancellationToken).ConfigureAwait(false);
+                if (graceStatus != nfsstat4.NFS4_OK)
+                {
+                    stateStatus = graceStatus;
+                }
             }
 
             if (stateStatus != nfsstat4.NFS4_OK)
@@ -3021,7 +3360,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (writeResponse.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateWriteResult(
-                    writeResponse.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(writeResponse.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3070,16 +3409,25 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
             {
                 return CreateReadResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
 
-            nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
-                arguments.stateid, BuildOpenFileKey(refreshedHandle), NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
-            if (graceStatus != nfsstat4.NFS4_OK)
+            // RFC 7530 9.1.4.4 and 9.1.6: READ validates its stateid like WRITE does.
+            string readFileKey = BuildOpenFileKey(refreshedHandle);
+            nfsstat4 readStateStatus = _stateManager.ValidateIoState(arguments.stateid, readFileKey, write: false);
+            if (readStateStatus != nfsstat4.NFS4_OK && readStateStatus != nfsstat4.NFS4ERR_LOCKED)
             {
-                return CreateReadResult(graceStatus);
+                return CreateReadResult(readStateStatus);
+            }
+
+            // RFC 7530 9.6.2: NFS4ERR_GRACE for a conflict with reclaimable state comes before NFS4ERR_LOCKED.
+            nfsstat4 graceStatus = await _stateManager.CheckGraceIoAsync(
+                arguments.stateid, readFileKey, NfsStateIoKind.Read, arguments.offset.Value, Math.Max(1UL, arguments.count.Value), cancellationToken).ConfigureAwait(false);
+            if (graceStatus != nfsstat4.NFS4_OK || readStateStatus != nfsstat4.NFS4_OK)
+            {
+                return CreateReadResult(graceStatus != nfsstat4.NFS4_OK ? graceStatus : readStateStatus);
             }
 
             // RFC 7530 16.23.4: the server may return fewer bytes than count. A count above maxread is clamped before the
@@ -3143,7 +3491,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.Directory)
             {
                 return CreateReadDirectoryResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_NOTDIR);
             }
@@ -3155,11 +3503,34 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            if (_server.Settings.InstrumentedDirectoryPaging is not null)
+            if (Nfs40AttributeEncoder.RequestsWriteOnlyAttribute(arguments.attr_request))
             {
-                return await ReadDirectoryPageAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+                // RFC 7530 5.5 and 16.24.4: a write-only attribute cannot be read, so asking for one is NFS4ERR_INVAL.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_INVAL);
             }
 
+            try
+            {
+                if (_server.Settings.InstrumentedDirectoryPaging is not null)
+                {
+                    return await ReadDirectoryPageAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+                }
+
+                return await ReadWholeDirectoryAsync(arguments, refreshedHandle, requestedCookie, cancellationToken).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // RFC 7530 16.24.4: a directory the caller may not read (mode 000) is NFS4ERR_ACCESS.
+                return CreateReadDirectoryResult(nfsstat4.NFS4ERR_ACCESS);
+            }
+        }
+
+        private async Task<Nfs40CompoundOperationResult> ReadWholeDirectoryAsync(
+            READDIR4args arguments,
+            Nfs40CompoundResolvedHandle refreshedHandle,
+            ulong requestedCookie,
+            CancellationToken cancellationToken)
+        {
             NfsReadDirectoryResponse directoryResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadDirectoryAsync(
                     new NfsReadDirectoryRequest(
@@ -3192,7 +3563,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             // RFC 7530 16.24.4: maxcount bounds the READDIR4resok; the server may return less, so it is also held to the
             // server's own transfer maximum.
-            uint maximumCount = Math.Min(arguments.maxcount.Value, (uint)_server.Settings.MaximumIoSize);
+            uint maximumCount = Math.Min(arguments.maxcount!.Value, (uint)_server.Settings.MaximumIoSize);
             READDIR4res emptyResult = CreateReadDirectorySuccessResult(
                 currentVerifier,
                 new List<entry4>(),
@@ -3360,7 +3731,7 @@ namespace OpenNFS.Protocol.V40.Compound
             if (refreshedHandle.PathInfo.Kind != NfsPathKind.SymbolicLink)
             {
                 return CreateReadLinkResult(
-                    refreshedHandle.PathInfo.Kind == NfsPathKind.Other
+                    IsUnsupportedObject(refreshedHandle.PathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_INVAL);
             }
@@ -3435,7 +3806,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(refreshStatus);
             }
 
-            if (refreshedDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedDirectory.PathInfo))
             {
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3457,9 +3828,16 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (childPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(childPathInfo))
             {
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTSUPP);
+            }
+
+            if (childPathInfo.Kind == NfsPathKind.Directory
+                && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false))
+            {
+                // RFC 7530 13.1.4.10: removing a directory that is not empty is NFS4ERR_NOTEMPTY.
+                return CreateRemoveResult(nfsstat4.NFS4ERR_NOTEMPTY);
             }
 
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
@@ -3531,8 +3909,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(targetRefreshStatus);
             }
 
-            if (refreshedSourceDirectory.PathInfo.Kind == NfsPathKind.Other
-                || refreshedTargetDirectory.PathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(refreshedSourceDirectory.PathInfo)
+                || IsUnsupportedObject(refreshedTargetDirectory.PathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3568,7 +3946,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOENT);
             }
 
-            if (sourceChildPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(sourceChildPathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3611,7 +3989,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             NfsPathInfo destinationChildPathInfo =
                 await LookupChildPathInfoAsync(refreshedTargetDirectory.Target, newName, cancellationToken).ConfigureAwait(false);
-            if (destinationChildPathInfo.Kind == NfsPathKind.Other)
+            if (IsUnsupportedObject(destinationChildPathInfo))
             {
                 return CreateRenameResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
@@ -3739,13 +4117,35 @@ namespace OpenNFS.Protocol.V40.Compound
             return CreateSaveFileHandleResult(nfsstat4.NFS4_OK);
         }
 
-        private static nfsstat4 ValidateLockableFile(NfsPathKind pathKind)
+        private static NfsSpecialFileKind MapSpecialFileKind(nfs_ftype4 type)
         {
-            return pathKind switch
+            return type switch
+            {
+                nfs_ftype4.NF4FIFO => NfsSpecialFileKind.Fifo,
+                nfs_ftype4.NF4SOCK => NfsSpecialFileKind.Socket,
+                nfs_ftype4.NF4CHR => NfsSpecialFileKind.CharacterDevice,
+                _ => NfsSpecialFileKind.BlockDevice,
+            };
+        }
+
+        private static bool IsUnsupportedObject(NfsPathInfo pathInfo)
+        {
+            // A host object of another kind is refused unless the host reports it as a special file, which the server
+            // serves as a non-directory, non-regular object (RFC 7530 5.8.1.2).
+            return pathInfo.Kind == NfsPathKind.Other && !pathInfo.SpecialFileKind.HasValue;
+        }
+
+        private static nfsstat4 ValidateLockableFile(NfsPathInfo pathInfo)
+        {
+            if (IsUnsupportedObject(pathInfo))
+            {
+                return nfsstat4.NFS4ERR_NOTSUPP;
+            }
+
+            return pathInfo.Kind switch
             {
                 NfsPathKind.File => nfsstat4.NFS4_OK,
                 NfsPathKind.Directory => nfsstat4.NFS4ERR_ISDIR,
-                NfsPathKind.Other => nfsstat4.NFS4ERR_NOTSUPP,
                 _ => nfsstat4.NFS4ERR_INVAL,
             };
         }
@@ -4038,14 +4438,27 @@ namespace OpenNFS.Protocol.V40.Compound
             bool existingFile,
             CancellationToken cancellationToken)
         {
-            ulong? size = update.Size;
+            // RFC 7530 16.16.5: when an UNCHECKED4 create finds the file, createattrs are not used, except that a
+            // size of zero truncates it.
+            ulong? size = existingFile && update.Size != 0UL ? null : update.Size;
             uint? mode = existingFile ? null : update.Mode;
             DateTimeOffset? accessTimeUtc = existingFile ? null : update.AccessTimeUtc;
             DateTimeOffset? modificationTimeUtc = existingFile ? null : update.ModificationTimeUtc;
+            List<int> applied = new List<int>();
+            if (!existingFile)
+            {
+                nfsstat4 identityAndAclStatus =
+                    await ApplyIdentityAndAclAsync(openedHandle, update, applied, cancellationToken).ConfigureAwait(false);
+                if (identityAndAclStatus != nfsstat4.NFS4_OK)
+                {
+                    return (identityAndAclStatus, Array.Empty<int>());
+                }
+            }
 
             if (!size.HasValue && !mode.HasValue && !accessTimeUtc.HasValue && !modificationTimeUtc.HasValue)
             {
-                return (nfsstat4.NFS4_OK, Array.Empty<int>());
+                applied.Sort();
+                return (nfsstat4.NFS4_OK, applied.ToArray());
             }
 
             try
@@ -4069,7 +4482,6 @@ namespace OpenNFS.Protocol.V40.Compound
                 return (MapAttributeMutationException(exception), Array.Empty<int>());
             }
 
-            List<int> applied = new List<int>();
             if (size.HasValue)
             {
                 applied.Add((int)Nfs40Constants.FATTR4_SIZE);
@@ -4090,7 +4502,61 @@ namespace OpenNFS.Protocol.V40.Compound
                 applied.Add((int)Nfs40Constants.FATTR4_TIME_MODIFY_SET);
             }
 
+            applied.Sort();
             return (nfsstat4.NFS4_OK, applied.ToArray());
+        }
+
+        private async Task<nfsstat4> ApplyIdentityAndAclAsync(
+            Nfs40CompoundResolvedHandle handle,
+            Nfs40SetAttributeUpdate update,
+            List<int> appliedAttributeIds,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                if (update.HasAclUpdate)
+                {
+                    await _server.Capabilities.TrackedAcls!.SetAclAsync(
+                        new NfsSetAclRequest(
+                            handle.Target.SourcePath,
+                            handle.PathInfo.Kind,
+                            update.AclEntries,
+                            cancellationToken)).ConfigureAwait(false);
+                    appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_ACL);
+                }
+
+                if (update.HasIdentityUpdate)
+                {
+                    _ = await _server.Capabilities.TrackedIdMapper!.SetIdentityAsync(
+                        new NfsSetIdentityRequest(
+                            handle.Target.SourcePath,
+                            handle.PathInfo.Kind,
+                            update.Owner,
+                            update.OwnerGroup,
+                            cancellationToken)).ConfigureAwait(false);
+                    if (update.Owner is not null)
+                    {
+                        appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_OWNER);
+                    }
+
+                    if (update.OwnerGroup is not null)
+                    {
+                        appliedAttributeIds.Add((int)Nfs40Constants.FATTR4_OWNER_GROUP);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                return update.HasIdentityUpdate
+                    ? Nfs40MutationSupport.MapIdentityException(exception)
+                    : Nfs40MutationSupport.MapAclException(exception);
+            }
+
+            return nfsstat4.NFS4_OK;
         }
 
         private static bool HasRequestedAttributes(fattr4? attributes)
@@ -4199,11 +4665,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateOpenAttributeResult(refreshStatus);
             }
 
-            if (refreshedHandle.PathInfo.Kind == NfsPathKind.Other)
-            {
-                return CreateOpenAttributeResult(nfsstat4.NFS4ERR_BADTYPE);
-            }
-
+            // RFC 7530 16.17.5: without named attribute support every object gets NFS4ERR_NOTSUPP (NFS4ERR_BADTYPE is not
+            // an OPENATTR error).
             return CreateOpenAttributeResult(nfsstat4.NFS4ERR_NOTSUPP);
         }
 
@@ -4214,7 +4677,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReleaseLockOwnerResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            return CreateReleaseLockOwnerResult(nfsstat4.NFS4ERR_NOTSUPP);
+            return CreateReleaseLockOwnerResult(_stateManager.ReleaseLockOwner(
+                operation.oprelease_lockowner.lock_owner.clientid,
+                operation.oprelease_lockowner.lock_owner.owner ?? Array.Empty<byte>()));
         }
 
         private static READDIR4res CreateReadDirectorySuccessResult(
@@ -4311,12 +4776,22 @@ namespace OpenNFS.Protocol.V40.Compound
             string entryName,
             CancellationToken cancellationToken)
         {
-            NfsLookupPathResponse lookupResponse =
-                await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
-                    new NfsLookupPathRequest(
-                        directoryTarget.SourcePath,
-                        entryName,
-                        cancellationToken)).ConfigureAwait(false);
+            NfsLookupPathResponse lookupResponse;
+            try
+            {
+                lookupResponse =
+                    await _server.Settings.InstrumentedFileSystem.LookupPathAsync(
+                        new NfsLookupPathRequest(
+                            directoryTarget.SourcePath,
+                            entryName,
+                            cancellationToken)).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The directory may not be searched; the operation that asked fails on the host call it makes next.
+                return new NfsPathInfo(OpenNFS.Server.Internal.NfsSourcePath.Combine(directoryTarget.SourcePath, entryName), NfsPathKind.Missing);
+            }
+
             return lookupResponse.PathInfo;
         }
 
@@ -4373,6 +4848,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _server.ResolveFileHandleAsync(
                     new NfsResolveFileHandleRequest(new NfsFileHandle(fileHandleBytes), cancellationToken)).ConfigureAwait(false);
 
+            if (resolutionResponse.Resolution.IsMalformed && !resolutionResponse.Resolution.Found)
+            {
+                // RFC 7530 4.2.3 and 16.20.4: bytes that are not in the server's handle format are NFS4ERR_BADHANDLE.
+                throw new InvalidDataException("The supplied NFSv4 filehandle is not in the server's handle format.");
+            }
+
             if (!resolutionResponse.Resolution.Found || resolutionResponse.Resolution.Target is null)
             {
                 throw new FileNotFoundException("The supplied NFSv4 filehandle could not be resolved.");
@@ -4393,6 +4874,104 @@ namespace OpenNFS.Protocol.V40.Compound
                 new NfsFileHandle(fileHandleBytes),
                 resolutionResponse.Resolution.Target,
                 pathInfoResponse.PathInfo);
+        }
+
+        private static nfsstat4 PrecheckOperation(nfs_argop4 operation, Nfs40CompoundState state)
+        {
+            bool hasHandle = state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? _);
+            switch (operation.argop)
+            {
+                case nfs_opnum4.OP_LOCK:
+                    return hasHandle ? ValidateLockRange(operation.oplock?.offset, operation.oplock?.length) : nfsstat4.NFS4_OK;
+                case nfs_opnum4.OP_LOCKT:
+                    return hasHandle ? ValidateLockRange(operation.oplockt?.offset, operation.oplockt?.length) : nfsstat4.NFS4_OK;
+                case nfs_opnum4.OP_LOCKU:
+                    return hasHandle ? ValidateLockRange(operation.oplocku?.offset, operation.oplocku?.length) : nfsstat4.NFS4_OK;
+                default:
+                    return nfsstat4.NFS4_OK;
+            }
+        }
+
+        /// <summary>
+        /// RFC 7530 16.10.4: a lock length of zero, or a length other than NFS4_UINT64_MAX whose range passes 2^64 - 1, is
+        /// NFS4ERR_INVAL.
+        /// </summary>
+        private static nfsstat4 ValidateLockRange(offset4? offset, length4? length)
+        {
+            if (offset is null || length is null)
+            {
+                return nfsstat4.NFS4_OK;
+            }
+
+            if (length.Value == 0UL || (length.Value != ulong.MaxValue && length.Value > ulong.MaxValue - offset.Value))
+            {
+                return nfsstat4.NFS4ERR_INVAL;
+            }
+
+            return nfsstat4.NFS4_OK;
+        }
+
+        /// <summary>
+        /// RFC 7530 16.1.4: ACCESS reports the rights the server would allow, so MODIFY, EXTEND and DELETE are not granted
+        /// on an export the host exported read-only.
+        /// </summary>
+        private async Task<Nfs40CompoundOperationResult> RestrictAccessOnReadOnlyExportAsync(
+            Nfs40CompoundOperationResult result,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            ACCESS4resok? granted = result.ResponseOperation.opaccess?.resok4;
+            if (result.Status != nfsstat4.NFS4_OK
+                || granted is null
+                || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle)
+                || currentHandle is null
+                || !await IsReadOnlyExportAsync(currentHandle, cancellationToken).ConfigureAwait(false))
+            {
+                return result;
+            }
+
+            granted.access &= ~(uint)(Nfs40Constants.ACCESS4_MODIFY | Nfs40Constants.ACCESS4_EXTEND | Nfs40Constants.ACCESS4_DELETE);
+            return result;
+        }
+
+        private async Task<bool> IsReadOnlyExportAsync(Nfs40CompoundResolvedHandle handle, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<OpenNfsExportDefinition> exports = await _server.GetExportsAsync(cancellationToken).ConfigureAwait(false);
+            for (int index = 0; index < exports.Count; index++)
+            {
+                if (string.Equals(exports[index].ExportPath, handle.Target.ExportPath, StringComparison.Ordinal))
+                {
+                    return exports[index].ReadOnly;
+                }
+            }
+
+            return false;
+        }
+
+        private async Task<bool> ModifiesReadOnlyExportAsync(
+            nfs_argop4 operation,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            bool modifies = operation.argop switch
+            {
+                nfs_opnum4.OP_CREATE => true,
+                nfs_opnum4.OP_LINK => true,
+                nfs_opnum4.OP_REMOVE => true,
+                nfs_opnum4.OP_RENAME => true,
+                nfs_opnum4.OP_SETATTR => true,
+                nfs_opnum4.OP_WRITE => true,
+                nfs_opnum4.OP_OPEN => operation.opopen is not null
+                    && ((operation.opopen.share_access & 2U) != 0U
+                        || operation.opopen.openhow?.opentype == opentype4.OPEN4_CREATE),
+                _ => false,
+            };
+            if (!modifies || !state.TryGetCurrentHandle(out Nfs40CompoundResolvedHandle? currentHandle) || currentHandle is null)
+            {
+                return false;
+            }
+
+            return await IsReadOnlyExportAsync(currentHandle, cancellationToken).ConfigureAwait(false);
         }
 
         private static OpenNfsExportDefinition SelectRootExport(IReadOnlyList<OpenNfsExportDefinition> exports)

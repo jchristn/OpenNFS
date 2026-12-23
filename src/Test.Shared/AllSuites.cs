@@ -1,6 +1,7 @@
 namespace Test.Shared
 {
     using System.Collections.Generic;
+    using Test.Shared.Compliance;
     using Touchstone.Core;
 
     /// <summary>
@@ -23,7 +24,7 @@ namespace Test.Shared
         {
             get
             {
-                return new List<TestSuiteDescriptor>
+                List<TestSuiteDescriptor> suites = new List<TestSuiteDescriptor>
                 {
                     ReleaseReadinessSuites.Create(),
                     GeneratorSuites.RpcXdrSuites(),
@@ -70,6 +71,9 @@ namespace Test.Shared
                     HardeningLimitSuites.Create(),
                     HardeningIoLimitSuites.Create()
                 };
+
+                suites.AddRange(ComplianceSuites.CreateAll());
+                return suites;
             }
         }
 

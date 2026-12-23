@@ -1,0 +1,7 @@
+# Connectathon (cthon04) tests that are expected to fail against OpenNFS over a Linux kernel vers=4.1 mount.
+#
+# One test per line as <subset>/<test> (printed as "CTHON <subset>/<test> PASS|FAIL" by run-cthon04.sh); MOUNT is the
+# mount itself. Text after "#" is the reason and is required for every entry: name the specification section or the
+# missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
+# Compared by the Touchstone case Compliance-NFSv4-1.Cthon04AgainstOpenNfs.
+

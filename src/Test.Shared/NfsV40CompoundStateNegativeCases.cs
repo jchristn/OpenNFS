@@ -204,6 +204,12 @@ namespace Test.Shared
                                     0U,
                                     new[]
                                     {
+                                        CreatePutFileHandleArgop(docsHandle),
+                                        new nfs_argop4
+                                        {
+                                            argop = nfs_opnum4.OP_LOOKUP,
+                                            oplookup = CreateLookupArguments("notes.txt"),
+                                        },
                                         new nfs_argop4
                                         {
                                             argop = nfs_opnum4.OP_OPEN_CONFIRM,
@@ -218,7 +224,7 @@ namespace Test.Shared
                                         },
                                     }),
                                 cancellationToken).ConfigureAwait(false));
-                        stateid4 confirmedStateIdA = confirmOpenAResult.resarray?[0].opopen_confirm?.resok4?.open_stateid
+                        stateid4 confirmedStateIdA = confirmOpenAResult.resarray?[2].opopen_confirm?.resok4?.open_stateid
                             ?? throw new InvalidOperationException("Expected the first client's OPEN_CONFIRM to succeed before testing share denial.");
 
                         COMPOUND4res setClientIdBResult = ReadCompoundReply(
@@ -307,6 +313,12 @@ namespace Test.Shared
                                     0U,
                                     new[]
                                     {
+                                        CreatePutFileHandleArgop(docsHandle),
+                                        new nfs_argop4
+                                        {
+                                            argop = nfs_opnum4.OP_LOOKUP,
+                                            oplookup = CreateLookupArguments("notes.txt"),
+                                        },
                                         new nfs_argop4
                                         {
                                             argop = nfs_opnum4.OP_CLOSE,

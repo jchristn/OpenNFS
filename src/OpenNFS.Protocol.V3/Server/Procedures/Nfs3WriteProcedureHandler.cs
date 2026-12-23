@@ -42,6 +42,11 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 resolution.PathInfo,
                 resolution.PathInfo);
 
+            if (await Nfs3ReadOnlyExportSupport.IsReadOnlyAsync(_server, resolution.Target!, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateFailureResult(nfsstat3.NFS3ERR_ROFS, currentWcc);
+            }
+
             if (resolution.PathInfo!.Kind == NfsPathKind.Directory)
             {
                 return CreateFailureResult(nfsstat3.NFS3ERR_ISDIR, currentWcc);

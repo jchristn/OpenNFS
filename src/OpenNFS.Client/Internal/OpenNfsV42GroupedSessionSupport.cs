@@ -225,8 +225,9 @@ namespace OpenNFS.Client.Internal
             };
         }
 
-        private static OpenNfsCompoundRequest BuildDestroySessionRequest(byte[] sessionId, ulong clientId)
+        private static OpenNfsCompoundRequest BuildDestroySessionRequest(byte[] sessionId)
         {
+            // RFC 8881 18.37.3: without a leading SEQUENCE, DESTROY_SESSION MUST be the only operation (NFS4ERR_NOT_ONLY_OP).
             return new OpenNfsCompoundRequest(
                 OpenNfsProtocolVersion.Nfs42,
                 "client-v42-destroy-session",
@@ -242,6 +243,17 @@ namespace OpenNFS.Client.Internal
                                     Value = sessionId,
                                 },
                             }.WriteTo)),
+                });
+        }
+
+        private static OpenNfsCompoundRequest BuildDestroyClientIdRequest(ulong clientId)
+        {
+            // RFC 8881 18.50.3: without a leading SEQUENCE, DESTROY_CLIENTID MUST be the only operation (NFS4ERR_NOT_ONLY_OP).
+            return new OpenNfsCompoundRequest(
+                OpenNfsProtocolVersion.Nfs42,
+                "client-v42-destroy-clientid",
+                new OpenNfsCompoundOperation[]
+                {
                     new OpenNfsCompoundOperation(
                         (uint)nfs_opnum4.OP_DESTROY_CLIENTID,
                         EncodeV42Payload(
@@ -345,7 +357,10 @@ namespace OpenNFS.Client.Internal
             try
             {
                 await state.ConnectionManager.CurrentConnection
-                    .ExecuteAsync(BuildDestroySessionRequest(state.SessionId, state.ClientId), "NFSv4.2 DESTROY_SESSION", CancellationToken.None)
+                    .ExecuteAsync(BuildDestroySessionRequest(state.SessionId), "NFSv4.2 DESTROY_SESSION", CancellationToken.None)
+                    .ConfigureAwait(false);
+                await state.ConnectionManager.CurrentConnection
+                    .ExecuteAsync(BuildDestroyClientIdRequest(state.ClientId), "NFSv4.2 DESTROY_CLIENTID", CancellationToken.None)
                     .ConfigureAwait(false);
             }
             catch (Exception)

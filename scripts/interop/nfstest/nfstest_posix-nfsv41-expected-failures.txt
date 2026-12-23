@@ -1,0 +1,14 @@
+# NetApp nfstest_posix tests that are expected to fail against OpenNFS over a Linux kernel vers=4.1 mount.
+#
+# One test per line as <program>/<test> (printed as "NFSTEST <program>/<test> PASS|FAIL" by run-nfstest.sh). A test
+# fails when any of its assertions fails. Text after "#" is the reason and is required for every entry: name the
+# specification section or the missing feature. A failure not listed here fails the run, and so does a listed test that
+# passes (remove its entry). Compared by Compliance-NFSv4-1.NfstestPosixAgainstOpenNfs.
+
+nfstest_posix/access   # ACCESS grants uid 1000 write to a mode 0555 file it does not own: LocalNfsFileSystem answers with the server process's own rights, not the caller's (RFC 8881 18.1.3: the reply is the server's permission check for the caller); the OpenNFS process runs unprivileged and does not impersonate callers
+nfstest_posix/fstat    # st_uid and st_gid are 4294967294 (nobody): the owner and owner_group strings OpenNFS returns for LocalNfsFileSystem files do not map back to the caller's uid on the Linux client (RFC 8881 5.9)
+nfstest_posix/lstat    # same as fstat
+nfstest_posix/stat     # same as fstat
+nfstest_posix/link     # st_ctime does not change after link(): the time_metadata OpenNFS reports for LocalNfsFileSystem files does not move when the link count changes (RFC 8881 5.8.2.42, time_metadata is the time of the last metadata change)
+nfstest_posix/chmod    # same as link: st_ctime does not change after chmod()
+nfstest_posix/unlink   # close() after unlink of an open file gets ESTALE: the client's silly rename moves the file and the path-mapped handles of PersistentMappingHandleProvider go stale (persistent filehandles, RFC 8881 4.2.2, are another 0.3.0 item)

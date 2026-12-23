@@ -753,9 +753,10 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(arguments);
             ArgumentNullException.ThrowIfNull(session);
             callback_sec_parms4[] parameters = arguments.bca_sec_parms ?? Array.Empty<callback_sec_parms4>();
-            if (!HasUsableCallbackSecurity(parameters))
+            nfsstat4 securityStatus = CheckCallbackSecurity(parameters);
+            if (securityStatus != nfsstat4.NFS4_OK)
             {
-                return new BACKCHANNEL_CTL4res { bcr_status = nfsstat4.NFS4ERR_ENCR_ALG_UNSUPP };
+                return new BACKCHANNEL_CTL4res { bcr_status = securityStatus };
             }
 
             lock (_Gate)
@@ -2013,23 +2014,29 @@ namespace OpenNFS.Server.Internal.V41
             return list;
         }
 
-        private static bool HasUsableCallbackSecurity(callback_sec_parms4[] parameters)
+        private static nfsstat4 CheckCallbackSecurity(callback_sec_parms4[] parameters)
         {
             if (parameters.Length == 0)
             {
-                return true;
+                return nfsstat4.NFS4_OK;
             }
 
+            bool gss = false;
             for (int index = 0; index < parameters.Length; index++)
             {
                 uint flavor = parameters[index].cb_secflavor;
                 if (flavor == 0U || flavor == 1U)
                 {
-                    return true;
+                    return nfsstat4.NFS4_OK;
                 }
+
+                gss |= flavor == 6U;
             }
 
-            return false;
+            // RFC 8881 18.33.3 and 18.36.3: RPCSEC_GSS parameters name a gcbp_handle_from_server; this server holds no
+            // RPCSEC_GSS contexts, so the handle does not exist, which is NFS4ERR_NOENT. Any other flavor is an invalid
+            // argument. NFS4ERR_ENCR_ALG_UNSUPP is defined for EXCHANGE_ID only (15.2).
+            return gss ? nfsstat4.NFS4ERR_NOENT : nfsstat4.NFS4ERR_INVAL;
         }
 
         private static Nfs41SequenceDecision SequenceError(nfsstat4 status)
@@ -2202,9 +2209,10 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             callback_sec_parms4[] security = arguments.csa_sec_parms ?? Array.Empty<callback_sec_parms4>();
-            if (!HasUsableCallbackSecurity(security))
+            nfsstat4 securityStatus = CheckCallbackSecurity(security);
+            if (securityStatus != nfsstat4.NFS4_OK)
             {
-                return new CREATE_SESSION4res { csr_status = nfsstat4.NFS4ERR_ENCR_ALG_UNSUPP };
+                return new CREATE_SESSION4res { csr_status = securityStatus };
             }
 
             if (client.Sessions.Count >= _Limits.MaximumSessionsPerClient)

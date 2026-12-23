@@ -216,12 +216,14 @@
                                 cancellationToken).ConfigureAwait(false);
 
                             COMPOUND4res unsupportedAttributesResult = ReadCompoundReply(unsupportedAttributesReply);
-                            if (unsupportedAttributesResult.status != nfsstat4.NFS4ERR_ATTRNOTSUPP
+                            // RFC 7530 16.7.4: an unsupported attribute is left out of the GETATTR reply, it is not an error.
+                            if (unsupportedAttributesResult.status != nfsstat4.NFS4_OK
                                 || unsupportedAttributesResult.resarray is null
                                 || unsupportedAttributesResult.resarray.Length != 2
-                                || unsupportedAttributesResult.resarray[1].opgetattr?.status != nfsstat4.NFS4ERR_ATTRNOTSUPP)
+                                || unsupportedAttributesResult.resarray[1].opgetattr?.status != nfsstat4.NFS4_OK
+                                || Nfs40AttributeEncoder.GetRequestedAttributeIds(unsupportedAttributesResult.resarray[1].opgetattr?.resok4?.obj_attributes?.attrmask).Count != 0)
                             {
-                                throw new InvalidOperationException("Expected GETATTR owner/owner_group requests without an id mapper to fail with NFS4ERR_ATTRNOTSUPP.");
+                                throw new InvalidOperationException("Expected GETATTR owner/owner_group requests without an id mapper to succeed and leave both attributes out.");
                             }
                         }),
             };

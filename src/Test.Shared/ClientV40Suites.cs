@@ -332,12 +332,12 @@ namespace Test.Shared
                                     COMPOUND4res decodedReleaseLockOwnerReply = OpenNfsV40ReplyDecoder.ReadCompoundResult(
                                         releaseLockOwnerReply.EncodedReply,
                                         "Raw NFSv4.0 COMPOUND");
-                                    if (decodedReleaseLockOwnerReply.status != nfsstat4.NFS4ERR_NOTSUPP
+                                    if (decodedReleaseLockOwnerReply.status != nfsstat4.NFS4ERR_STALE_CLIENTID
                                         || decodedReleaseLockOwnerReply.resarray is null
                                         || decodedReleaseLockOwnerReply.resarray.Length != 1
-                                        || decodedReleaseLockOwnerReply.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_NOTSUPP)
+                                        || decodedReleaseLockOwnerReply.resarray[0].oprelease_lockowner?.status != nfsstat4.NFS4ERR_STALE_CLIENTID)
                                     {
-                                        throw new InvalidOperationException("Expected the raw NFSv4.0 client surface to preserve RELEASE_LOCKOWNER capability-gated NOTSUPP results.");
+                                        throw new InvalidOperationException("Expected the raw NFSv4.0 client surface to preserve the RELEASE_LOCKOWNER NFS4ERR_STALE_CLIENTID result for an unknown client ID (RFC 7530 16.37).");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
@@ -578,10 +578,13 @@ namespace Test.Shared
                                             },
                                             cancellationToken).ConfigureAwait(false);
 
+                                    // RFC 7530 16.7.4: the server leaves unsupported owner and owner_group out of a successful GETATTR.
                                     if (missingEntrySecurityInfo.Status != OpenNfsV40Status.NoEnt
-                                        || unsupportedAttributes.Status != OpenNfsV40Status.AttributeNotSupported)
+                                        || unsupportedAttributes.Status != OpenNfsV40Status.Ok
+                                        || unsupportedAttributes.Attributes?.Owner is not null
+                                        || unsupportedAttributes.Attributes?.OwnerGroup is not null)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 SECINFO and identity attribute requests to preserve NOENT and ATTRNOTSUPP failures.");
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 SECINFO to preserve NOENT and identity attributes without an id mapper to be left out.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
@@ -699,10 +702,12 @@ namespace Test.Shared
                                         },
                                         cancellationToken).ConfigureAwait(false);
 
-                                    if (getAclResult.Status != OpenNfsV40Status.AttributeNotSupported
+                                    // RFC 7530 16.7.4 and 16.32.4: GETATTR leaves the unsupported acl out; SETATTR of it is NFS4ERR_ATTRNOTSUPP.
+                                    if (getAclResult.Status != OpenNfsV40Status.Ok
+                                        || getAclResult.Entries.Count != 0
                                         || setAclResult.Status != OpenNfsV40Status.AttributeNotSupported)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 ACL helpers to preserve ATTRNOTSUPP when the host does not expose ACL capability.");
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 ACL helpers to read no ACL and refuse to set one when the host does not expose ACL capability.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
@@ -902,7 +907,7 @@ namespace Test.Shared
                                         openConfirmResult.StateId!,
                                         3U,
                                         OpenNfsV40ShareAccess.Read,
-                                        OpenNfsV40ShareDeny.None,
+                                        OpenNfsV40ShareDeny.Write,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40StateIdResult closeResult = await client.Files.CloseV40Async(
                                         downgradeResult.StateId!,
@@ -1003,6 +1008,7 @@ namespace Test.Shared
                                         1U,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40StateIdResult badStateClose = await client.Files.CloseV40Async(
+                                        firstOpen.ObjectFileHandle.ToArray(),
                                         new OpenNfsV40StateId(confirmOpenA.StateId!.SequenceId, new byte[12]),
                                         3U,
                                         cancellationToken).ConfigureAwait(false);
@@ -1871,7 +1877,7 @@ namespace Test.Shared
                     new TestCaseDescriptor(
                         suiteId: "ClientV40Suites",
                         caseId: "GroupedLeaseExpiryRecoveryNegative",
-                        displayName: "Grouped NFSv4.0 APIs surface BAD_STATEID and STALE_CLIENTID results before lease-expiry recovery",
+                        displayName: "Grouped NFSv4.0 APIs surface NFS4ERR_EXPIRED for an expired lease (RFC 7530 9.6.3, 16.29.4)",
                         tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                         executeAsync: async cancellationToken =>
                         {
@@ -1962,11 +1968,12 @@ namespace Test.Shared
                                         || !stateClientLock.IsSuccess
                                         || !renewClientSet.IsSuccess
                                         || !renewClientConfirm.IsSuccess
-                                        || expiredUnlock.Status != OpenNfsV40Status.BadStateId
-                                        || expiredRenew.Status != OpenNfsV40Status.StaleClientId
-                                        || staleOpen.Status != OpenNfsV40Status.StaleClientId)
+                                        || expiredUnlock.Status != OpenNfsV40Status.Expired
+                                        || expiredRenew.Status != OpenNfsV40Status.Expired
+                                        || staleOpen.Status != OpenNfsV40Status.Expired)
                                     {
-                                        throw new InvalidOperationException("Expected grouped NFSv4.0 clients to surface BAD_STATEID and STALE_CLIENTID after lease-expired state has been purged.");
+                                        // RFC 7530 9.6.3 and 16.29.4: an expired lease's stateids and client ID are NFS4ERR_EXPIRED.
+                                        throw new InvalidOperationException("Expected grouped NFSv4.0 clients to surface NFS4ERR_EXPIRED after lease-expired state has been purged.");
                                     }
                                 },
                                 cancellationToken).ConfigureAwait(false);
