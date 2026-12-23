@@ -95,7 +95,7 @@ namespace OpenNFS.Client.Internal
             }
             catch (Exception exception)
             {
-                OpenNfsClientInstrumentation.RecordAttempt(OpenNfsTelemetryNames.TransportTcp, startTimestamp, exception);
+                OpenNfsClientInstrumentation.RecordAttempt(OpenNfsTelemetryNames.TransportTcp, startTimestamp, GetAttemptFailure(request, attempt, exception));
                 throw;
             }
         }
@@ -114,9 +114,22 @@ namespace OpenNFS.Client.Internal
             }
             catch (Exception exception)
             {
-                OpenNfsClientInstrumentation.RecordAttempt(OpenNfsTelemetryNames.TransportUdp, startTimestamp, exception);
+                OpenNfsClientInstrumentation.RecordAttempt(OpenNfsTelemetryNames.TransportUdp, startTimestamp, GetAttemptFailure(request, attempt, exception));
                 throw;
             }
+        }
+
+        private static Exception GetAttemptFailure(OpenNfsRpcExecutionRequest request, OpenNfsTransportPipelineAttempt attempt, Exception exception)
+        {
+            // The pipeline cancels the attempt's token when the response timeout elapses; the attempt failed by timing out.
+            if (exception is OperationCanceledException && attempt.IsTimedOut)
+            {
+                return new TimeoutException(
+                    "The client operation '" + request.OperationName + "' exceeded the configured response timeout of " + attempt.ResponseTimeout + ".",
+                    exception);
+            }
+
+            return exception;
         }
 
         private static bool ShouldUseUdpFallback(OpenNfsRpcExecutionRequest request)

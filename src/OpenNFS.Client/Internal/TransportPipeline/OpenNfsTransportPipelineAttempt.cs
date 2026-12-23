@@ -1,9 +1,12 @@
 namespace OpenNFS.Client.Internal.TransportPipeline
 {
     using System;
+    using System.Threading;
 
     internal sealed class OpenNfsTransportPipelineAttempt
     {
+        private int _TimedOut;
+
         internal OpenNfsTransportPipelineAttempt(
             OpenNfsEndpoint endpoint,
             int attemptNumber,
@@ -40,5 +43,14 @@ namespace OpenNFS.Client.Internal.TransportPipeline
         internal TimeSpan ConnectionTimeout { get; }
 
         internal TimeSpan ResponseTimeout { get; }
+
+        // True once the pipeline abandoned this attempt because its response timeout elapsed. The transport then sees
+        // its token cancelled, which is a timeout of the attempt and not a cancellation by the caller.
+        internal bool IsTimedOut => Volatile.Read(ref _TimedOut) == 1;
+
+        internal void MarkTimedOut()
+        {
+            Volatile.Write(ref _TimedOut, 1);
+        }
     }
 }

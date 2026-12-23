@@ -6,10 +6,20 @@ namespace OpenNFS.Client.Internal.TransportPipeline
 
     internal static class OpenNfsTransportPipelineTimeout
     {
+        internal static Task<T> ExecuteAsync<T>(
+            Func<CancellationToken, Task<T>> action,
+            TimeSpan timeout,
+            string operationName,
+            CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(action, timeout, operationName, null, cancellationToken);
+        }
+
         internal static async Task<T> ExecuteAsync<T>(
             Func<CancellationToken, Task<T>> action,
             TimeSpan timeout,
             string operationName,
+            Action? onTimeout,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(action);
@@ -38,6 +48,12 @@ namespace OpenNFS.Client.Internal.TransportPipeline
             // example when a write fails as the connection closes. Observe that outcome so it never surfaces as an
             // UnobservedTaskException.
             ObserveAbandoned(operationTask);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                // Before the operation's token is cancelled, so the operation can tell this timeout from caller cancellation.
+                onTimeout?.Invoke();
+            }
+
             timeoutCancellationTokenSource.Cancel();
             cancellationToken.ThrowIfCancellationRequested();
             throw new TimeoutException("The client operation '" + operationName + "' exceeded the configured timeout of " + timeout + ".");

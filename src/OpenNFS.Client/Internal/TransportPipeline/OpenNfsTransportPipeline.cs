@@ -52,6 +52,7 @@ namespace OpenNFS.Client.Internal.TransportPipeline
                             token => sendAsync(attempt, token),
                             request.ResponseTimeout,
                             request.OperationName + " reply wait",
+                            attempt.MarkTimedOut,
                             cancellationToken).ConfigureAwait(false);
 
                         validateReply?.Invoke(attempt, reply);

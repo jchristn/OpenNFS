@@ -168,8 +168,10 @@ namespace Test.Shared
                         await using OpenNfsClient client = new OpenNfsClientBuilder()
                             .WithPrimaryEndpoint("127.0.0.1", closedPort)
                             .WithMountEndpoint("127.0.0.1", closedPort)
-                            .WithConnectionTimeout(TimeSpan.FromSeconds(2))
-                            .WithResponseTimeout(TimeSpan.FromSeconds(2))
+                            // Windows answers a SYN to a closed loopback port with RST and retries the connect for about
+                            // two seconds before it reports the refusal, so the timeouts leave room for that.
+                            .WithConnectionTimeout(TimeSpan.FromSeconds(15))
+                            .WithResponseTimeout(TimeSpan.FromSeconds(15))
                             .WithRetryPolicy(new OpenNfsRetryPolicy(maximumAttempts: 1))
                             .Build();
                         await client.ConnectAsync(cancellationToken).ConfigureAwait(false);

@@ -23,6 +23,7 @@ namespace Test.Shared
             cases.AddRange(TelemetryNfs41Cases.CreateCases());
             cases.AddRange(TelemetryFailureCases.CreateCases());
             cases.AddRange(TelemetryClientCases.CreateCases());
+            cases.AddRange(TelemetryClientTimeoutCases.CreateCases());
             cases.AddRange(TelemetryResilienceCases.CreateCases());
 
             return new TestSuiteDescriptor(
