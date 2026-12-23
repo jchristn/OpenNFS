@@ -280,9 +280,8 @@ namespace OpenNFS.Client.Sessions
             CB_COMPOUND4args arguments;
             try
             {
-                XdrReader reader = new XdrReader(request.ProcedurePayload);
-                arguments = CB_COMPOUND4args.ReadFrom(reader);
-                reader.EnsureFullyConsumed();
+                // RFC 8881 Section 20.13: an undefined operation number is answered with CB_ILLEGAL, not GARBAGE_ARGS.
+                arguments = Nfs41CallbackCompoundDecoder.Decode(request.ProcedurePayload);
             }
             catch (XdrDataException)
             {
