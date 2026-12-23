@@ -26,6 +26,7 @@ namespace Test.Shared.Compliance
             cases.AddRange(NfsV41RemovedOpenFileComplianceCases.Create());
             cases.AddRange(NfsV41XdrComplianceCases.Create());
             cases.AddRange(NfsV41SpecialFileComplianceCases.Create());
+            cases.AddRange(NfsV41DelegationComplianceCases.Create());
             return cases;
         }
     }

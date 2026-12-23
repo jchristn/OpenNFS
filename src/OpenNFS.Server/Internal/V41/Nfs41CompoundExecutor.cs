@@ -34,6 +34,7 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Nfs41DirectoryOperations _Directories;
         private readonly Nfs41IoOperations _Io;
         private readonly Nfs41OpenOperations _Opens;
+        private readonly Nfs41DelegationOperations _DelegationOperations;
         private readonly Nfs41LockOperations _Locks;
         private readonly Nfs41SessionOperations _Sessions;
         private readonly INfs41MinorVersionExtension? _Extension;
@@ -61,6 +62,7 @@ namespace OpenNFS.Server.Internal.V41
             _Directories = new Nfs41DirectoryOperations(services);
             _Io = new Nfs41IoOperations(services);
             _Opens = new Nfs41OpenOperations(services);
+            _DelegationOperations = services.DelegationOperations;
             _Locks = new Nfs41LockOperations(services);
             _Sessions = new Nfs41SessionOperations(services);
         }
@@ -373,6 +375,13 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(operation, nfsstat4.NFS4ERR_NOTSUPP);
             }
 
+            // RFC 8881 10.4.4: an operation that conflicts with another client's delegation waits for its recall.
+            nfs_resop4? delayed = await _DelegationOperations.CheckConflictsAsync(operation, arguments, environment).ConfigureAwait(false);
+            if (delayed is not null)
+            {
+                return delayed;
+            }
+
             switch (operation)
             {
                 case nfs_opnum4.OP_ACCESS:
@@ -384,7 +393,7 @@ namespace OpenNFS.Server.Internal.V41
                 case nfs_opnum4.OP_CREATE:
                     return await _Namespace.CreateAsync(arguments.opcreate, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_DELEGRETURN:
-                    return _Opens.DelegationReturn(arguments.opdelegreturn, environment);
+                    return await _DelegationOperations.DelegationReturnAsync(arguments.opdelegreturn, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_GETATTR:
                     return await _Attributes.GetAttributesAsync(arguments.opgetattr, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_GETFH:
@@ -434,6 +443,8 @@ namespace OpenNFS.Server.Internal.V41
                     return await _Attributes.VerifyAsync(operation, arguments.opverify?.obj_attributes, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_WRITE:
                     return await _Io.WriteAsync(arguments.opwrite, environment).ConfigureAwait(false);
+                case nfs_opnum4.OP_WANT_DELEGATION:
+                    return await _DelegationOperations.WantDelegationAsync(arguments.opwant_delegation, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_SECINFO_NO_NAME:
                     return await _FileHandles.SecurityInfoNoNameAsync(arguments.opsecinfo_no_name, environment).ConfigureAwait(false);
                 case nfs_opnum4.OP_EXCHANGE_ID:
@@ -457,7 +468,6 @@ namespace OpenNFS.Server.Internal.V41
                 case nfs_opnum4.OP_LAYOUTCOMMIT:
                 case nfs_opnum4.OP_LAYOUTGET:
                 case nfs_opnum4.OP_LAYOUTRETURN:
-                case nfs_opnum4.OP_WANT_DELEGATION:
                     // RFC 8881 Section 17: OPTIONAL operations this server does not implement.
                     return Nfs41ResultFactory.CreateStatus(operation, nfsstat4.NFS4ERR_NOTSUPP);
                 default:

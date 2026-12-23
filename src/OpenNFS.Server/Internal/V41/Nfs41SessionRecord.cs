@@ -64,6 +64,43 @@ namespace OpenNFS.Server.Internal.V41
         /// <summary>True once the client asked for a backchannel (CREATE_SESSION or BIND_CONN_TO_SESSION).</summary>
         internal bool WantsBackchannel { get; set; }
 
+        /// <summary>Gets or sets the minor version the session was created with; CB_COMPOUND carries it (RFC 8881 Section 20.9).</summary>
+        internal uint MinorVersion { get; set; } = 1U;
+
+        /// <summary>Gets or sets what the last callback on the backchannel showed.</summary>
+        internal Nfs41BackchannelState BackchannelState { get; set; }
+
+        /// <summary>Gets or sets the sequenceid of backchannel slot 0 (RFC 8881 Section 2.10.6.1), last one used.</summary>
+        internal uint BackchannelSequence { get; set; }
+
+        /// <summary>
+        /// Gets a value indicating whether the callback security parameters name a flavor the server can send: AUTH_NONE
+        /// or AUTH_SYS (RFC 8881 Section 18.36.3). RPCSEC_GSS callbacks are not supported.
+        /// </summary>
+        internal bool CallbackSecurityUsable
+        {
+            get
+            {
+                if (CallbackSecurity.Length == 0)
+                {
+                    return true;
+                }
+
+                for (int index = 0; index < CallbackSecurity.Length; index++)
+                {
+                    if (CallbackSecurity[index].cb_secflavor <= 1U)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        /// <summary>Gets the gate that keeps one callback at a time on backchannel slot 0.</summary>
+        internal System.Threading.SemaphoreSlim BackchannelGate { get; } = new System.Threading.SemaphoreSlim(1, 1);
+
         internal int ActiveRequests { get; set; }
 
         /// <summary>Reply-cache bytes this session reserved from NfsStateLimits.MaximumSessionReplyCacheBytes.</summary>

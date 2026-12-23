@@ -46,10 +46,17 @@ namespace OpenNFS.Server.Internal.V41
                         return Nfs41ResultFactory.CreateStatus(operation, nfsstat4.NFS4ERR_BADXDR);
                     }
 
+                    CREATE_SESSION4res created = state.CreateSession(arguments.opcreate_session, request.Principal, request.ConnectionId);
+                    if (created.csr_status == nfsstat4.NFS4_OK && created.csr_resok4?.csr_sessionid?.Value is byte[] createdId)
+                    {
+                        state.SetSessionMinorVersion(createdId, environment.MinorVersion);
+                        _Services.Delegations.RequestRun();
+                    }
+
                     return new nfs_resop4
                     {
                         resop = operation,
-                        opcreate_session = state.CreateSession(arguments.opcreate_session, request.Principal, request.ConnectionId),
+                        opcreate_session = created,
                     };
 
                 case nfs_opnum4.OP_DESTROY_SESSION:
@@ -79,10 +86,17 @@ namespace OpenNFS.Server.Internal.V41
                         return Nfs41ResultFactory.CreateStatus(operation, nfsstat4.NFS4ERR_BADXDR);
                     }
 
+                    BIND_CONN_TO_SESSION4res bound = state.BindConnection(arguments.opbind_conn_to_session, request.ConnectionId);
+                    if (bound.bctsr_status == nfsstat4.NFS4_OK)
+                    {
+                        // A connection newly bound to the backchannel is probed before delegations rely on it.
+                        _Services.Delegations.RequestRun();
+                    }
+
                     return new nfs_resop4
                     {
                         resop = operation,
-                        opbind_conn_to_session = state.BindConnection(arguments.opbind_conn_to_session, request.ConnectionId),
+                        opbind_conn_to_session = bound,
                     };
 
                 case nfs_opnum4.OP_BACKCHANNEL_CTL:
@@ -91,10 +105,16 @@ namespace OpenNFS.Server.Internal.V41
                         return Nfs41ResultFactory.CreateStatus(operation, nfsstat4.NFS4ERR_BADXDR);
                     }
 
+                    BACKCHANNEL_CTL4res controlled = state.BackchannelControl(arguments.opbackchannel_ctl, environment.Session!);
+                    if (controlled.bcr_status == nfsstat4.NFS4_OK)
+                    {
+                        _Services.Delegations.RequestRun();
+                    }
+
                     return new nfs_resop4
                     {
                         resop = operation,
-                        opbackchannel_ctl = state.BackchannelControl(arguments.opbackchannel_ctl, environment.Session!),
+                        opbackchannel_ctl = controlled,
                     };
 
                 case nfs_opnum4.OP_SEQUENCE:

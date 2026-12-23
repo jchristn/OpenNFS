@@ -19,7 +19,7 @@ namespace OpenNFS.Server.Internal.V41
     /// reclaim records and the grace period are shared with other instances through the state store
     /// (<see cref="Nfs41StateStoreBridge"/>, docs/clustering.md).
     /// </summary>
-    internal sealed class Nfs41StateManager : INfsFileStateParticipant
+    internal sealed partial class Nfs41StateManager : INfsFileStateParticipant
     {
         internal const uint ExchangeIdArgumentFlagMask =
             (uint)Nfs41Constants.EXCHGID4_FLAG_SUPP_MOVED_REFER
@@ -763,6 +763,9 @@ namespace OpenNFS.Server.Internal.V41
             {
                 session.CallbackProgram = arguments.bca_cb_program;
                 session.CallbackSecurity = parameters;
+
+                // RFC 8881 18.33.3: new callback parameters; the backchannel is probed again before it is relied on.
+                session.BackchannelState = Nfs41BackchannelState.Unknown;
                 return new BACKCHANNEL_CTL4res { bcr_status = nfsstat4.NFS4_OK };
             }
         }
@@ -1032,6 +1035,28 @@ namespace OpenNFS.Server.Internal.V41
             uint needed = write ? (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WRITE : (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_READ;
             lock (_Gate)
             {
+                if (lookup.State is Nfs41DelegationStateRecord delegation)
+                {
+                    // RFC 8881 10.2: a delegation stateid may be used for I/O; a read delegation does not allow WRITE.
+                    if (write && delegation.DelegationKind != OpenNFS.Server.Delegations.NfsDelegationKind.Write)
+                    {
+                        return nfsstat4.NFS4ERR_OPENMODE;
+                    }
+
+                    if (_OpensByFile.TryGetValue(fileKey, out List<Nfs41OpenStateRecord>? otherOpens))
+                    {
+                        for (int index = 0; index < otherOpens.Count; index++)
+                        {
+                            if (otherOpens[index].Client.ClientId != delegation.Client.ClientId && (otherOpens[index].ShareDeny & needed) != 0U)
+                            {
+                                return nfsstat4.NFS4ERR_LOCKED;
+                            }
+                        }
+                    }
+
+                    return nfsstat4.NFS4_OK;
+                }
+
                 Nfs41OpenStateRecord? open = lookup.State switch
                 {
                     Nfs41OpenStateRecord openState => openState,
@@ -2098,7 +2123,9 @@ namespace OpenNFS.Server.Internal.V41
         {
             Nfs41ClientRecord client = session.Client;
             uint flags = client.RevocationFlags;
-            if (session.WantsBackchannel && session.BackConnections.Count == 0)
+            // RFC 8881 18.46.3: CB_PATH_DOWN_SESSION when this session's backchannel is unusable (no connection, or the last
+            // callback on it failed); CB_PATH_DOWN when no session of the client has a usable one.
+            if (session.WantsBackchannel && (session.BackConnections.Count == 0 || session.BackchannelState == Nfs41BackchannelState.Down))
             {
                 flags |= (uint)Nfs41Constants.SEQ4_STATUS_CB_PATH_DOWN_SESSION;
             }
@@ -2108,7 +2135,7 @@ namespace OpenNFS.Server.Internal.V41
             foreach (Nfs41SessionRecord candidate in client.Sessions.Values)
             {
                 anyWants |= candidate.WantsBackchannel;
-                anyBack |= candidate.BackConnections.Count > 0;
+                anyBack |= candidate.BackConnections.Count > 0 && candidate.BackchannelState != Nfs41BackchannelState.Down;
             }
 
             if (anyWants && !anyBack)
@@ -2423,6 +2450,10 @@ namespace OpenNFS.Server.Internal.V41
                 if (states[index] is Nfs41OpenStateRecord open)
                 {
                     RemoveOpenUnlocked(open, releaseHostLocks);
+                }
+                else if (states[index] is Nfs41DelegationStateRecord delegation)
+                {
+                    DetachDelegationUnlocked(delegation);
                 }
             }
 
