@@ -9,6 +9,3 @@ nfstest_posix/access   # ACCESS grants uid 1000 write to a mode 0555 file it doe
 nfstest_posix/fstat    # st_uid and st_gid are 4294967294 (nobody): the owner and owner_group strings OpenNFS returns for LocalNfsFileSystem files do not map back to the caller's uid on the Linux client (RFC 8881 5.9)
 nfstest_posix/lstat    # same as fstat
 nfstest_posix/stat     # same as fstat
-nfstest_posix/link     # st_ctime does not change after link(): the time_metadata OpenNFS reports for LocalNfsFileSystem files does not move when the link count changes (RFC 8881 5.8.2.42, time_metadata is the time of the last metadata change)
-nfstest_posix/chmod    # same as link: st_ctime does not change after chmod()
-nfstest_posix/unlink   # close() after unlink of an open file gets ESTALE: the client's silly rename moves the file and the path-mapped handles of PersistentMappingHandleProvider go stale (persistent filehandles, RFC 8881 4.2.2, are another 0.3.0 item)

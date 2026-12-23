@@ -81,8 +81,8 @@ nfstest at `94089545caa18bbe4be1b055125d0721fe8dee80` (`scripts/interop/nfstest/
 | Program | Version | Case | Ran | Passed | Failed (all expected) |
 | --- | --- | --- | --- | --- | --- |
 | nfstest_posix | vers=3 | `Compliance-NFSv3.NfstestPosixAgainstOpenNfs` | 33 | 26 | 7 |
-| nfstest_posix | vers=4.0 | `Compliance-NFSv4-0.NfstestPosixAgainstOpenNfs` | 33 | 23 | 10 |
-| nfstest_posix | vers=4.1 | `Compliance-NFSv4-1.NfstestPosixAgainstOpenNfs` | 33 | 26 | 7 |
+| nfstest_posix | vers=4.0 | `Compliance-NFSv4-0.NfstestPosixAgainstOpenNfs` | 33 | 29 | 4 |
+| nfstest_posix | vers=4.1 | `Compliance-NFSv4-1.NfstestPosixAgainstOpenNfs` | 33 | 29 | 4 |
 | nfstest_lock | vers=4.1 | `Compliance-NFSv4-1.NfstestLockAgainstOpenNfs` | 14 | 14 | 0 |
 | nfstest_delegation (`basic` group) | vers=4.1 | `Compliance-NFSv4-1.NfstestDelegationAgainstOpenNfs` | 12 | 0 | 12 |
 | nfstest_posix, knfsd (self-check) | vers=4.1 | `Compliance-NFSv4-1.NfstestPosixAgainstKnfsdHarnessSelfCheck` | 33 | 30 | 3 |

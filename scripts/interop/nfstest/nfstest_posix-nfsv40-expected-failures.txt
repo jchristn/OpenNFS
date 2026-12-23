@@ -6,9 +6,3 @@ nfstest_posix/access   # ACCESS grants uid 1000 rights its mode bits deny: Local
 nfstest_posix/fstat    # st_uid and st_gid are 4294967294 (nobody): the owner and owner_group strings OpenNFS returns for LocalNfsFileSystem files do not map back to the caller's uid on the Linux client (RFC 7530 5.9)
 nfstest_posix/lstat    # same as fstat
 nfstest_posix/stat     # same as fstat
-nfstest_posix/link     # numlinks stays 1 after LINK (Nfs40AttributeEncoder reports a fixed link count; RFC 7530 5.8.2.21), and st_ctime does not change
-nfstest_posix/chmod    # st_ctime does not change after chmod(): the time_metadata OpenNFS reports for LocalNfsFileSystem files does not move on SETATTR of the mode (RFC 7530 5.8.2.38)
-nfstest_posix/fcntl    # F_SETLK and F_SETLKW fail: the NFSv4.0 listener answers LOCK with NFS4ERR_NOTSUPP when the host has no INfsLocking (LocalNfsFileSystem has none), which RFC 7530 13.2 does not allow for LOCK
-nfstest_posix/mkdir    # the new directory does not get the requested mode: NFSv4.0 CREATE does not apply createattrs and returns an empty attrset (RFC 7530 16.4.4), so the client sees the server's default mode
-nfstest_posix/open     # the O_CREAT|O_EXCL combinations fail: NFSv4.0 OPEN answers EXCLUSIVE4 with NFS4ERR_NOTSUPP (allowed by RFC 7530 16.16.6 when the server cannot store the verifier)
-nfstest_posix/unlink   # close() after unlink of an open file gets ESTALE: the client's silly rename moves the file and the path-mapped handles of PersistentMappingHandleProvider go stale (RFC 7530 4.2.2)
