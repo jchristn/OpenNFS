@@ -9,13 +9,20 @@ namespace Test.Shared.Compliance
     /// <summary>
     /// XDR round trips over the generated RFC 7863 codecs. <see cref="Check"/> decodes bytes, requires that the decoder
     /// consumes exactly them and that encoding the value gives the same bytes. <see cref="Populated"/> decodes a value
-    /// from a prefix followed by zeros (every discriminant 0, every array empty), then changes each integer, boolean and
-    /// opaque field to a non-default value, keeping a change only when the value still encodes; every kept change is
-    /// checked with a full round trip, so the result exercises the codec on non-zero data.
+    /// from a prefix followed by zeros (every array empty). The generated decoders are strict, so a zero that is not a
+    /// member of an XDR enum or selects no arm of a union is rejected; each rejected word is replaced by the smallest
+    /// value that the decoder accepts there (the first valid enum member or union arm), giving a valid initial value.
+    /// It then changes each integer, boolean and opaque field to a non-default value, keeping a change only when the
+    /// value still encodes; every kept change is checked with a full round trip, so the result exercises the codec on
+    /// non-zero data.
     /// </summary>
     internal static class Nfs42ComplianceXdrRoundTrip
     {
         private const int ZeroPadding = 4096;
+
+        private const int MaximumRepairs = 64;
+
+        private const uint MaximumDiscriminant = 256U;
 
         /// <summary>Checks a round trip of encoded bytes.</summary>
         /// <typeparam name="T">Generated type.</typeparam>
@@ -49,16 +56,91 @@ namespace Test.Shared.Compliance
         {
             byte[] buffer = new byte[prefix.Length + ZeroPadding];
             Buffer.BlockCopy(prefix, 0, buffer, 0, prefix.Length);
+            RepairDiscriminants(buffer, prefix.Length, read, what);
             XdrReader reader = new XdrReader(buffer);
             T value = read(reader);
-            byte[] zero = new byte[reader.Position];
-            Buffer.BlockCopy(buffer, 0, zero, 0, zero.Length);
-            Check(zero, read, write, what + " (zero value)");
+            byte[] initial = new byte[reader.Position];
+            Buffer.BlockCopy(buffer, 0, initial, 0, initial.Length);
+            Check(initial, read, write, what + " (initial value)");
 
             Mutate(value, value, read, write, what, 0);
             byte[] populated = Encode(value, write);
             Check(populated, read, write, what + " (populated value)");
             return populated;
+        }
+
+        /// <summary>
+        /// Replaces, in place, every word after the prefix that the strict decoder rejects as an enum value or union
+        /// discriminant with the smallest value it accepts there. An enum is rejected at the offset of its word, a union
+        /// discriminant just after it, so both words are tried.
+        /// </summary>
+        private static void RepairDiscriminants<T>(byte[] buffer, int prefixLength, Func<XdrReader, T> read, string what)
+        {
+            for (int repair = 0; repair < MaximumRepairs; repair++)
+            {
+                int? failure = FailurePosition(buffer, read);
+                if (failure is null)
+                {
+                    return;
+                }
+
+                if (!RepairAt(buffer, prefixLength, failure.Value, read))
+                {
+                    throw new InvalidOperationException(what + ": no value from 1 to " + MaximumDiscriminant + " is accepted by the decoder at offset " + failure.Value + ".");
+                }
+            }
+
+            throw new InvalidOperationException(what + ": more than " + MaximumRepairs + " discriminants needed a valid value.");
+        }
+
+        private static bool RepairAt<T>(byte[] buffer, int prefixLength, int failure, Func<XdrReader, T> read)
+        {
+            int[] offsets = new int[] { failure, failure - 4 };
+            for (int candidate = 0; candidate < offsets.Length; candidate++)
+            {
+                int offset = offsets[candidate];
+                if (offset < prefixLength || offset % 4 != 0 || offset + 4 > buffer.Length)
+                {
+                    continue;
+                }
+
+                byte[] original = new byte[4];
+                Buffer.BlockCopy(buffer, offset, original, 0, 4);
+                for (uint value = 1U; value <= MaximumDiscriminant; value++)
+                {
+                    WriteWord(buffer, offset, value);
+                    int? next = FailurePosition(buffer, read);
+                    if (next is null || next.Value > failure)
+                    {
+                        return true;
+                    }
+                }
+
+                Buffer.BlockCopy(original, 0, buffer, offset, 4);
+            }
+
+            return false;
+        }
+
+        private static int? FailurePosition<T>(byte[] buffer, Func<XdrReader, T> read)
+        {
+            try
+            {
+                _ = read(new XdrReader(buffer));
+                return null;
+            }
+            catch (XdrDataException exception)
+            {
+                return exception.Position;
+            }
+        }
+
+        private static void WriteWord(byte[] buffer, int offset, uint value)
+        {
+            buffer[offset] = (byte)(value >> 24);
+            buffer[offset + 1] = (byte)(value >> 16);
+            buffer[offset + 2] = (byte)(value >> 8);
+            buffer[offset + 3] = (byte)value;
         }
 
         private static byte[] Encode<T>(T value, Action<T, XdrWriter> write)
