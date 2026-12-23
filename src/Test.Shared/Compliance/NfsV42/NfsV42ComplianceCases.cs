@@ -22,6 +22,7 @@ namespace Test.Shared.Compliance
             NfsV42ComplianceTableCases.AddTo(cases);
             NfsV42ComplianceXdrCases.AddTo(cases);
             NfsV42ComplianceClientCases.AddTo(cases);
+            NfsV42DelegationComplianceCases.AddTo(cases);
             return cases;
         }
     }
