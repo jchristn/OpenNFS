@@ -140,6 +140,29 @@ namespace OpenNFS.Server.Internal.V41
                 new NfsCreateSymbolicLinkRequest(parentDirectorySourcePath, entryName, targetPath, failIfExists: true, cancellationToken, Caller));
         }
 
+        /// <summary>
+        /// Gets a value indicating whether the host creates named pipes, sockets and devices (INfsSpecialFiles).
+        /// </summary>
+        internal bool HasSpecialFiles => _Server.Settings.SpecialFiles is not null;
+
+        internal Task<NfsCreatePathResponse> CreateSpecialFileAsync(
+            string parentDirectorySourcePath,
+            string entryName,
+            NfsSpecialFileKind specialFileKind,
+            uint deviceMajor,
+            uint deviceMinor,
+            CancellationToken cancellationToken)
+        {
+            INfsSpecialFiles? specialFiles = _Server.Settings.SpecialFiles;
+            if (specialFiles is null)
+            {
+                throw new NotSupportedException("The host does not create special files.");
+            }
+
+            return specialFiles.CreateSpecialFileAsync(
+                new NfsCreateSpecialFileRequest(parentDirectorySourcePath, entryName, specialFileKind, deviceMajor, deviceMinor, cancellationToken));
+        }
+
         internal Task<NfsCreateHardLinkResponse> CreateHardLinkAsync(
             string sourcePath,
             string destinationParentDirectorySourcePath,

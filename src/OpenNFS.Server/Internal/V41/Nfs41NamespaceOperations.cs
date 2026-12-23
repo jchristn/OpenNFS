@@ -41,10 +41,11 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             nfs_ftype4 type = arguments.objtype.type.Value;
-            if (type != nfs_ftype4.NF4DIR && type != nfs_ftype4.NF4LNK)
+            NfsSpecialFileKind? specialFileKind = MapSpecialFileKind(type);
+            if (type != nfs_ftype4.NF4DIR && type != nfs_ftype4.NF4LNK && (!specialFileKind.HasValue || !_Services.Host.HasSpecialFiles))
             {
-                // RFC 8881 15.1.2.3: regular files are created with OPEN; this server cannot create
-                // device, socket or FIFO nodes, so those types are inappropriate here too.
+                // RFC 8881 18.4.3 and 15.1.4.1: a regular file, a named attribute (created with OPEN), an undefined
+                // type, or a special file the host cannot create is NFS4ERR_BADTYPE.
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_BADTYPE);
             }
 
@@ -109,6 +110,37 @@ namespace OpenNFS.Server.Internal.V41
 
                     createdInfo = created.PathInfo;
                 }
+                else if (specialFileKind.HasValue)
+                {
+                    NfsCreatePathResponse special;
+                    try
+                    {
+                        special = await _Services.Host.CreateSpecialFileAsync(
+                            directory.Target.SourcePath,
+                            name,
+                            specialFileKind.Value,
+                            arguments.objtype.devdata?.specdata1 ?? 0U,
+                            arguments.objtype.devdata?.specdata2 ?? 0U,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (NotSupportedException)
+                    {
+                        // RFC 8881 15.1.4.1: the host cannot create this type, for example a device without privilege.
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_BADTYPE);
+                    }
+
+                    if (!special.CreatedNew)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_EXIST);
+                    }
+
+                    if (special.PathInfo.SpecialFileKind != specialFileKind)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_CREATE, nfsstat4.NFS4ERR_SERVERFAULT);
+                    }
+
+                    createdInfo = special.PathInfo;
+                }
                 else
                 {
                     NfsCreateSymbolicLinkResponse link = await _Services.Host.CreateSymbolicLinkAsync(
@@ -136,7 +168,7 @@ namespace OpenNFS.Server.Internal.V41
                 cancellationToken).ConfigureAwait(false);
 
             IReadOnlyList<int> set = Array.Empty<int>();
-            if (!update.IsEmpty && type == nfs_ftype4.NF4DIR)
+            if (!update.IsEmpty && type != nfs_ftype4.NF4LNK)
             {
                 Nfs41AttributeApplyResult applied = await Nfs41AttributeApplier.ApplyAsync(_Services.Host, child, update, cancellationToken).ConfigureAwait(false);
                 set = applied.SetAttributeIds;
@@ -157,6 +189,18 @@ namespace OpenNFS.Server.Internal.V41
                         attrset = Nfs41AttributeEncoder.CreateBitmap(set),
                     },
                 },
+            };
+        }
+
+        private static NfsSpecialFileKind? MapSpecialFileKind(nfs_ftype4 type)
+        {
+            return type switch
+            {
+                nfs_ftype4.NF4FIFO => NfsSpecialFileKind.Fifo,
+                nfs_ftype4.NF4SOCK => NfsSpecialFileKind.Socket,
+                nfs_ftype4.NF4CHR => NfsSpecialFileKind.CharacterDevice,
+                nfs_ftype4.NF4BLK => NfsSpecialFileKind.BlockDevice,
+                _ => null,
             };
         }
 
