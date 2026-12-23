@@ -123,7 +123,7 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.ReadAsync(retained, request.Offset, request.Count, request.CancellationToken).ConfigureAwait(false);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Read);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Read, request.Caller);
             if (stream is null)
             {
                 return new NfsReadFileResponse(Array.Empty<byte>(), endOfFile: true, found: false);
@@ -203,7 +203,7 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.WriteAsync(retained, request.Offset, request.Data, request.Stability, request.CancellationToken).ConfigureAwait(false);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Write, request.Caller);
             if (stream is null)
             {
                 return new NfsWriteFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing), 0, request.Stability);
@@ -252,7 +252,7 @@ namespace OpenNFS.Server.FileSystems
                 return LocalNfsFileSystemRetainedFiles.Commit(retained);
             }
 
-            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            using FileStream? stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(request.SourcePath, FileAccess.Write, request.Caller);
             if (stream is null)
             {
                 return new NfsCommitFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing));
@@ -579,7 +579,7 @@ namespace OpenNFS.Server.FileSystems
                 }
 
                 long newLength = checked((long)request.Size.Value);
-                using (FileStream stream = LocalNfsFileSystemNoFollow.OpenRegularFile(sourcePath, FileAccess.Write)
+                using (FileStream stream = LocalNfsFileSystemOwnerOverride.OpenRegularFile(sourcePath, FileAccess.Write, request.Caller)
                     ?? throw new FileNotFoundException("The source path is no longer a regular file.", sourcePath))
                 {
                     stream.SetLength(newLength);

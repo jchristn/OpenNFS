@@ -32,6 +32,7 @@ namespace Test.Shared.Compliance
                 ComplianceCases.Server(Protocol, "ReadReturnsDataCountAndEof", "RFC 1813 3.3.6: READ returns count, data, eof and file attributes; a read at end of file is count 0 and eof", new[] { "READ" }, ReadAsync),
                 ComplianceCases.Server(Protocol, "ReadOfDirectoryIsInvalOrIsDir", "RFC 1813 3.3.6: READ of a directory is refused (NFS3ERR_INVAL, or NFS3ERR_ISDIR as RFC 1813 2.6 allows)", new[] { "READ" }, ReadDirectoryAsync, new[] { "READ:NFS3ERR_INVAL" }),
                 ComplianceCases.Server(Protocol, "ReadOfUnreadableFileIsAcces", "RFC 1813 3.3.6: READ of a file the server process cannot open is NFS3ERR_ACCES", new[] { "READ" }, ReadAccessDeniedAsync, new[] { "READ:NFS3ERR_ACCES" }, skipReason: V3Platform.PermissionSkipReason),
+                ComplianceCases.Server(Protocol, "OwnerReadsAndWritesAfterChmodZero", "RFC 1813 4.4: the owner of a file keeps reading and writing it after its mode is changed to 0000 (owner override), and the mode stays 0000", new[] { "READ", "WRITE", "COMMIT" }, OwnerOverrideAsync, skipReason: V3Platform.PermissionSkipReason),
             };
         }
 
@@ -176,8 +177,45 @@ namespace Test.Shared.Compliance
                     V3Platform.SetMode(path, UnixFileMode.None);
                     try
                     {
+                        // An AUTH_NONE caller is not the owner, so the owner override of RFC 1813 4.4 does not apply.
+                        nfs.AuthSys = false;
                         READ3res result = await V3Nfs.ReadAsync(nfs, file, 0, 6, ct).ConfigureAwait(false);
-                        V3Expect.Status(result.status, nfsstat3.NFS3ERR_ACCES, "READ of a mode 0000 file");
+                        V3Expect.Status(result.status, nfsstat3.NFS3ERR_ACCES, "READ of a mode 0000 file by a caller that is not its owner");
+                    }
+                    finally
+                    {
+                        V3Platform.SetMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    }
+                },
+                cancellationToken);
+        }
+
+        private static Task OwnerOverrideAsync(CancellationToken cancellationToken)
+        {
+            return V3Scenario.RunAsync(
+                async (server, nfs, root, ct) =>
+                {
+                    // The server reports uid 0 as every object's owner, so the AUTH_SYS uid 0 caller is the owner.
+                    byte[] file = await V3Nfs.CreateFileAsync(nfs, root, "chmod0.bin", ct).ConfigureAwait(false);
+                    string path = Path.Combine(server.ExportDirectory, "chmod0.bin");
+                    V3Platform.SetMode(path, UnixFileMode.None);
+                    try
+                    {
+                        WRITE3res write = await V3Nfs.WriteAsync(nfs, file, 0, new byte[] { 7, 8, 9 }, stable_how.UNSTABLE, ct).ConfigureAwait(false);
+                        V3Expect.Status(write.status, nfsstat3.NFS3_OK, "WRITE by the owner after chmod 0");
+                        COMMIT3res commit = await V3Nfs.CommitAsync(nfs, file, 0, 0, ct).ConfigureAwait(false);
+                        V3Expect.Status(commit.status, nfsstat3.NFS3_OK, "COMMIT by the owner after chmod 0");
+                        READ3res read = await V3Nfs.ReadAsync(nfs, file, 0, 3, ct).ConfigureAwait(false);
+                        V3Expect.Status(read.status, nfsstat3.NFS3_OK, "READ by the owner after chmod 0");
+                        V3Expect.True(read.resok!.data!.Length == 3 && read.resok.data[0] == 7 && read.resok.data[2] == 9, "READ after chmod 0 must return the bytes written.");
+                        if (!System.OperatingSystem.IsWindows())
+                        {
+                            V3Expect.True(File.GetUnixFileMode(path) == UnixFileMode.None, "Owner override must leave the file's mode at 0000, got " + File.GetUnixFileMode(path) + ".");
+                        }
+
+                        nfs.AuthSys = false;
+                        WRITE3res other = await V3Nfs.WriteAsync(nfs, file, 0, new byte[] { 1 }, stable_how.FILE_SYNC, ct).ConfigureAwait(false);
+                        V3Expect.Status(other.status, nfsstat3.NFS3ERR_ACCES, "WRITE after chmod 0 by a caller that is not the owner");
                     }
                     finally
                     {
