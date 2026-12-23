@@ -37,3 +37,4 @@ The built-in file system is a reference host over local directories. It acts wit
 
 - The nfstest expected-failure lists were recorded before the last NFSv4.0 fixes (locks, `EXCLUSIVE4`, `createattrs`) and have not been rechecked, so they may list tests that now pass. See the interop matrix.
 - The Linux kernel results come from the Docker Desktop kernel (linuxkit, arm64). Other kernels and other NFS clients (macOS, Windows, FreeBSD) have not been tried.
+- `IdMapSuites/LinuxMountedOwnerMappingRoundTrip` fails on Docker Desktop. Its VM ships a request-key rule (`create id_resolver * * /usr/sbin/nfsidmap -t 600 %k %d`), so the kernel resolves NFSv4 owner strings with the VM's own `nfsidmap` instead of the `rpc.idmapd` in the client container, and the VM has no `alice` or `authors`. The mount then shows `nobody:nobody` before the `chown`. The case needs a Docker kernel whose idmapper falls back to the container's `rpc.idmapd`, such as a Linux host without that rule.
