@@ -5,8 +5,4 @@
 # missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
 # Compared by the Touchstone case Compliance-NFSv4-1.Cthon04AgainstOpenNfs.
 
-special/op_unlk   # the client's silly rename moves an open, unlinked file; path-mapped filehandles of PersistentMappingHandleProvider go stale (persistent filehandles, RFC 8881 4.2.2, are another 0.3.0 item)
-special/op_ren    # same as op_unlk: a file renamed over while open gets a stale handle
 special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open
-lock/tlocklfs     # test 3: a lock held on a file that is then unlinked while open (silly rename) is not released by LOCKU, because byte-range lock state is keyed by path for hosts without INfsObjectIdentity; the next file created under the same name conflicts (EAGAIN). RFC 8881 9 ties locks to the file, not its name (known violation)
-lock/tlock64      # same as tlocklfs

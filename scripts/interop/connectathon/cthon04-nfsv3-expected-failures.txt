@@ -6,9 +6,4 @@
 # Compared by the Touchstone case Compliance-NFSv3.Cthon04AgainstOpenNfs.
 
 basic/test6       # READDIR returns no "." and ".." entries; RFC 1813 3.2 lets a server's directories lack them, cthon04 expects them
-basic/test7       # fattr3 nlink is always 1 for files (Nfs3MetadataResolver ignores NfsPathInfo.LinkCount), so a hard link reports 1 link; RFC 1813 3.3.15: after LINK nlink should be one greater
-special/op_unlk   # the client's silly rename moves an open, unlinked file; PersistentMappingHandleProvider handles name the old path, so the open file's handle is stale (handles that survive renames, persistent filehandles, are another 0.3.0 item)
-special/op_ren    # same as op_unlk: a file renamed over while open gets a stale handle (path-mapped filehandles)
 special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server)
-lock/tlocklfs     # mounted with nolock (no rpcbind on the Docker host for the kernel lockd to find NLM), so locks are client-local; test 7 rereads a file recreated under the same name and gets a stale handle (path-mapped filehandles)
-lock/tlock64      # same as tlocklfs
