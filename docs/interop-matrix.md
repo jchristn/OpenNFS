@@ -63,15 +63,14 @@ cthon04 at `86a4501a6e1e415844dc632894a85a5253cc1505` (`scripts/interop/connecta
 | vers=3 | `Compliance-NFSv3.Cthon04AgainstOpenNfs` | 30 | 28 | 2 | `cthon04-nfsv3-expected-failures.txt` |
 | vers=4.0 | `Compliance-NFSv4-0.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv40-expected-failures.txt` |
 | vers=4.1 | `Compliance-NFSv4-1.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv41-expected-failures.txt` |
-| vers=4.2 | `Compliance-NFSv4-2.Cthon04AgainstOpenNfs` | 1 (MOUNT) | 0 | 1 | `cthon04-nfsv42-expected-failures.txt` |
+| vers=4.2 | `Compliance-NFSv4-2.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv42-expected-failures.txt` |
 | knfsd vers=3 (self-check) | `Compliance-NFSv3.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv3-expected-failures.txt` |
 | knfsd vers=4.1 (self-check) | `Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv41-expected-failures.txt` |
 
 | Failures | Versions | Reason |
 | --- | --- | --- |
 | `basic/test6` | 3 | READDIR returns no `.` and `..` entries (allowed by RFC 1813 3.2). |
-| `special/op_chmod` | 3, 4.0, 4.1 | The unprivileged server process cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server). |
-| MOUNT | 4.2 | The v4.2 listener answers the RFC 8881 REQUIRED operations the client needs with `NFS4ERR_NOTSUPP`. |
+| `special/op_chmod` | 3, 4.0, 4.1, 4.2 | The unprivileged server process cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server). |
 
 ### NetApp nfstest
 
@@ -103,7 +102,7 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 | --- | --- | --- |
 | `nfs4.0/testserver.py --minorversion=0 all` | `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs` | 689 tests: 496 passed, 8 failed (all listed with their RFC 7530 citation), 185 not run. Not run: 86 tests outside the `all` flag (delegation, fs_locations, reboot, spoof and others), `COMP6` (excluded), about 72 that depend on `LOOKBLK` or `LOOKCHAR` (no devices on an unprivileged host), the `GSS` tests (no Kerberos), the `ACL` tests that need `ACL0` (no ACL host), and the two `ganesha`-flagged tests. |
 | `nfs4.1/testserver.py --minorversion=1 all` | `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs` | Same run and list as the NFSv4.1 section above (`nfs41-expected-failures.txt`). |
-| `nfs4.1/testserver.py --minorversion=2 all sparse copy xattr` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` | Skipped: `--maketree` fails, CREATE is `NFS4ERR_NOTSUPP` on the v4.2 listener (`nfs42-expected-failures.txt`). The pinned pynfs has the v4.2 tests `ALLOC1` to `ALLOC3`, `COPY5` and the `XATT` tests. |
+| `nfs4.1/testserver.py --minorversion=2 all` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` and `HardeningV42Suites.PynfsMinorVersion2` | 266 tests: 162 passed, 36 failed (all listed in `nfs42-expected-failures.txt` with their RFC citation: no delegations, block and character devices, `CSESS29`, the RFC 8276 `XATT` tests, and `ALLOC1` to `ALLOC3` because ALLOCATE is OPTIONAL and the host has no sparse-file capability), 68 not run. Minor version 2 runs on the NFSv4.1 engine. |
 
 The NFSv4.0 listener advertises a fixed 300 second lease, and the lease tests sleep up to twice that, so the nfs4.0 run
 takes about an hour (case timeout 120 minutes).

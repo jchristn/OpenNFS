@@ -5,4 +5,4 @@
 # missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
 # Compared by the Touchstone case Compliance-NFSv4-2.Cthon04AgainstOpenNfs.
 
-MOUNT             # the NFSv4.2 listener implements only the session operations, PUTFH, PUTROOTFH, SAVEFH, LOOKUP and the RFC 7862 operations; every other operation (GETATTR, OPEN, ...) is NFS4ERR_NOTSUPP, which RFC 7862 Section 13 and RFC 8881 Section 17 do not allow for REQUIRED operations, so the kernel cannot mount (known violation)
+special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server)
