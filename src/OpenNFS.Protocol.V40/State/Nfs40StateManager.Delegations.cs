@@ -594,6 +594,47 @@ namespace OpenNFS.Protocol.V40.State
             return RequestConflictRecalls(storeFileKey, 0UL, writeDelegationsOnly);
         }
 
+        /// <summary>
+        /// Gets a value indicating whether any client of this listener has the file open, locked, or delegated in a way
+        /// that a delegation of <paramref name="kind"/> granted to a client of another listener would conflict with.
+        /// </summary>
+        internal bool ConflictsWithForeignGrant(string fileKey, NfsDelegationKind kind)
+        {
+            lock (_syncRoot)
+            {
+                foreach (OpenStateRecord existing in _statesByToken.Values)
+                {
+                    if (NfsStateFileKeys.AreSame(existing.FileKey, fileKey)
+                        && (kind == NfsDelegationKind.Write || Writes(existing.ShareAccess) || DeniesRead(existing.ShareDeny)))
+                    {
+                        return true;
+                    }
+                }
+
+                if (kind == NfsDelegationKind.Write)
+                {
+                    foreach (LockStateRecord lockState in _lockStatesByToken.Values)
+                    {
+                        if (lockState.HasActiveLocks && NfsStateFileKeys.AreSame(lockState.FileKey, fileKey))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                foreach (DelegationStateRecord existing in _delegationStatesByToken.Values)
+                {
+                    if (NfsStateFileKeys.AreSame(existing.FileKey, fileKey)
+                        && (existing.RecallRequested || kind == NfsDelegationKind.Write || existing.Kind == NfsDelegationKind.Write))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
         private static NfsAuthSysCredential? GetCallbackCredential(out bool requiresGss)
         {
             // RFC 7530 3.3.3: the callback uses the security flavor of the SETCLIENTID; for AUTH_SYS the credential the

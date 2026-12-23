@@ -97,11 +97,31 @@ namespace OpenNFS.Server.Internal.V41
                 return Task.FromResult(0);
             }
 
-            string fileKey = _Server.Settings.UsesOpaqueIdentity
-                ? NfsObjectIdentitySupport.BuildStateKey(NfsObjectIdentitySupport.ResolveIdentity(target, null))
-                : target.ExportPath + "\n" + target.SourcePath;
-            IReadOnlyList<Nfs41DelegationStateRecord> recalls = _State.CollectConflicts(0UL, fileKey, reason == NfsDelegationRecallReason.Read);
+            IReadOnlyList<Nfs41DelegationStateRecord> recalls = _State.CollectConflicts(0UL, BuildFileKey(target), reason == NfsDelegationRecallReason.Read);
             return StartAndCountAsync(recalls, reason, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public bool HoldsDelegations => Enabled && _State.HasDelegations();
+
+        /// <inheritdoc />
+        public Task<int> RecallForOtherListenerAsync(NfsFileHandleTarget target, bool writeDelegationsOnly, NfsDelegationRecallReason reason, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            if (!Enabled || !_State.HasDelegations())
+            {
+                return Task.FromResult(0);
+            }
+
+            IReadOnlyList<Nfs41DelegationStateRecord> recalls = _State.CollectConflicts(0UL, BuildFileKey(target), writeDelegationsOnly);
+            return StartAndCountAsync(recalls, reason, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public bool ConflictsWithGrant(NfsFileHandleTarget target, NfsDelegationKind kind)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            return Enabled && _State.ConflictsWithForeignGrant(BuildFileKey(target), kind);
         }
 
         /// <inheritdoc />
@@ -140,6 +160,9 @@ namespace OpenNFS.Server.Internal.V41
             {
                 await StartRecallsAsync(recalls, reason, cancellationToken).ConfigureAwait(false);
             }
+
+            // Every client of another listener of this server is another client here.
+            outstanding |= await _Server.RecallOtherListenersAsync(this, file.Target, readOnly, reason, cancellationToken).ConfigureAwait(false) > 0;
 
             if (includeRemote)
             {
@@ -225,6 +248,13 @@ namespace OpenNFS.Server.Internal.V41
             if (!Enabled || handle.PathInfo.Kind != NfsPathKind.File || !RequestsSizeOrChange(request))
             {
                 return handle;
+            }
+
+            // A write delegation held through another listener of this server is recalled rather than queried (RFC 8881
+            // 10.4.3 lets the server recall instead of sending CB_GETATTR); the GETATTR waits for it.
+            if (await _Server.RecallOtherListenersAsync(this, handle.Target, true, NfsDelegationRecallReason.Read, cancellationToken).ConfigureAwait(false) > 0)
+            {
+                return null;
             }
 
             Nfs41DelegationStateRecord? delegation = _State.FindForeignWriteDelegation(requester, handle.FileKey);
@@ -327,6 +357,13 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             return RpcAuthenticationCodec.CreateNone();
+        }
+
+        private string BuildFileKey(NfsFileHandleTarget target)
+        {
+            return _Server.Settings.UsesOpaqueIdentity
+                ? NfsObjectIdentitySupport.BuildStateKey(NfsObjectIdentitySupport.ResolveIdentity(target, null))
+                : target.ExportPath + "\n" + target.SourcePath;
         }
 
         private async Task<int> StartAndCountAsync(IReadOnlyList<Nfs41DelegationStateRecord> recalls, NfsDelegationRecallReason reason, CancellationToken cancellationToken)

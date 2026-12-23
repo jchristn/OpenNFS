@@ -35,6 +35,7 @@ namespace OpenNFS.Protocol.V40.Compound
         /// outstanding, so the caller answers NFS4ERR_DELAY.
         /// </summary>
         /// <param name="fileKey">The key of the file.</param>
+        /// <param name="target">The file, for the delegations other listeners of this server hold on it.</param>
         /// <param name="stateId">The stateid of the operation, or null for an operation without one (REMOVE, RENAME, LINK).</param>
         /// <param name="readOnly">True for a READ, which conflicts only with write delegations.</param>
         /// <param name="reason">Why the delegations are recalled.</param>
@@ -42,6 +43,7 @@ namespace OpenNFS.Protocol.V40.Compound
         /// <returns>True when the operation must wait.</returns>
         private async Task<bool> RecallConflictingDelegationsAsync(
             string fileKey,
+            NfsFileHandleTarget target,
             stateid4? stateId,
             bool readOnly,
             NfsDelegationRecallReason reason,
@@ -60,6 +62,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _delegations.StartRecallsAsync(recalls, reason, cancellationToken).ConfigureAwait(false);
             }
 
+            // Every client of another listener of this server is another client here.
+            outstanding |= await RecallOtherListenersAsync(target, readOnly, reason, cancellationToken).ConfigureAwait(false);
+
             if (requester == 0UL)
             {
                 // A special stateid or no stateid: the store has not seen an open for this access, so delegations granted
@@ -77,6 +82,16 @@ namespace OpenNFS.Protocol.V40.Compound
         }
 
         /// <summary>
+        /// Recalls the conflicting delegations that the other NFSv4 listeners of this server (NFSv4.1, NFSv4.2) hold on the
+        /// file. Returns true when any is outstanding.
+        /// </summary>
+        private async Task<bool> RecallOtherListenersAsync(NfsFileHandleTarget target, bool writeDelegationsOnly, NfsDelegationRecallReason reason, CancellationToken cancellationToken)
+        {
+            return _delegations.Enabled
+                && await _server.RecallOtherListenersAsync(_delegations, target, writeDelegationsOnly, reason, cancellationToken).ConfigureAwait(false) > 0;
+        }
+
+        /// <summary>
         /// Recalls the delegations held on a directory entry that is about to be removed, renamed, or replaced (RFC 7530
         /// Section 10.4.4). Only regular files carry delegations.
         /// </summary>
@@ -87,11 +102,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return Task.FromResult(false);
             }
 
-            string fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(
-                _server.Settings.UsesOpaqueIdentity,
-                new NfsFileHandleTarget(exportPath, childPathInfo.Path, childPathInfo.Identity),
-                childPathInfo);
-            return RecallConflictingDelegationsAsync(fileKey, null, false, reason, cancellationToken);
+            NfsFileHandleTarget target = new NfsFileHandleTarget(exportPath, childPathInfo.Path, childPathInfo.Identity);
+            string fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(_server.Settings.UsesOpaqueIdentity, target, childPathInfo);
+            return RecallConflictingDelegationsAsync(fileKey, target, null, false, reason, cancellationToken);
         }
 
         /// <summary>
@@ -141,6 +154,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 }
             }
 
+            if (!reclaim && _server.OtherListenersConflictWithGrant(_delegations, openedHandle.Target, kind))
+            {
+                // A client of another listener of this server has the file open, locked, or delegated in a conflicting way.
+                return CreateNoDelegation();
+            }
+
             Nfs40DelegationTransitionResult transition = await _stateManager.TryGrantDelegationAsync(
                 openStateId,
                 kind,
@@ -180,6 +199,13 @@ namespace OpenNFS.Protocol.V40.Compound
                 || !RequestsSizeOrChange(request))
             {
                 return handle.PathInfo;
+            }
+
+            // A write delegation held through another listener of this server is recalled rather than queried (RFC 7530
+            // 10.4.3 lets the server recall it); the GETATTR waits for it.
+            if (await RecallOtherListenersAsync(handle.Target, true, NfsDelegationRecallReason.Read, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
             }
 
             string fileKey = BuildOpenFileKey(handle);

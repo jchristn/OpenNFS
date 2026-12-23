@@ -63,13 +63,22 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             IReadOnlyList<Nfs41DelegationStateRecord> recalls = _Services.State.CollectOpenConflicts(client, file.FileKey, access, deny);
-            if (recalls.Count == 0)
+            bool outstanding = recalls.Count > 0;
+            if (outstanding)
             {
-                return nfsstat4.NFS4_OK;
+                await Delegations.StartRecallsAsync(recalls, NfsDelegationRecallReason.OpenConflict, cancellationToken).ConfigureAwait(false);
             }
 
-            await Delegations.StartRecallsAsync(recalls, NfsDelegationRecallReason.OpenConflict, cancellationToken).ConfigureAwait(false);
-            return nfsstat4.NFS4ERR_DELAY;
+            // RFC 8881 18.16.4: an open for read that denies nothing conflicts only with write delegations.
+            bool readOnly = (access & (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WRITE) == 0U
+                && (deny & (uint)Nfs41Constants.OPEN4_SHARE_DENY_READ) == 0U;
+            if (file.PathInfo.Kind == NfsPathKind.File
+                && await _Services.ServerInstance.RecallOtherListenersAsync(Delegations, file.Target, readOnly, NfsDelegationRecallReason.OpenConflict, cancellationToken).ConfigureAwait(false) > 0)
+            {
+                outstanding = true;
+            }
+
+            return outstanding ? nfsstat4.NFS4ERR_DELAY : nfsstat4.NFS4_OK;
         }
 
         /// <summary>
@@ -145,6 +154,13 @@ namespace OpenNFS.Server.Internal.V41
                         kind = decision.DelegationKind;
                     }
                 }
+            }
+
+            if (!reclaim && _Services.ServerInstance.OtherListenersConflictWithGrant(Delegations, file.Target, kind))
+            {
+                // A client of another listener of this server (NFSv4.0, or the separate NFSv4.2 listener) has the file
+                // open, locked, or delegated in a conflicting way.
+                return CreateNoDelegation(want, why_no_delegation4.WND4_CONTENTION);
             }
 
             Nfs41DelegationDecision granted = await _Services.State.TryGrantDelegationAsync(
@@ -330,8 +346,11 @@ namespace OpenNFS.Server.Internal.V41
         /// </summary>
         internal async Task<nfs_resop4?> CheckConflictsAsync(nfs_opnum4 operation, nfs_argop4 arguments, Nfs41CompoundEnvironment environment)
         {
-            // Without local delegations, only a store shared with other instances can hold a conflicting one.
-            if (!Delegations.Enabled || environment.Client is null || (!_Services.State.HasDelegations() && !HasSharedStore()))
+            // Without local delegations, only another listener of this server or a store shared with other instances can
+            // hold a conflicting one.
+            if (!Delegations.Enabled
+                || environment.Client is null
+                || (!_Services.State.HasDelegations() && !HasSharedStore() && !_Services.ServerInstance.OtherListenersHoldDelegations(Delegations)))
             {
                 return null;
             }

@@ -1937,7 +1937,7 @@ namespace OpenNFS.Protocol.V40.State
             return left.AsSpan().SequenceEqual(right);
         }
 
-        private static bool DeniesRead(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_READ) != 0U;
+        internal static bool DeniesRead(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_READ) != 0U;
 
         private static bool DeniesWrite(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_WRITE) != 0U;
 

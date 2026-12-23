@@ -662,14 +662,31 @@ namespace OpenNFS.Server.Internal.V41
             return null;
         }
 
+        /// <summary>
+        /// Gets a value indicating whether any client of this listener holds an open, lock, or delegation on the file that
+        /// a delegation of <paramref name="kind"/> for a client of another listener would conflict with.
+        /// </summary>
+        internal bool ConflictsWithForeignGrant(string fileKey, NfsDelegationKind kind)
+        {
+            lock (_Gate)
+            {
+                return ConflictsWithGrantUnlocked(0UL, fileKey, kind);
+            }
+        }
+
         private bool ConflictsWithGrantUnlocked(Nfs41ClientRecord client, string fileKey, NfsDelegationKind kind)
+        {
+            return ConflictsWithGrantUnlocked(client.ClientId, fileKey, kind);
+        }
+
+        private bool ConflictsWithGrantUnlocked(ulong clientId, string fileKey, NfsDelegationKind kind)
         {
             if (_OpensByFile.TryGetValue(fileKey, out List<Nfs41OpenStateRecord>? opens))
             {
                 for (int index = 0; index < opens.Count; index++)
                 {
                     Nfs41OpenStateRecord open = opens[index];
-                    if (open.Client.ClientId == client.ClientId)
+                    if (open.Client.ClientId == clientId)
                     {
                         continue;
                     }
@@ -687,7 +704,7 @@ namespace OpenNFS.Server.Internal.V41
             {
                 for (int index = 0; index < locks.Count; index++)
                 {
-                    if (locks[index].Client.ClientId != client.ClientId && locks[index].Locks.Count > 0)
+                    if (locks[index].Client.ClientId != clientId && locks[index].Locks.Count > 0)
                     {
                         return true;
                     }
@@ -700,7 +717,7 @@ namespace OpenNFS.Server.Internal.V41
                 {
                     Nfs41DelegationStateRecord other = delegations[index];
                     if (other.RecallRequested
-                        || (other.Client.ClientId != client.ClientId && (kind == NfsDelegationKind.Write || other.DelegationKind == NfsDelegationKind.Write)))
+                        || (other.Client.ClientId != clientId && (kind == NfsDelegationKind.Write || other.DelegationKind == NfsDelegationKind.Write)))
                     {
                         return true;
                     }

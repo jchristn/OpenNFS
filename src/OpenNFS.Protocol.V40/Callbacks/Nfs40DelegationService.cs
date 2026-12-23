@@ -84,6 +84,31 @@ namespace OpenNFS.Protocol.V40.Callbacks
         }
 
         /// <inheritdoc />
+        public bool HoldsDelegations => Enabled && _StateManager.HasDelegations();
+
+        /// <inheritdoc />
+        public Task<int> RecallForOtherListenerAsync(NfsFileHandleTarget target, bool writeDelegationsOnly, NfsDelegationRecallReason reason, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Enabled || !_StateManager.HasDelegations())
+            {
+                return Task.FromResult(0);
+            }
+
+            string fileKey = NfsStateFileKeys.Create(target, _Server.Settings.UsesOpaqueIdentity);
+            IReadOnlyList<Nfs40DelegationRecallInfo> recalls = _StateManager.RequestExternalRecalls(fileKey, writeDelegationsOnly);
+            return RecallAndCountAsync(recalls, reason, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public bool ConflictsWithGrant(NfsFileHandleTarget target, NfsDelegationKind kind)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            return Enabled && _StateManager.ConflictsWithForeignGrant(NfsStateFileKeys.Create(target, _Server.Settings.UsesOpaqueIdentity), kind);
+        }
+
+        /// <inheritdoc />
         public async Task ProcessRemoteRecallRequestsAsync(CancellationToken cancellationToken)
         {
             if (!Enabled)

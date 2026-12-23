@@ -122,6 +122,68 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Recalls the delegations that the other NFSv4 listeners of this server hold on a file and that conflict with an
+        /// operation <paramref name="requester"/> is about to perform: each listener keeps its own clients, so a client of
+        /// one listener is another client to every other listener (RFC 7530 10.4.4, RFC 8881 10.4.4).
+        /// </summary>
+        /// <returns>The number of conflicting delegations still outstanding on the other listeners.</returns>
+        internal async Task<int> RecallOtherListenersAsync(
+            INfsDelegationListener requester,
+            NfsFileHandleTarget target,
+            bool writeDelegationsOnly,
+            NfsDelegationRecallReason reason,
+            CancellationToken cancellationToken)
+        {
+            int outstanding = 0;
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                if (!ReferenceEquals(listeners[index], requester))
+                {
+                    outstanding += await listeners[index].RecallForOtherListenerAsync(target, writeDelegationsOnly, reason, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return outstanding;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether any NFSv4 listener of this server other than <paramref name="requester"/> holds a
+        /// delegation now.
+        /// </summary>
+        internal bool OtherListenersHoldDelegations(INfsDelegationListener requester)
+        {
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                if (!ReferenceEquals(listeners[index], requester) && listeners[index].HoldsDelegations)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the clients of the other NFSv4 listeners of this server hold state on a file
+        /// that a delegation of <paramref name="kind"/> granted by <paramref name="requester"/> would conflict with.
+        /// </summary>
+        internal bool OtherListenersConflictWithGrant(INfsDelegationListener requester, NfsFileHandleTarget target, NfsDelegationKind kind)
+        {
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                if (!ReferenceEquals(listeners[index], requester) && listeners[index].ConflictsWithGrant(target, kind))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Runs one pass of every delegation listener now: callback probes, due recalls, and revocations.
         /// </summary>
         internal async Task RunDelegationPassAsync(CancellationToken cancellationToken)
