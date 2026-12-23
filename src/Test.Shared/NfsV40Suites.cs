@@ -4676,6 +4676,7 @@ namespace Test.Shared
                 throw new InvalidOperationException("Expected SETCLIENTID_CONFIRM to succeed.");
             }
 
+            await service.Executor.Delegations.RunOnceAsync(cancellationToken).ConfigureAwait(false);
             return (clientId, confirmationVerifier);
         }
 
@@ -4740,6 +4741,8 @@ namespace Test.Shared
             {
                 throw new InvalidOperationException("Expected SETCLIENTID_CONFIRM to succeed for the lock setup flow.");
             }
+
+            await service.Executor.Delegations.RunOnceAsync(cancellationToken).ConfigureAwait(false);
 
             COMPOUND4res openResult = ReadCompoundReply(
                 await service.DispatchAsync(
@@ -5116,15 +5119,7 @@ namespace Test.Shared
                     },
                     id = Encoding.UTF8.GetBytes(clientIdentifier),
                 },
-                callback = new cb_client4
-                {
-                    cb_program = 0U,
-                    cb_location = new clientaddr4
-                    {
-                        r_netid = string.Empty,
-                        r_addr = string.Empty,
-                    },
-                },
+                callback = Test.Shared.Infrastructure.TestNfs40CallbackListener.Shared.CreateCallback(),
                 callback_ident = 0U,
             };
         }

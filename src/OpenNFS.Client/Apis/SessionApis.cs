@@ -69,6 +69,40 @@ namespace OpenNFS.Client.Apis
         }
 
         /// <summary>
+        /// Executes an NFSv4.0 <c>SETCLIENTID</c> request that names a callback path (RFC 7530 Sections 3.3.1 and 16.33)
+        /// and decodes the typed result. The server probes the callback path with CB_NULL after
+        /// <c>SETCLIENTID_CONFIRM</c> and grants delegations only once it answers.
+        /// </summary>
+        /// <param name="clientIdentifier">Client identifier string (nfs_client_id4.id). Must not be empty.</param>
+        /// <param name="clientVerifier">Eight-byte client verifier.</param>
+        /// <param name="callbackProgram">The RPC program number of the client's callback service (cb_program).</param>
+        /// <param name="callbackNetId">The callback network identifier, <c>tcp</c> or <c>tcp6</c> (r_netid).</param>
+        /// <param name="callbackAddress">The callback universal address, for example <c>127.0.0.1.8.1</c> (r_addr).</param>
+        /// <param name="callbackIdent">The value the server sends back in CB_COMPOUND callback_ident.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The decoded SETCLIENTID result.</returns>
+        /// <exception cref="ArgumentException">Thrown when an argument is empty or the verifier is not eight bytes.</exception>
+        /// <exception cref="ArgumentNullException">Thrown when a reference argument is null.</exception>
+        public Task<OpenNfsV40SetClientIdResult> SetClientIdV40Async(
+            string clientIdentifier,
+            byte[] clientVerifier,
+            uint callbackProgram,
+            string callbackNetId,
+            string callbackAddress,
+            uint callbackIdent,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(callbackNetId);
+            ArgumentNullException.ThrowIfNull(callbackAddress);
+            return _client.ExecuteCompoundAsync(
+                CreateSetClientIdV40Request(clientIdentifier, clientVerifier, callbackProgram, callbackNetId, callbackAddress, callbackIdent),
+                "NFSv4.0 SETCLIENTID",
+                OpenNfsTransportPipelineIdempotency.NonIdempotent,
+                ReadSetClientIdV40Result,
+                cancellationToken);
+        }
+
+        /// <summary>
         /// Prepares an NFSv4.0 grouped <c>SETCLIENTID</c> COMPOUND plan.
         /// </summary>
         public Task<OpenNfsCompoundPlan> PrepareSetClientIdV40Async(
@@ -155,6 +189,17 @@ namespace OpenNFS.Client.Apis
 
         private static OpenNfsCompoundRequest CreateSetClientIdV40Request(string clientIdentifier, byte[] clientVerifier)
         {
+            return CreateSetClientIdV40Request(clientIdentifier, clientVerifier, 0U, string.Empty, string.Empty, 0U);
+        }
+
+        private static OpenNfsCompoundRequest CreateSetClientIdV40Request(
+            string clientIdentifier,
+            byte[] clientVerifier,
+            uint callbackProgram,
+            string callbackNetId,
+            string callbackAddress,
+            uint callbackIdent)
+        {
             string safeClientIdentifier = OpenNfsClientArgument.RequireText(clientIdentifier, nameof(clientIdentifier));
             byte[] safeClientVerifier = OpenNfsClientArgument.RequireFixedBytes(clientVerifier, expectedLength: 8, nameof(clientVerifier));
             return new OpenNfsCompoundRequest(
@@ -177,14 +222,14 @@ namespace OpenNFS.Client.Apis
                                 },
                                 callback = new cb_client4
                                 {
-                                    cb_program = 0U,
+                                    cb_program = callbackProgram,
                                     cb_location = new clientaddr4
                                     {
-                                        r_netid = string.Empty,
-                                        r_addr = string.Empty,
+                                        r_netid = callbackNetId,
+                                        r_addr = callbackAddress,
                                     },
                                 },
-                                callback_ident = 0U,
+                                callback_ident = callbackIdent,
                             }.WriteTo)),
                 });
         }

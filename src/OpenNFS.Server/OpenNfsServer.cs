@@ -122,6 +122,18 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Runs one pass of every delegation listener now: callback probes, due recalls, and revocations.
+        /// </summary>
+        internal async Task RunDelegationPassAsync(CancellationToken cancellationToken)
+        {
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                await listeners[index].RunOnceAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Creates or reuses a stable filehandle for a host-visible target.
         /// </summary>
         /// <param name="target">Filehandle target to encode.</param>

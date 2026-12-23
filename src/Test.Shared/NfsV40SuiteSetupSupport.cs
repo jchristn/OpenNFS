@@ -111,6 +111,9 @@ namespace Test.Shared
                 throw new InvalidOperationException("Expected SETCLIENTID_CONFIRM to succeed.");
             }
 
+            // RFC 7530 10.2: delegations need a callback path the server probed; probe it now rather than on the timer.
+            await service.Executor.Delegations.RunOnceAsync(cancellationToken).ConfigureAwait(false);
+
             return new ClientSessionContext(clientId, confirmationVerifier);
         }
 
@@ -175,6 +178,8 @@ namespace Test.Shared
             {
                 throw new InvalidOperationException("Expected SETCLIENTID_CONFIRM to succeed for the lock setup flow.");
             }
+
+            await service.Executor.Delegations.RunOnceAsync(cancellationToken).ConfigureAwait(false);
 
             COMPOUND4res openResult = ReadCompoundReply(
                 await service.DispatchAsync(

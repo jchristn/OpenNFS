@@ -1096,7 +1096,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     return HandleSetClientId(operation);
 
                 case nfs_opnum4.OP_SETCLIENTID_CONFIRM:
-                    return HandleSetClientIdConfirm(operation);
+                    return await HandleSetClientIdConfirmAsync(operation, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_VERIFY:
                     return await HandleVerifyAsync(
@@ -3142,7 +3142,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 });
         }
 
-        private Nfs40CompoundOperationResult HandleSetClientIdConfirm(nfs_argop4 operation)
+        private async Task<Nfs40CompoundOperationResult> HandleSetClientIdConfirmAsync(nfs_argop4 operation, CancellationToken cancellationToken)
         {
             SETCLIENTID_CONFIRM4args? arguments = operation.opsetclientid_confirm;
             if (arguments is null)
@@ -3154,7 +3154,9 @@ namespace OpenNFS.Protocol.V40.Compound
             if (status == nfsstat4.NFS4_OK)
             {
                 // RFC 7530 10.2 and 16.33.5: the callback path is probed with CB_NULL once confirmed, before any delegation.
-                _delegations.RequestRun();
+                // The reply waits briefly for the probe so the client's first OPEN can already get a delegation; a slow
+                // or absent callback service finishes in the background.
+                await _delegations.ProbeConfirmedClientAsync(arguments.clientid?.Value ?? 0UL, cancellationToken).ConfigureAwait(false);
             }
 
             return CreateSetClientIdConfirmResult(status);

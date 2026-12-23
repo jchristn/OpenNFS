@@ -287,7 +287,7 @@ namespace Test.Shared.Compliance
                 opsetclientid = new SETCLIENTID4args
                 {
                     client = new nfs_client_id4 { verifier = new verifier4 { Value = verifier }, id = Encoding.UTF8.GetBytes(identity) },
-                    callback = new cb_client4 { cb_program = 0U, cb_location = new clientaddr4 { r_netid = "tcp", r_addr = "127.0.0.1.0.0" } },
+                    callback = Infrastructure.TestNfs40CallbackListener.Shared.CreateCallback(),
                     callback_ident = 1U,
                 },
             };

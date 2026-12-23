@@ -25,5 +25,12 @@ namespace OpenNFS.Server.Internal.Delegations
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>A task that completes when the requests are processed.</returns>
         Task ProcessRemoteRecallRequestsAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Runs one pass of callback probes, recalls, and revocations now, and waits for it.
+        /// </summary>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes after the pass.</returns>
+        Task RunOnceAsync(CancellationToken cancellationToken);
     }
 }

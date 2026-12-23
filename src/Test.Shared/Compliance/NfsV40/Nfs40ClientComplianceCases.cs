@@ -48,7 +48,7 @@ namespace Test.Shared.Compliance
 
         internal static async Task<ulong> EstablishAsync(OpenNfsClient client, string identity, CancellationToken cancellationToken)
         {
-            OpenNfsV40SetClientIdResult set = await client.Sessions.SetClientIdV40Async(identity, Encoding.ASCII.GetBytes("clientvf"), cancellationToken).ConfigureAwait(false);
+            OpenNfsV40SetClientIdResult set = await client.Sessions.SetClientIdV40Async(identity, Encoding.ASCII.GetBytes("clientvf"), Infrastructure.TestNfs40CallbackListener.Program, "tcp", Infrastructure.TestNfs40CallbackListener.Shared.UniversalAddress, 1U, cancellationToken).ConfigureAwait(false);
             Expect(set.Status, OpenNfsV40Status.Ok, "SETCLIENTID");
             Nfs40Check.That(set.ClientId != 0UL && set.ConfirmationVerifier.Length == 8, "SETCLIENTID returns the client ID and an 8-byte verifier.");
             OpenNfsV40SessionResult confirmed = await client.Sessions.ConfirmClientIdV40Async(set.ClientId, set.ConfirmationVerifier.ToArray(), cancellationToken).ConfigureAwait(false);

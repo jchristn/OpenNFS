@@ -23,6 +23,7 @@ namespace OpenNFS.Protocol.V40.Callbacks
     {
         private static readonly TimeSpan _MinimumTick = TimeSpan.FromMilliseconds(50);
 
+        private static readonly TimeSpan ConfirmProbeWait = TimeSpan.FromSeconds(1);
         private readonly OpenNfsServer _Server;
         private readonly Nfs40StateManager _StateManager;
         private readonly NfsDelegationSettings _Settings;
@@ -152,12 +153,35 @@ namespace OpenNFS.Protocol.V40.Callbacks
         }
 
         /// <summary>
-        /// Runs one pass synchronously (tests).
+        /// Probes the callback path of a client that was just confirmed, waiting at most
+        /// <see cref="ConfirmProbeWait"/> for the CB_NULL reply; a longer probe completes in the background.
         /// </summary>
+        /// <param name="clientId">The confirmed client.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>A task that completes after the pass.</returns>
-        internal async Task RunOnceAsync(CancellationToken cancellationToken)
+        /// <returns>A task that completes when the probe finished or the wait ended.</returns>
+        internal async Task ProbeConfirmedClientAsync(ulong clientId, CancellationToken cancellationToken)
         {
+            if (!Enabled)
+            {
+                return;
+            }
+
+            Task probe = ProbeInBackgroundAsync(clientId);
+            Task finished = await Task.WhenAny(probe, Task.Delay(ConfirmProbeWait, cancellationToken)).ConfigureAwait(false);
+            if (!ReferenceEquals(finished, probe))
+            {
+                RequestRun();
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task RunOnceAsync(CancellationToken cancellationToken)
+        {
+            if (!Enabled)
+            {
+                return;
+            }
+
             await RunPassAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -307,6 +331,19 @@ namespace OpenNFS.Protocol.V40.Callbacks
             // RFC 7530 10.4.6: a delegation not returned within the recall timeout (at least one lease) is revoked, so
             // the conflicting operation can proceed.
             _StateManager.RevokeOverdueRecalls();
+        }
+
+        private async Task ProbeInBackgroundAsync(ulong clientId)
+        {
+            try
+            {
+                using NfsCallerContextScopeHandle suppressed = NfsCallerContextScope.Suppress();
+                await ProbeAsync(clientId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // The periodic pass probes again.
+            }
         }
 
         private async Task ProbeClientsAsync(CancellationToken cancellationToken)

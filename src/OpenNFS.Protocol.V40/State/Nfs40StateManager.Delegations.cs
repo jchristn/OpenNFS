@@ -644,8 +644,7 @@ namespace OpenNFS.Protocol.V40.State
             if (client.CallbackState != Nfs40CallbackState.Up
                 || client.CallbackRequiresGss
                 || _delegationStatesByToken.Count >= _delegationSettings.MaximumDelegations
-                || client.DelegationStateKeys.Count >= _delegationSettings.MaximumDelegationsPerClient
-                || openState.RequiresConfirmation && openState.Owner.NextExpectedSequenceId == 0U)
+                || client.DelegationStateKeys.Count >= _delegationSettings.MaximumDelegationsPerClient)
             {
                 return false;
             }
