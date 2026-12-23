@@ -2,7 +2,65 @@
 
 A filehandle names one file system object for the client. NFSv3 limits a handle to 64 bytes (`NFS3_FHSIZE`, RFC 1813 section 2.5), NFSv4 to 128 (`NFS4_FHSIZE`, RFC 7530 section 4.2.1). OpenNFS uses the same handle for every protocol version, so every provider keeps handles within 64 bytes.
 
-The server gets its handles from an `IFileHandleProvider` (`OpenNfsServerBuilder.UseFileHandleProvider`). This page covers the providers that ship with the library, what they promise, and how to pick one.
+The server gets its handles from an `IFileHandleProvider` (`OpenNfsServerBuilder.UseFileHandleProvider`). This page covers the providers that ship with the library, what they promise, how to pick one, how handles are authenticated, and how the server keeps every handle inside the exports.
+
+## Handles stay inside the exports
+
+A client can send any bytes as a filehandle. Before 0.3.0 a client could write an `IntrinsicHandleProvider` handle itself (`ONFSH1`, an export path, and a host path such as `/etc/hosts`) and read or write any file the server process could reach. Two rules now apply to every handle on every protocol (NFSv3, NFSv4.0, NFSv4.1, NFSv4.2, NLM, and MOUNT):
+
+1. **Confinement.** `OpenNfsServer.ResolveFileHandleAsync`, which every protocol uses to turn a handle into a target, accepts a target only if it lies inside a configured export. This applies to every provider: the shipped ones and a host `IFileHandleProvider` alike. A handle whose target lies outside every export resolves to nothing, and the client gets `NFS3ERR_STALE`, `NFS4ERR_STALE`, or `NLM4_STALE_FH`.
+2. **Authentication.** The handles of `IntrinsicHandleProvider` and `DurableFileHandleProvider` carry an HMAC-SHA256 under a server secret, so a handle the client wrote or altered resolves to nothing (below).
+
+A server with no export resolves no handle at all. There is no unconfined mode: configure an export with `AddExport` or an `INfsExportProvider`.
+
+How "inside" is decided depends on the file system:
+
+- **`INfsObjectIdentity` hosts** (opaque identifiers): the server asks the host, `CheckExportMembershipAsync(exportSourcePath, sourcePath)`, for each export. The host is the only one that knows where an opaque object lives.
+- **`LocalNfsFileSystem`**: the server compares canonical real paths. It resolves the export root with `realpath(3)` and the target's parent directory the same way, then appends the target's last name without following it (a symbolic link in the export is itself inside the export; what it points at is not looked up through it). The result must equal the export root or lie beneath it on a component boundary, so `/export2` is not inside `/export`, and a symbolic link out of the export, `..`, or another spelling of a path outside does not get in. On a case-insensitive file system (the macOS and Windows defaults) `realpath` returns the stored case, so an export configured in another case still confines; on Windows the comparison ignores case.
+- **Other path-based hosts**: the server compares normalized paths on component boundaries (`/` and `\` both separate components), and a target with a `.` or `..` component is never inside. The host is responsible for what its paths mean beyond that.
+
+The server checks the target against the export the handle names first, then against every other export, so a handle issued under one export keeps working if the client reaches the object through another export that also contains it (an export nested in another).
+
+Objects the server keeps for open clients after a removal (see Files removed while open) have retained paths outside every export. The server accepts those paths because it made them: `LocalNfsFileSystem` retained paths, `INfsRemovedFileRetention` paths in the server's own retention list, and opaque objects an open in this process holds.
+
+### Which error
+
+The server answers a forged or outside handle with the stale status, not `NFS3ERR_BADHANDLE` or `NFS4ERR_BADHANDLE`. RFC 1813 section 2.6 defines `NFS3ERR_STALE` as a handle whose object "no longer exists or access to it has been revoked", RFC 7530 section 13.1.2.7 and RFC 8881 section 15.1.2.7 define `NFS4ERR_STALE` as a handle that "no longer exists or access to it has been revoked". A handle made under a previous secret, after a restart without a kept secret, cannot be told apart from a forged one, and for that handle stale is the right answer. `BADHANDLE` (RFC 8881 section 15.1.2.1, "not a valid filehandle") stays for handles that fail to decode at the XDR level or exceed the protocol's size.
+
+MOUNT (`MNT`) returns a root handle only for a path that is exactly a configured export path. Anything else, including `/..`, `/etc`, `//`, and the export's host source path, is `MNT3ERR_NOENT`.
+
+## Handle formats and the server secret
+
+| Provider | Format | Length |
+|---|---|---|
+| `IntrinsicHandleProvider`, inline | `ONFSH1`, the encoded target (export path, source path, stable identity), then the first 12 bytes (96 bits) of HMAC-SHA256 over everything before it | at most 64 |
+| `IntrinsicHandleProvider`, digest | `ONFSH2` and the full 32-byte HMAC-SHA256 of the encoded target; the provider keeps the target in memory under this key | 38 |
+| `DurableFileHandleProvider` | `ONFSH3`, a 64-bit id, then the first 12 bytes of HMAC-SHA256 over the prefix and id | 26 |
+| `PersistentMappingHandleProvider` | `0x01` and 16 random bytes, the key of the mapping file | 17 |
+
+Every handle fits `NFS3_FHSIZE` (64 bytes). The HMAC input starts with a byte that tells the two intrinsic forms apart, so one cannot be passed off as the other, and the MAC is compared in constant time.
+
+`PersistentMappingHandleProvider` handles carry no MAC. They are 128-bit random keys into the mapping file, so a client cannot guess one, and confinement covers a handle a client learned for an object it may no longer reach. `DurableFileHandleProvider` ids are sequential, so without the MAC a client could count through every handle the server ever issued, which is why those handles carry one.
+
+### The secret
+
+The secret is between 16 and 64 bytes (`IntrinsicHandleProvider.MinimumSecretLengthBytes` and `MaximumSecretLengthBytes`); a generated one is 32 bytes.
+
+- **Unconfigured**: every server instance makes a random secret when it is built. Its intrinsic handles go stale when the server restarts, and a client then gets `NFS3ERR_STALE` or `NFS4ERR_STALE` for every handle it holds and must mount again. NFSv4 already reports these handles as volatile; for NFSv3 a restart is final. Use this for tests and short-lived servers.
+- **Kept across restarts**: `OpenNfsServerBuilder.UseFileHandleSecretFile(path)` loads the secret from a file, or creates the file with a new random secret (owner read and write only on Linux and macOS) when it does not exist. Keep the file with the server's other state, for example beside the `DurableFileHandleProvider` state directory or the state store.
+- **Configured**: `OpenNfsServerBuilder.UseFileHandleSecret(byte[])`, or `OpenNfsServerSettings.FileHandleSecret` when building settings yourself. Give every instance of a cluster the same secret, so each instance resolves the others' handles (see [clustering.md](./clustering.md)). Treat it like a password: anyone who has it can make handles. Confinement still keeps such handles inside the exports.
+
+```csharp
+OpenNfsServer server = new OpenNfsServerBuilder()
+    .UseLocalFileSystem()
+    .UseFileHandleSecretFile("/var/lib/my-nfs-server/filehandle.key")
+    .AddExport("/", "/srv/export")
+    .Build();
+```
+
+The secret belongs to the server's default provider. It cannot be combined with `UseFileHandleProvider`: `Build` throws `InvalidOperationException`. A provider you build yourself takes its own secret, `new IntrinsicHandleProvider(secret)`, and `IntrinsicHandleProvider.LoadOrCreateSecretFile(path)` and `IntrinsicHandleProvider.CreateSecret()` help to make one. `OpenNfsServerSettings.FileHandleSecret` reads back the default provider's secret, and is empty when a provider was configured.
+
+`DurableFileHandleProvider` keeps its secret in its state directory, in `handles.key` (`DurableFileHandleProvider.SecretFileName`), created on first start, so its handles survive restarts without further configuration. Back the file up with the rest of the state directory; without it every durable handle is stale.
 
 ## Persistent and volatile handles
 
@@ -16,18 +74,19 @@ Each provider says which kind it issues through `IFileHandleLifecycle.HandlesAre
 
 | Provider | Handles | Survive restart | Follow renames | State |
 |---|---|---|---|---|
-| `IntrinsicHandleProvider` (the default) | Volatile | Short paths only | No | Memory, bounded |
+| `IntrinsicHandleProvider` (the default) | Volatile | Short paths, and only with a kept secret | No | Memory, bounded |
 | `DurableFileHandleProvider(stateDirectory)` | Persistent | Yes | Yes | Log and index in `stateDirectory`, bounded memory |
 | `PersistentMappingHandleProvider(storagePath)` | Persistent | Yes | Yes | One JSON file, all of it in memory |
 
 ### IntrinsicHandleProvider (default)
 
-A target that encodes in 64 bytes or fewer is the handle itself. A longer target, a deep path, gets a 38-byte digest handle that the provider remembers in memory, up to `IntrinsicHandleProvider.MaximumDigestTargets` (65536) of them. The oldest are forgotten when the map is full.
+A target whose encoding and 12-byte authenticator fit in 64 bytes is the handle itself. A longer target, a deep path, gets a 38-byte digest handle that the provider remembers in memory, up to `IntrinsicHandleProvider.MaximumDigestTargets` (65536) of them. The oldest are forgotten when the map is full.
 
-A digest handle is unknown after a restart, and a path handle names the path, not the object. These handles are therefore volatile, and the server says so: `HandlesArePersistent` is false, and NFSv4.0 and NFSv4.1 report `FH4_VOLATILE_ANY`. `IntrinsicHandleProvider.Default`, which the server uses when you set no provider, is one instance per process. Servers in one process share its digest map.
+A digest handle is unknown after a restart, and a path handle names the path, not the object. These handles are therefore volatile, and the server says so: `HandlesArePersistent` is false, and NFSv4.0 and NFSv4.1 report `FH4_VOLATILE_ANY`. When you set no provider, each server builds its own `IntrinsicHandleProvider` with the server secret, so servers in one process share neither secret nor digest map. `IntrinsicHandleProvider.Default` is still one instance per process with a random secret, for hosts that use it directly; the server no longer uses it.
 
 With this provider:
 
+- Without a kept secret (`UseFileHandleSecretFile` or `UseFileHandleSecret`) every handle goes stale when the server restarts, on every protocol.
 - NFSv4 clients at deep paths work until the server restarts. After that, a handle the server no longer knows gets `NFS4ERR_STALE`. The Linux client looks the name up again for an ordinary path walk, but an open file it must reclaim, or a working directory, fails with `ESTALE`.
 - NFSv3 clients at paths too long for a path handle are not supported. NFSv3 has no volatile handles, so a stale handle there is final.
 
@@ -47,7 +106,9 @@ OpenNfsServer server = new OpenNfsServerBuilder()
     .Build();
 ```
 
-Every handle is 14 bytes: `ONFSH3` and a 64-bit id. The provider keeps a tree of namespace nodes (parent, name) and the handles that name them, in three files in the state directory:
+Every handle is 26 bytes: `ONFSH3`, a 64-bit id, and a 12-byte authenticator (see Handle formats). The provider keeps a tree of namespace nodes (parent, name) and the handles that name them, in four files in the state directory:
+
+- `handles.key` holds the secret the handles are authenticated with.
 
 - `handles.log` is append-only. Each record is framed with its length and a CRC-32, and the log is flushed to stable storage (`fsync`) before a new handle is returned to a client. A handle the server has issued is therefore on disk.
 - `handles.idx` is an on-disk hash index over the log. Lookups read the index and the log, so memory does not grow with the number of handles; a small bounded cache holds recent entries. The index records whether it was closed cleanly. If it is missing, was not closed cleanly, or belongs to a different log, the provider rebuilds it from the log at start.
@@ -60,7 +121,9 @@ The server tells the provider about every rename and removal it makes (`IFileHan
 - A rename moves one node, so the handles of the renamed object and of everything under it keep naming it at its new path. A handle of an object the rename replaced becomes stale.
 - A removal drops the node. Its handles, and those of everything under it, become stale for good. A new object created later at the same path gets a new handle.
 
-Handles issued earlier by `IntrinsicHandleProvider` still resolve, so you can switch a server to this provider without unmounting clients. Their deep-path digest handles resolve only until the next restart, as before.
+Handles issued by an `IntrinsicHandleProvider` resolve through `DurableFileHandleProvider(stateDirectory, legacyHandles)` when you pass that provider (with the secret it was made with), so you can switch a server to this provider without unmounting clients. Their deep-path digest handles resolve only until the next restart, as before. The one-argument constructor resolves only intrinsic handles made by its own random-secret provider, which is to say none from before a restart.
+
+Durable handles issued before 0.3.0 (14 bytes, no authenticator) no longer resolve: clients that hold them get a stale handle once and must mount again.
 
 Dispose the provider after the server stops, so the index is marked clean and the next start does not rebuild it.
 
@@ -116,5 +179,9 @@ For an unknown volatile handle the server answers `NFS4ERR_STALE`, not `NFS4ERR_
 - A host `INfsLocking` that keys its locks by source path sees a lock taken before the removal under the old path. The server's own lock records (the state store) move with the file.
 - A hard link is a second name. Each name gets its own handle, and removing one name makes that name's handle stale even though the object still exists under the other.
 - `DurableFileHandleProvider` flushes its log, but does not flush the state directory itself after the rename that ends a compaction or an index growth. On file systems that need a directory `fsync` to make a rename durable, a power failure at that moment can bring back the previous log or index. The previous log still holds every live record, and a previous index is detected and rebuilt.
-- One provider owns a state directory at a time. Instances in a cluster cannot share one directory. Their handles must still be resolvable by every instance (see [clustering.md](./clustering.md)), so give a cluster a host-defined provider whose handles any instance can decode.
+- One provider owns a state directory at a time. Instances in a cluster cannot share one directory. Their handles must still be resolvable by every instance (see [clustering.md](./clustering.md)), so give a cluster a host-defined provider whose handles any instance can decode, or the default provider with one shared secret.
+- Confinement checks the target when the handle is resolved. The host call that follows uses the path then; a symbolic link swapped into a directory on the host between the two is not seen by the check. `LocalNfsFileSystem` narrows this: it never follows a symbolic link in the last component of a path or uses one as a directory (it checks with `lstat` and compares the opened file with it), so a link in the export is never a way out. Changes made on the host directly, outside the server, are outside what the server can guard.
+- Opaque objects kept open after removal are known only to the instance that holds the open; another instance's confinement check asks the host, which may no longer place them in an export.
+- Confinement on Windows is implemented (managed real path resolution, case-insensitive comparison) but not tested by the automated suites, which create symbolic links only on Linux and macOS.
+- Intrinsic handles issued before 0.3.0 carry no authenticator and are stale after the upgrade.
 - RFC 7530 section 4.2.3 says a server that issues volatile handles "should" refuse to rename or remove an open file, and should not let handles expire during a grace period. The default provider does neither; it is meant for short paths and short-lived servers.

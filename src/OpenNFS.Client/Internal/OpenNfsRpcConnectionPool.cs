@@ -31,7 +31,17 @@ namespace OpenNFS.Client.Internal
         }
 
         internal OpenNfsRpcConnectionPool(int maxConnectionsPerEndpoint, TimeSpan idleTimeout, RpcTlsClientOptions? tls)
+            : this(maxConnectionsPerEndpoint, idleTimeout, tls, OpenNfsClientSettings.DefaultMaximumReplyRecordLength)
         {
+        }
+
+        internal OpenNfsRpcConnectionPool(int maxConnectionsPerEndpoint, TimeSpan idleTimeout, RpcTlsClientOptions? tls, int maximumReplyRecordLength)
+        {
+            if (maximumReplyRecordLength < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumReplyRecordLength), maximumReplyRecordLength, "The maximum reply record length must be positive.");
+            }
+
             if (maxConnectionsPerEndpoint < 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(maxConnectionsPerEndpoint), maxConnectionsPerEndpoint, "At least one connection per endpoint is required.");
@@ -45,6 +55,7 @@ namespace OpenNFS.Client.Internal
             MaxConnectionsPerEndpoint = maxConnectionsPerEndpoint;
             IdleTimeout = idleTimeout;
             Tls = tls;
+            MaximumReplyRecordLength = maximumReplyRecordLength;
             TimeSpan sweepInterval = TimeSpan.FromMilliseconds(Math.Max(250, Math.Min(idleTimeout.TotalMilliseconds / 2, 15000)));
             _idleSweep = new Timer(static state => ((OpenNfsRpcConnectionPool)state!).SweepIdle(), this, sweepInterval, sweepInterval);
             OpenNfsClientInstrumentation.Pools.Register(this);
@@ -55,6 +66,8 @@ namespace OpenNFS.Client.Internal
         internal TimeSpan IdleTimeout { get; }
 
         internal RpcTlsClientOptions? Tls { get; }
+
+        internal int MaximumReplyRecordLength { get; }
 
         /// <summary>
         /// Gets the total number of TCP connections this pool has opened (test hook).
@@ -205,6 +218,7 @@ namespace OpenNFS.Client.Internal
                         Tls,
                         callEnvelope.Header.body?.cbody?.prog ?? 0,
                         callEnvelope.Header.body?.cbody?.vers ?? 0,
+                        MaximumReplyRecordLength,
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception)

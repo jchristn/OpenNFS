@@ -39,6 +39,9 @@ namespace Test.Shared.Infrastructure
 
         internal Nfs41OperationServices Services => _Host.Services;
 
+        // Instances of one cluster share the filehandle secret, so each resolves the handles the others issue.
+        private static readonly byte[] _ClusterFileHandleSecret = System.Text.Encoding.ASCII.GetBytes("nfs41-wire-cluster-handle-secret");
+
         internal static Nfs41WireTestServer Start()
         {
             return Start(TimeSpan.FromSeconds(90), TimeSpan.Zero, readOnly: false);
@@ -87,6 +90,7 @@ namespace Test.Shared.Infrastructure
                 .UseFileSystem(fileSystem)
                 .AddExport("/", exportSourceIdentifier)
                 .UseStateSettings(stateSettings)
+                .UseFileHandleSecret(_ClusterFileHandleSecret)
                 .Build();
             string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.Nfs41Wire", Guid.NewGuid().ToString("N"));
             return StartCore(server, leaseTime, TimeSpan.Zero, rootDirectory, rootDirectory);

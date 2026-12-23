@@ -3,7 +3,6 @@ namespace OpenNFS.Server
     using System;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
-    using OpenNFS.Server.FileHandles;
     using OpenNFS.Server.Internal;
 
     internal static class OpenNfsServerBuilderSupport
@@ -58,7 +57,7 @@ namespace OpenNFS.Server
                 maximumConnections: state.MaximumConnections,
                 exportProvider: ResolveExportProvider(state),
                 mountAuthorization: state.MountAuthorization ?? AllowAllNfsMountAuthorization.Instance,
-                fileHandleProvider: state.FileHandleProvider ?? IntrinsicHandleProvider.Default,
+                fileHandleProvider: state.FileHandleProvider,
                 locking: ResolveCapability(state.Locking, state.FileSystem),
                 acls: ResolveCapability(state.Acls, state.FileSystem),
                 delegations: ResolveCapability(state.Delegations, state.FileSystem),

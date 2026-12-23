@@ -148,6 +148,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =
@@ -316,6 +317,7 @@ namespace Test.Shared
 
                             OpenNfsServer server = new OpenNfsServerBuilder()
                                 .UseFileSystem(fileSystem)
+                                .AddExport("/", @"C:\")
                                 .Build();
 
                             NfsFileHandle fileHandle =

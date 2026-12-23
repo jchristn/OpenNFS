@@ -9,6 +9,7 @@ namespace OpenNFS.Protocol.V3.Mount
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
 
@@ -161,11 +162,8 @@ namespace OpenNFS.Protocol.V3.Mount
                             {
                                 Value = handleBytes,
                             },
-                            auth_flavors = new int[]
-                            {
-                                (int)auth_flavor.AUTH_NONE,
-                                (int)auth_flavor.AUTH_SYS,
-                            },
+                            // RFC 2623 Section 2.2: the flavors this server accepts for the export, preferred first.
+                            auth_flavors = NfsSecurityFlavorCatalog.GetMountFlavors(server.Settings),
                         },
                     });
             }

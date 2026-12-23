@@ -778,7 +778,7 @@ namespace OpenNFS.Client
         private static IOpenNfsRpcExecutor CreateNetworkExecutor(OpenNfsClientSettings settings)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            return new OpenNfsNetworkRpcExecutor(settings.MaxConnectionsPerEndpoint, settings.IdleConnectionTimeout, settings.Tls);
+            return new OpenNfsNetworkRpcExecutor(settings.MaxConnectionsPerEndpoint, settings.IdleConnectionTimeout, settings.Tls, settings.MaximumReplyRecordLength);
         }
 
         private static opaque_auth CreateAuthSysCredential(OpenNfsClientSettings settings, uint xid)

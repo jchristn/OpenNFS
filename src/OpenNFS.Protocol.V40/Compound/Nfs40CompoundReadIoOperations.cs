@@ -13,6 +13,12 @@ namespace OpenNFS.Protocol.V40.Compound
 
     internal sealed class Nfs40CompoundReadIoOperations
     {
+        /// <summary>
+        /// The FATTR4_MAXREAD the server advertises; READ returns at most this many bytes (RFC 7530 Section 16.23.4 lets it
+        /// return fewer than requested), so a hostile count cannot size the read.
+        /// </summary>
+        internal const uint MaximumReadCount = 1048576U;
+
         private readonly Nfs40CompoundHandleServices _handleServices;
         private readonly OpenNfsServer _server;
 
@@ -67,7 +73,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     new NfsReadFileRequest(
                         refreshedHandle.Target.SourcePath,
                         arguments.offset.Value,
-                        arguments.count.Value,
+                        Math.Min(arguments.count.Value, MaximumReadCount),
                         cancellationToken)).ConfigureAwait(false);
 
             if (!readResponse.Found)

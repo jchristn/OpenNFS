@@ -74,6 +74,11 @@ namespace OpenNFS.Server.Internal.State
                         request.State,
                         request.CancellationToken);
                     _ = await _Host.ProcessLockAsync(rollback).ConfigureAwait(false);
+                    if (result.LimitExceeded)
+                    {
+                        return new NfsLockResponse(NfsLockDisposition.DeniedNoLocks);
+                    }
+
                     return request.Block
                         ? new NfsLockResponse(NfsLockDisposition.Blocked)
                         : new NfsLockResponse(NfsLockDisposition.Denied, ToConflict(result.Conflict!));
@@ -86,9 +91,12 @@ namespace OpenNFS.Server.Internal.State
                         _Settings.LockConflictScope,
                         _UtcNow(),
                         request.CancellationToken).ConfigureAwait(false);
-                    return result.Granted
-                        ? hostResponse
-                        : new NfsLockResponse(NfsLockDisposition.Denied, ToConflict(result.Conflict!));
+                    if (result.Granted || result.Conflict is null)
+                    {
+                        return hostResponse;
+                    }
+
+                    return new NfsLockResponse(NfsLockDisposition.Denied, ToConflict(result.Conflict));
                 }
 
                 case NfsLockOperation.Unlock:

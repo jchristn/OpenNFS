@@ -5,6 +5,7 @@ namespace OpenNFS.Server
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
@@ -29,12 +30,15 @@ namespace OpenNFS.Server
         private INfsExportProvider? _ExportProvider;
         private INfsMountAuthorization? _MountAuthorization;
         private IFileHandleProvider? _FileHandleProvider;
+        private byte[]? _FileHandleSecret;
         private INfsFileSystem? _FileSystem;
         private INfsIdMapper? _IdMapper;
         private INfsLocking? _Locking;
         private INfsSparse? _Sparse;
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
+        private RpcSecGssServerOptions? _RpcSecGssOptions;
         private NfsStateSettings? _StateSettings;
+        private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
         private RpcTlsServerOptions? _Tls;
         private OpenNfsListeners _TlsRequiredListeners;
@@ -43,6 +47,7 @@ namespace OpenNFS.Server
         private string _ListenerAddress = "0.0.0.0";
         private int _ListenerPort = 2049;
         private int _MaximumConnections = 256;
+        private int _MaximumIoSize = OpenNfsServerSettings.DefaultMaximumIoSize;
         private string _ServerName = "OpenNFS";
 
         /// <summary>
@@ -125,6 +130,45 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Sets the largest READ, WRITE, READDIR and READDIRPLUS transfer of the NFSv3 and NFSv4.0 servers; see
+        /// <see cref="OpenNfsServerSettings.MaximumIoSize"/>.
+        /// </summary>
+        /// <param name="maximumIoSize">
+        /// Size in bytes. Default value: <see cref="OpenNfsServerSettings.DefaultMaximumIoSize"/>.
+        /// Minimum value: <see cref="OpenNfsServerSettings.MinimumMaximumIoSize"/>.
+        /// Maximum value: <see cref="OpenNfsServerSettings.MaximumMaximumIoSize"/>.
+        /// </param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maximumIoSize"/> is outside the supported range.</exception>
+        public OpenNfsServerBuilder WithMaximumIoSize(int maximumIoSize)
+        {
+            if (maximumIoSize < OpenNfsServerSettings.MinimumMaximumIoSize || maximumIoSize > OpenNfsServerSettings.MaximumMaximumIoSize)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(maximumIoSize),
+                    maximumIoSize,
+                    "The maximum I/O size must be between " + OpenNfsServerSettings.MinimumMaximumIoSize + " and " + OpenNfsServerSettings.MaximumMaximumIoSize + " bytes.");
+            }
+
+            _MaximumIoSize = maximumIoSize;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the per-connection transport limits (maximum RPC record length, whole-record timeout, idle timeout, reply
+        /// write timeout) every listener enforces. The builder keeps a copy. See <see cref="RpcServerLimits"/> for defaults.
+        /// </summary>
+        /// <param name="limits">The limits. Must not be null.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="limits"/> is null.</exception>
+        public OpenNfsServerBuilder WithTransportLimits(RpcServerLimits limits)
+        {
+            ArgumentNullException.ThrowIfNull(limits);
+            _TransportLimits = limits.Clone();
+            return this;
+        }
+
+        /// <summary>
         /// Assigns an export provider for host-defined export discovery.
         /// </summary>
         /// <param name="exportProvider">Export provider to associate with the settings.</param>
@@ -160,6 +204,45 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(fileHandleProvider);
             _FileHandleProvider = fileHandleProvider;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the secret the default <see cref="IntrinsicHandleProvider"/> authenticates filehandles with
+        /// (<see cref="OpenNfsServerSettings.FileHandleSecret"/>). Give every node of a cluster the same secret. Cannot be
+        /// combined with <see cref="UseFileHandleProvider"/>; a configured provider keeps its own secret.
+        /// </summary>
+        /// <param name="secret">
+        /// The secret; the builder keeps a copy.
+        /// Minimum length: <see cref="IntrinsicHandleProvider.MinimumSecretLengthBytes"/> bytes.
+        /// Maximum length: <see cref="IntrinsicHandleProvider.MaximumSecretLengthBytes"/> bytes.
+        /// </param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="secret"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="secret"/> has an unsupported length.</exception>
+        public OpenNfsServerBuilder UseFileHandleSecret(byte[] secret)
+        {
+            ArgumentNullException.ThrowIfNull(secret);
+            IntrinsicHandleProvider.ValidateSecret(secret, nameof(secret));
+            _FileHandleSecret = (byte[])secret.Clone();
+            return this;
+        }
+
+        /// <summary>
+        /// Loads the filehandle secret from <paramref name="path"/>, creating a random one there first when the file does
+        /// not exist (<see cref="IntrinsicHandleProvider.LoadOrCreateSecretFile"/>), and uses it as
+        /// <see cref="UseFileHandleSecret"/> does. Keep the file with the server's other persistent state (for example
+        /// beside the <c>INfsStateStore</c> data or the <c>DurableFileHandleProvider</c> state directory) so that
+        /// handles stay valid across restarts.
+        /// </summary>
+        /// <param name="path">Path of the secret file.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="path"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="System.IO.InvalidDataException">Thrown when the file does not hold a secret of a supported length.</exception>
+        /// <exception cref="System.IO.IOException">Thrown when the file cannot be read or written.</exception>
+        public OpenNfsServerBuilder UseFileHandleSecretFile(string path)
+        {
+            _FileHandleSecret = IntrinsicHandleProvider.LoadOrCreateSecretFile(path);
             return this;
         }
 
@@ -310,6 +393,23 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Registers an RPCSEC_GSS mechanism with the server, as <see cref="UseRpcSecGssMechanism(IRpcSecGssMechanism)"/>, and
+        /// sets the RPCSEC_GSS limits (sequence window, number of contexts kept).
+        /// </summary>
+        /// <param name="mechanism">The mechanism to register.</param>
+        /// <param name="options">The limits. The builder keeps a copy.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="mechanism"/> or <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseRpcSecGssMechanism(IRpcSecGssMechanism mechanism, RpcSecGssServerOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(mechanism);
+            ArgumentNullException.ThrowIfNull(options);
+            _RpcSecGssMechanism = mechanism;
+            _RpcSecGssOptions = new RpcSecGssServerOptions { SequenceWindowSize = options.SequenceWindowSize, MaximumContexts = options.MaximumContexts };
+            return this;
+        }
+
+        /// <summary>
         /// Enables RPC-with-TLS (RFC 9289) on every TCP listener and optionally requires it on some of them.
         /// </summary>
         /// <remarks>
@@ -441,7 +541,10 @@ namespace OpenNFS.Server
         /// Builds an immutable settings object from the current builder state.
         /// </summary>
         /// <returns>The configured server settings.</returns>
-        /// <exception cref="InvalidOperationException">Thrown when the mandatory file system contract has not been configured.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the mandatory file system contract has not been configured, or when a filehandle secret is combined
+        /// with a configured filehandle provider.
+        /// </exception>
         public OpenNfsServerSettings BuildSettings()
         {
             if (_FileSystem is null)
@@ -458,7 +561,7 @@ namespace OpenNFS.Server
                 maximumConnections: _MaximumConnections,
                 exportProvider: ResolveExportProvider(),
                 mountAuthorization: _MountAuthorization ?? AllowAllNfsMountAuthorization.Instance,
-                fileHandleProvider: _FileHandleProvider ?? IntrinsicHandleProvider.Default,
+                fileHandleProvider: _FileHandleProvider,
                 locking: ResolveLocking(),
                 acls: ResolveAcls(),
                 delegations: ResolveDelegations(),
@@ -469,9 +572,13 @@ namespace OpenNFS.Server
                 attributeMutation: ResolveAttributeMutation())
             {
                 State = _StateSettings ?? new NfsStateSettings(),
+                MaximumIoSize = _MaximumIoSize,
+                TransportLimits = _TransportLimits ?? new RpcServerLimits(),
+                RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),
             }
                 .ApplyIdentityOptions(_ServerIdentity, _WriteVerifierProvider)
-                .ApplyTlsOptions(_Tls, _TlsRequiredListeners);
+                .ApplyTlsOptions(_Tls, _TlsRequiredListeners)
+                .ApplyFileHandleSecret(_FileHandleSecret);
         }
 
         /// <summary>

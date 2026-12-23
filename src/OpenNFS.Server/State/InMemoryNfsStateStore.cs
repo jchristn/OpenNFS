@@ -34,14 +34,45 @@ namespace OpenNFS.Server.State
         private readonly List<NfsStateSourcePathMove> _Moves = new List<NfsStateSourcePathMove>();
         private long _MoveSequence;
         private NfsGracePeriod? _Grace;
+        private readonly int _MaximumLockRangesPerOwner;
         private long _Generation;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="InMemoryNfsStateStore"/> class with no state and the default
+        /// bound on byte ranges per lock-owner and file, <see cref="NfsStateLimits.DefaultMaximumLockRangesPerOwner"/>.
+        /// </summary>
+        public InMemoryNfsStateStore()
+            : this(NfsStateLimits.DefaultMaximumLockRangesPerOwner)
+        {
+        }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="InMemoryNfsStateStore"/> class with no state.
         /// </summary>
-        public InMemoryNfsStateStore()
+        /// <param name="maximumLockRangesPerOwner">
+        /// The largest number of distinct byte ranges one lock-owner may hold on one file, counted after adjacent and
+        /// overlapping ranges of the same type are merged; <see cref="TryAcquireLockAsync"/> returns
+        /// <see cref="NfsStateLockResult.LimitExceededResult"/> for a lock that would pass it.
+        /// Minimum value: 1. Maximum value: <see cref="NfsStateLimits.MaximumCountLimit"/>.
+        /// </param>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maximumLockRangesPerOwner"/> is out of range.</exception>
+        public InMemoryNfsStateStore(int maximumLockRangesPerOwner)
         {
+            if (maximumLockRangesPerOwner < 1 || maximumLockRangesPerOwner > NfsStateLimits.MaximumCountLimit)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(maximumLockRangesPerOwner),
+                    maximumLockRangesPerOwner,
+                    "The maximum lock ranges per owner must be between 1 and " + NfsStateLimits.MaximumCountLimit + ".");
+            }
+
+            _MaximumLockRangesPerOwner = maximumLockRangesPerOwner;
         }
+
+        /// <summary>
+        /// Gets the largest number of distinct byte ranges one lock-owner may hold on one file.
+        /// </summary>
+        public int MaximumLockRangesPerOwner => _MaximumLockRangesPerOwner;
 
         /// <summary>
         /// Gets the number of recorded client registrations.
@@ -231,9 +262,30 @@ namespace OpenNFS.Server.State
                     return Task.FromResult(NfsStateLockResult.Denied(conflict));
                 }
 
+                // Work on the owner's own ranges first so the bound is checked before the table grows.
+                _LocksByFile.TryGetValue(lockRequest.FileKey, out List<NfsStateLock>? existing);
+                List<NfsStateLock> ownerRanges = new List<NfsStateLock>();
+                if (existing is not null)
+                {
+                    for (int index = 0; index < existing.Count; index++)
+                    {
+                        if (existing[index].IsSameOwner(lockRequest))
+                        {
+                            ownerRanges.Add(existing[index]);
+                        }
+                    }
+                }
+
+                SubtractOwnerRangeUnlocked(ownerRanges, lockRequest);
+                MergeOwnerRangeUnlocked(ownerRanges, lockRequest);
+                if (ownerRanges.Count > _MaximumLockRangesPerOwner)
+                {
+                    return Task.FromResult(NfsStateLockResult.LimitExceededResult);
+                }
+
                 List<NfsStateLock> locks = GetOrCreateLocksUnlocked(lockRequest.FileKey);
-                SubtractOwnerRangeUnlocked(locks, lockRequest);
-                locks.Add(lockRequest);
+                locks.RemoveAll(held => held.IsSameOwner(lockRequest));
+                locks.AddRange(ownerRanges);
                 return Task.FromResult(NfsStateLockResult.GrantedResult);
             }
         }
@@ -763,6 +815,37 @@ namespace OpenNFS.Server.State
                     locks.Add(held.WithSpan(range.LastByte + 1UL, held.LastByte));
                 }
             }
+        }
+
+        private static void MergeOwnerRangeUnlocked(List<NfsStateLock> ownerRanges, NfsStateLock range)
+        {
+            // The owner's ranges no longer overlap the request (SubtractOwnerRangeUnlocked ran first); absorb the ranges of
+            // the same type that touch it, so a run of adjacent locks counts as one range.
+            ulong first = range.FirstByte;
+            ulong last = range.LastByte;
+            bool merged = false;
+            for (int index = ownerRanges.Count - 1; index >= 0; index--)
+            {
+                NfsStateLock held = ownerRanges[index];
+                if (held.Exclusive != range.Exclusive)
+                {
+                    continue;
+                }
+
+                bool touchesBelow = held.LastByte != ulong.MaxValue && held.LastByte + 1UL == first;
+                bool touchesAbove = last != ulong.MaxValue && last + 1UL == held.FirstByte;
+                if (!touchesBelow && !touchesAbove)
+                {
+                    continue;
+                }
+
+                first = Math.Min(first, held.FirstByte);
+                last = Math.Max(last, held.LastByte);
+                ownerRanges.RemoveAt(index);
+                merged = true;
+            }
+
+            ownerRanges.Add(merged ? range.WithSpan(first, last) : range);
         }
 
         private bool DelegationConflictsUnlocked(NfsStateDelegation delegation, DateTimeOffset now)

@@ -54,6 +54,36 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         }
 
         /// <summary>
+        /// Reports whether <paramref name="sequenceNumber"/> would be accepted now, without recording it. RFC 2203 Section
+        /// 7.2.2 lets a server skip the header checksum of a request whose sequence number is below the window or already
+        /// seen; <see cref="TryAccept"/> remains the authority once the checksum verified.
+        /// </summary>
+        /// <param name="sequenceNumber">The sequence number presented by the client.</param>
+        /// <returns><c>true</c> when the sequence number is above the window, or within it and not yet seen.</returns>
+        public bool IsAcceptable(uint sequenceNumber)
+        {
+            if (sequenceNumber > RpcSecGssProtocolConstants.MaximumSequenceNumber)
+            {
+                return false;
+            }
+
+            lock (gate)
+            {
+                if (!isInitialized || sequenceNumber > highestSequence)
+                {
+                    return true;
+                }
+
+                if (highestSequence - sequenceNumber >= WindowSize)
+                {
+                    return false;
+                }
+
+                return !observed[(int)(sequenceNumber % WindowSize)];
+            }
+        }
+
+        /// <summary>
         /// Attempts to accept <paramref name="sequenceNumber"/> as a fresh request.
         /// </summary>
         /// <param name="sequenceNumber">The sequence number presented by the client.</param>

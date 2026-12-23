@@ -1,7 +1,9 @@
 namespace OpenNFS.Server
 {
     using System;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
@@ -16,8 +18,31 @@ namespace OpenNFS.Server
     /// </summary>
     public sealed class OpenNfsServerSettings
     {
+        /// <summary>
+        /// Default for <see cref="MaximumIoSize"/>: 1048576 bytes (1 MiB).
+        /// </summary>
+        public const int DefaultMaximumIoSize = 1024 * 1024;
+
+        /// <summary>
+        /// Smallest accepted <see cref="MaximumIoSize"/>: 4096 bytes.
+        /// </summary>
+        public const int MinimumMaximumIoSize = 4096;
+
+        /// <summary>
+        /// Largest accepted <see cref="MaximumIoSize"/>: 16777216 bytes (16 MiB).
+        /// </summary>
+        public const int MaximumMaximumIoSize = 16 * 1024 * 1024;
+
         private NfsStateSettings _State = new NfsStateSettings();
+        private int _MaximumIoSize = DefaultMaximumIoSize;
+        private RpcServerLimits _TransportLimits = new RpcServerLimits();
+        private RpcSecGssAuthenticator _RpcSecGssAuthenticator = null!;
+        private RpcSecGssServerFilter _RpcSecGssFilter = null!;
+        private uint _RpcSecGssWindow;
+        private int _RpcSecGssMaximumContexts;
+        private RpcConnectionGate? _ConnectionGate;
         private OpenNfsServerIdentity? _ServerIdentity;
+        private readonly FileHandles.FileHandleSecretHolder? _DefaultFileHandleSecret;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServerSettings"/> class.
@@ -57,7 +82,8 @@ namespace OpenNFS.Server
         /// </param>
         /// <param name="fileHandleProvider">
         /// Filehandle provider used to create and resolve stable server-side filehandles.
-        /// Default value: <see cref="FileHandles.IntrinsicHandleProvider.Default"/>.
+        /// Default value: a new <see cref="FileHandles.IntrinsicHandleProvider"/> for these settings, keyed with
+        /// <see cref="FileHandleSecret"/>.
         /// </param>
         /// <param name="locking">Optional locking capability contract.</param>
         /// <param name="acls">Optional ACL capability contract.</param>
@@ -118,7 +144,16 @@ namespace OpenNFS.Server
             }
 
             FileSystem = fileSystem;
-            FileHandleProvider = fileHandleProvider ?? FileHandles.IntrinsicHandleProvider.Default;
+            if (fileHandleProvider is null)
+            {
+                _DefaultFileHandleSecret = new FileHandles.FileHandleSecretHolder(FileHandles.IntrinsicHandleProvider.CreateSecret());
+                FileHandleProvider = new FileHandles.IntrinsicHandleProvider(_DefaultFileHandleSecret);
+            }
+            else
+            {
+                FileHandleProvider = fileHandleProvider;
+            }
+
             IFileHandleLifecycle? handleLifecycle = FileHandleProvider as IFileHandleLifecycle;
             FileHandlesArePersistent = handleLifecycle?.HandlesArePersistent ?? true;
             // Source identifiers of an INfsObjectIdentity host are opaque and name the object, not a path, so they stay the
@@ -129,7 +164,7 @@ namespace OpenNFS.Server
                 : new NfsRemovedFileCoordinator(fileSystem as INfsRemovedFileRetention, handleLifecycle, () => _State);
             InstrumentedFileSystem = new TelemetryNfsFileSystem(fileSystem, opaqueIdentity ? null : handleLifecycle, RemovedFiles);
             ObjectIdentity = fileSystem as INfsObjectIdentity;
-            InstrumentedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
+            TrackedObjectIdentity = ObjectIdentity is null ? null : new TelemetryNfsObjectIdentity(ObjectIdentity);
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             ServerName = serverName;
@@ -152,9 +187,9 @@ namespace OpenNFS.Server
             Capabilities.UsesOpaqueIdentity = ObjectIdentity is not null;
             Capabilities.RemovedFiles = RemovedFiles;
             RpcSecGssMechanism = rpcSecGssMechanism;
-            RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
-                contextStore: new RpcSecGssInMemoryContextStore(),
-                isMechanismRegistered: rpcSecGssMechanism is not null);
+            _RpcSecGssWindow = RpcSecGssServerOptions.DefaultSequenceWindowSize;
+            _RpcSecGssMaximumContexts = RpcSecGssServerOptions.DefaultMaximumContexts;
+            BuildRpcSecGss();
         }
 
         internal OpenNfsServerSettings(
@@ -224,6 +259,39 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Gets the largest READ, WRITE, READDIR and READDIRPLUS transfer the NFSv3 and NFSv4.0 servers accept, in bytes.
+        /// It is advertised as rtmax and wtmax in NFSv3 FSINFO (RFC 1813 Section 3.3.19) and as the maxread and maxwrite
+        /// attributes in NFSv4.0 (RFC 7530 Section 5.8.2). A READ asking for more is answered with at most this many bytes
+        /// (a short read, RFC 1813 Section 3.3.6 and RFC 7530 Section 16.23.4), and the host file system is never asked for
+        /// more; a WRITE carrying more writes only this many bytes and reports that count (RFC 1813 Section 3.3.7 and
+        /// RFC 7530 Section 16.36.4); the count or maxcount of READDIR and READDIRPLUS is reduced to this value (RFC 1813
+        /// Section 3.3.16 and Section 3.3.17, RFC 7530 Section 16.24.4). NFSv4.1 and later use
+        /// <c>OpenNfsServerApplicationOptions.Nfs41MaximumIoSize</c> and the session channel limits instead. A WRITE of this size
+        /// must also fit the transport record limit: keep <see cref="RpcServerLimits.MaximumRecordLength"/> of
+        /// <see cref="TransportLimits"/> at least this value plus <see cref="RpcServerLimits.RecordOverheadAllowance"/> when
+        /// raising it above the default.
+        /// Default value: <see cref="DefaultMaximumIoSize"/>. Minimum value: <see cref="MinimumMaximumIoSize"/>.
+        /// Maximum value: <see cref="MaximumMaximumIoSize"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when set outside the accepted range.</exception>
+        public int MaximumIoSize
+        {
+            get => _MaximumIoSize;
+            init
+            {
+                if (value < MinimumMaximumIoSize || value > MaximumMaximumIoSize)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(MaximumIoSize),
+                        value,
+                        "The maximum I/O size must be between " + MinimumMaximumIoSize + " and " + MaximumMaximumIoSize + " bytes.");
+                }
+
+                _MaximumIoSize = value;
+            }
+        }
+
+        /// <summary>
         /// Gets the configured file system contract.
         /// </summary>
         public INfsFileSystem FileSystem { get; }
@@ -255,7 +323,9 @@ namespace OpenNFS.Server
         /// </summary>
         public INfsDirectoryPaging? DirectoryPaging { get; }
 
-        internal INfsObjectIdentity? InstrumentedObjectIdentity { get; }
+        internal INfsObjectIdentity? InstrumentedObjectIdentity => TrackedObjectIdentity;
+
+        internal TelemetryNfsObjectIdentity? TrackedObjectIdentity { get; }
 
         internal INfsDirectoryPaging? InstrumentedDirectoryPaging { get; }
 
@@ -290,9 +360,82 @@ namespace OpenNFS.Server
         public bool EnableUdpForNfsV3 { get; }
 
         /// <summary>
-        /// Gets the configured maximum connection count.
+        /// Gets the largest number of TCP connections the server holds open at once, counted across all of its listeners
+        /// (MOUNT, NFSv3, NLM, NSM, NFSv4.0, NFSv4.1, NFSv4.2, and the single NFS port). A connection accepted while the
+        /// server is at this limit is closed at once, before anything is read from it, and reported with the
+        /// <c>connection_limit</c> close reason.
+        /// Default: 256. Minimum: 1. Maximum: 65535.
         /// </summary>
         public int MaximumConnections { get; }
+
+        /// <summary>
+        /// Gets the per-connection transport limits every listener enforces: the maximum RPC record length, the whole-record
+        /// timeout, the idle timeout, and the reply write timeout. See <see cref="RpcServerLimits"/> for the defaults.
+        /// The settings keep their own copy; later changes to the instance passed in have no effect.
+        /// Default: a new <see cref="RpcServerLimits"/>. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public RpcServerLimits TransportLimits
+        {
+            get => _TransportLimits;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _TransportLimits = value.Clone();
+            }
+        }
+
+        internal RpcConnectionGate ConnectionGate
+        {
+            get
+            {
+                if (_ConnectionGate is null)
+                {
+                    System.Threading.Interlocked.CompareExchange(ref _ConnectionGate, new RpcConnectionGate(MaximumConnections), null);
+                }
+
+                return _ConnectionGate!;
+            }
+        }
+
+        internal TimeSpan SessionListenerMinimumIdleTimeout { get; private set; } = TimeSpan.FromMinutes(5);
+
+        internal int SessionListenerMinimumRecordLength { get; private set; } = RpcServerLimits.DefaultMaximumRecordLength;
+
+        internal void SetSessionListenerMinimums(TimeSpan leaseTime, int maximumIoSize)
+        {
+            // NFSv4.1 and NFSv4.2 clients keep idle connections between lease renewals (RFC 8881 2.10.11), and a session's
+            // largest READ or WRITE must fit in one record.
+            TimeSpan fourLeases = TimeSpan.FromTicks(leaseTime.Ticks * 4L);
+            SessionListenerMinimumIdleTimeout = fourLeases > TimeSpan.FromMinutes(5) ? fourLeases : TimeSpan.FromMinutes(5);
+            SessionListenerMinimumRecordLength = (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, (long)maximumIoSize + RpcServerLimits.RecordOverheadAllowance);
+        }
+
+        internal RpcServerConnectionOptions CreateConnectionOptions(
+            string listenerName,
+            OpenNfsListeners listener,
+            TimeSpan minimumIdleTimeout,
+            int minimumRecordLength)
+        {
+            // A READ reply or WRITE call of MaximumIoSize bytes must fit in one record on every listener (RFC 1813 3.3.19,
+            // RFC 7530 18.22), so the record limit never falls below it.
+            long ioRecordLength = (long)MaximumIoSize + RpcServerLimits.RecordOverheadAllowance;
+            int ioMinimum = (int)Math.Min(RpcServerLimits.MaximumMaximumRecordLength, ioRecordLength);
+            if (ioMinimum > minimumRecordLength)
+            {
+                minimumRecordLength = ioMinimum;
+            }
+
+            return RpcServerConnectionOptions.Create(
+                listenerName,
+                Tls,
+                IsTlsRequired(listener),
+                _TransportLimits,
+                ConnectionGate,
+                minimumIdleTimeout,
+                minimumRecordLength,
+                _RpcSecGssFilter);
+        }
 
         /// <summary>
         /// Gets the export provider associated with the settings.
@@ -308,6 +451,35 @@ namespace OpenNFS.Server
         /// Gets the filehandle provider associated with the settings.
         /// </summary>
         public IFileHandleProvider FileHandleProvider { get; }
+
+        /// <summary>
+        /// Gets the secret the default <see cref="FileHandles.IntrinsicHandleProvider"/> authenticates its filehandles with
+        /// (HMAC-SHA256, see <c>docs/filehandles.md</c>), or an empty value when a filehandle provider was configured, which
+        /// then keeps its own secret. Set it to a secret kept with the server's other state so that handles stay valid
+        /// across restarts, and to the same secret on every node of a cluster behind a load balancer.
+        /// <see cref="OpenNfsServerBuilder.UseFileHandleSecretFile"/> loads or creates such a secret.
+        /// Default value: a random secret of <see cref="FileHandles.IntrinsicHandleProvider.GeneratedSecretLengthBytes"/>
+        /// bytes per settings instance, so handles are stale after a restart.
+        /// Minimum length: <see cref="FileHandles.IntrinsicHandleProvider.MinimumSecretLengthBytes"/> bytes.
+        /// Maximum length: <see cref="FileHandles.IntrinsicHandleProvider.MaximumSecretLengthBytes"/> bytes.
+        /// The settings keep their own copy.
+        /// </summary>
+        /// <exception cref="ArgumentException">Thrown when set to a value of an unsupported length.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when set on settings with a configured filehandle provider.</exception>
+        public ReadOnlyMemory<byte> FileHandleSecret
+        {
+            get
+            {
+                return _DefaultFileHandleSecret is null
+                    ? ReadOnlyMemory<byte>.Empty
+                    : new ReadOnlyMemory<byte>((byte[])_DefaultFileHandleSecret.Secret.Clone());
+            }
+
+            init
+            {
+                ApplyFileHandleSecret(value.ToArray());
+            }
+        }
 
         /// <summary>
         /// Gets the optional capability catalog associated with the settings.
@@ -326,7 +498,51 @@ namespace OpenNFS.Server
         /// authenticator surfaces <see cref="OpenNFS.Rpc.Generated.auth_stat.AUTH_TOOWEAK"/> for any
         /// inbound RPCSEC_GSS credential.
         /// </summary>
-        public RpcSecGssAuthenticator RpcSecGssAuthenticator { get; }
+        public RpcSecGssAuthenticator RpcSecGssAuthenticator => _RpcSecGssAuthenticator;
+
+        /// <summary>
+        /// Gets the RPCSEC_GSS limits every listener applies: the sequence window and the number of contexts kept (see
+        /// <see cref="RpcSecGssServerOptions"/> for defaults and ranges). Reading returns a copy; the settings keep their own
+        /// values, and setting them starts a new, empty context store.
+        /// Default: a new <see cref="RpcSecGssServerOptions"/>. Never null.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public RpcSecGssServerOptions RpcSecGssOptions
+        {
+            get => new RpcSecGssServerOptions { SequenceWindowSize = _RpcSecGssWindow, MaximumContexts = _RpcSecGssMaximumContexts };
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _RpcSecGssWindow = value.SequenceWindowSize;
+                _RpcSecGssMaximumContexts = value.MaximumContexts;
+                BuildRpcSecGss();
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether RPCSEC_GSS is offered: a mechanism is registered that can work on this runtime, so
+        /// SECINFO, SECINFO_NO_NAME and the MOUNT reply list the Kerberos V5 pseudo-flavors (RFC 2623 Section 2.2 and
+        /// Section 4.2).
+        /// </summary>
+        internal bool OffersRpcSecGss => UsableRpcSecGssMechanism is not null;
+
+        /// <summary>
+        /// Gets the registered mechanism, or null when none is registered or it is <see cref="OpenNfsKerberosMechanism"/> on
+        /// a runtime where <see cref="OpenNfsKerberosMechanism.IsPlatformSupported"/> is false.
+        /// </summary>
+        private IRpcSecGssMechanism? UsableRpcSecGssMechanism =>
+            RpcSecGssMechanism is OpenNfsKerberosMechanism && !OpenNfsKerberosMechanism.IsPlatformSupported ? null : RpcSecGssMechanism;
+
+        internal RpcSecGssServerFilter RpcSecGssFilter => _RpcSecGssFilter;
+
+        private void BuildRpcSecGss()
+        {
+            _RpcSecGssAuthenticator = new RpcSecGssAuthenticator(
+                new RpcSecGssInMemoryContextStore(_RpcSecGssMaximumContexts),
+                UsableRpcSecGssMechanism is not null,
+                _RpcSecGssWindow);
+            _RpcSecGssFilter = new RpcSecGssServerFilter(_RpcSecGssAuthenticator, UsableRpcSecGssMechanism);
+        }
 
         /// <summary>
         /// Gets the NFSv4.1 server owner and server scope returned by EXCHANGE_ID (RFC 8881 Section 2.10.4 and Section 2.10.5).
@@ -373,6 +589,25 @@ namespace OpenNFS.Server
 
             Tls = tls;
             TlsRequiredListeners = requiredListeners;
+            return this;
+        }
+
+        internal OpenNfsServerSettings ApplyFileHandleSecret(byte[]? secret)
+        {
+            if (secret is null)
+            {
+                return this;
+            }
+
+            FileHandles.IntrinsicHandleProvider.ValidateSecret(secret, nameof(FileHandleSecret));
+            if (_DefaultFileHandleSecret is null)
+            {
+                throw new InvalidOperationException(
+                    "A filehandle secret applies to the default IntrinsicHandleProvider only; this server uses the configured provider '"
+                    + FileHandleProvider.GetType().FullName + "', which keeps its own secret.");
+            }
+
+            _DefaultFileHandleSecret.Replace((byte[])secret.Clone());
             return this;
         }
 

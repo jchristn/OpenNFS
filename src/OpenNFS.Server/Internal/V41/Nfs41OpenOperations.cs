@@ -148,6 +148,13 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, graceStatus);
             }
 
+            // NfsStateLimits: refuse before a file is created for an OPEN the state table has no room for.
+            nfsstat4 capacityStatus = _Services.State.CheckOpenCapacity(client, owner, target.Existing?.FileKey ?? string.Empty);
+            if (capacityStatus != nfsstat4.NFS4_OK)
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, capacityStatus);
+            }
+
             Nfs41ResolvedHandle exportAnchor = target.Existing ?? target.Directory!;
             bool wantsWrite = (access & (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WRITE) != 0U;
             if (exportAnchor.Export.ReadOnly && (wantsWrite || (create && target.Existing is null)))
@@ -158,7 +165,7 @@ namespace OpenNFS.Server.Internal.V41
             Nfs41OpenCreation creation;
             if (create)
             {
-                creation = await CreateOrOpenAsync(target, how!, cancellationToken).ConfigureAwait(false);
+                creation = await CreateOrOpenAsync(target, how!, environment.MinorVersion, cancellationToken).ConfigureAwait(false);
             }
             else if (target.Existing is null)
             {
@@ -437,7 +444,7 @@ namespace OpenNFS.Server.Internal.V41
             return new Nfs41OpenTarget(nfsstat4.NFS4_OK, null, null, refreshed.Handle);
         }
 
-        private async Task<Nfs41OpenCreation> CreateOrOpenAsync(Nfs41OpenTarget target, createhow4 how, CancellationToken cancellationToken)
+        private async Task<Nfs41OpenCreation> CreateOrOpenAsync(Nfs41OpenTarget target, createhow4 how, uint minorVersion, CancellationToken cancellationToken)
         {
             createmode4 mode = how.mode!.Value;
             Nfs41ResolvedHandle? directory = target.Directory;
@@ -466,7 +473,7 @@ namespace OpenNFS.Server.Internal.V41
                 case createmode4.EXCLUSIVE4_1:
                     verifier = how.ch_createboth?.cva_verf?.Value;
                     attributes = how.ch_createboth?.cva_attrs;
-                    allowed = Nfs41AttributeEncoder.GetExclusiveCreateAttributeIds(_Services.Host.Capabilities);
+                    allowed = Nfs41AttributeEncoder.GetExclusiveCreateAttributeIds(_Services.Host.Capabilities, minorVersion);
                     if (attributes is null)
                     {
                         return Nfs41OpenCreation.Failure(nfsstat4.NFS4ERR_BADXDR);
@@ -486,7 +493,7 @@ namespace OpenNFS.Server.Internal.V41
             Nfs41SetAttributeUpdate? update = null;
             if (attributes is not null)
             {
-                if (!Nfs41AttributeDecoder.TryDecodeSettable(attributes, _Services.Host.Capabilities, allowed, out update, out nfsstat4 attributeStatus) || update is null)
+                if (!Nfs41AttributeDecoder.TryDecodeSettable(attributes, _Services.Host.Capabilities, allowed, out update, out nfsstat4 attributeStatus, minorVersion) || update is null)
                 {
                     return Nfs41OpenCreation.Failure(attributeStatus);
                 }

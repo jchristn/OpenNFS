@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V42.Generated
                 case true:
                     value.ns_size = length4.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union newsize4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

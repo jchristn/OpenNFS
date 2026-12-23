@@ -84,7 +84,9 @@ namespace OpenNFS.Protocol.V42.Server.Operations
                         wr_committed = response.CommittedToStableStorage ? stable_how4.FILE_SYNC4 : stable_how4.UNSTABLE4,
                         wr_writeverf = new verifier4 { Value = new byte[8] },
                     },
-                    cr_requirements = new copy_requirements4(),
+                    // RFC 7862 Section 15.2.3: the copy completed before the reply, consecutively and synchronously, so
+                    // the client must not wait for a CB_OFFLOAD callback.
+                    cr_requirements = new copy_requirements4 { cr_consecutive = true, cr_synchronous = true },
                 },
             };
         }

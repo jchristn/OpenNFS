@@ -55,6 +55,8 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (createmode4)3:
                     value.ch_createboth = creatverfattr.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union createhow4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

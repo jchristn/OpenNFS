@@ -379,7 +379,8 @@ namespace OpenNFS.Server.Internal.V41
             {
                 NfsLockDisposition.Granted => nfsstat4.NFS4_OK,
                 NfsLockDisposition.Denied => nfsstat4.NFS4ERR_DENIED,
-                NfsLockDisposition.DeniedNoLocks => nfsstat4.NFS4ERR_RESOURCE,
+                // RFC 8881 15.2: NFS4ERR_RESOURCE is not an NFSv4.1 error, and 18.10 lists no NFS4ERR_NOSPC for LOCK.
+                NfsLockDisposition.DeniedNoLocks => nfsstat4.NFS4ERR_DELAY,
                 NfsLockDisposition.Blocked => nfsstat4.NFS4ERR_DENIED,
                 NfsLockDisposition.DeniedGracePeriod => nfsstat4.NFS4ERR_GRACE,
                 NfsLockDisposition.ReadOnlyFileSystem => nfsstat4.NFS4ERR_ROFS,

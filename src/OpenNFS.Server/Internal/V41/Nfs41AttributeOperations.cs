@@ -97,7 +97,7 @@ namespace OpenNFS.Server.Internal.V41
                     _Services.Host,
                     current.Handle,
                     arguments.attr_request,
-                    _Services.AttributeOptions,
+                    environment.AttributeOptions,
                     environment.CancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (Nfs41OperationSupport.IsHostException(exception))
@@ -139,7 +139,8 @@ namespace OpenNFS.Server.Internal.V41
                 _Services.Host.Capabilities,
                 null,
                 out Nfs41SetAttributeUpdate? update,
-                out nfsstat4 decodeStatus) || update is null)
+                out nfsstat4 decodeStatus,
+                environment.MinorVersion) || update is null)
             {
                 return CreateSetAttributesResult(decodeStatus, null);
             }
@@ -210,7 +211,7 @@ namespace OpenNFS.Server.Internal.V41
                     _Services.Host,
                     current.Handle,
                     attributes,
-                    _Services.AttributeOptions,
+                    environment.AttributeOptions,
                     operation == nfs_opnum4.OP_VERIFY,
                     environment.CancellationToken).ConfigureAwait(false);
             }

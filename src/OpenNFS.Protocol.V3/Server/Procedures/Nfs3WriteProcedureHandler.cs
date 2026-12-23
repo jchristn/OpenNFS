@@ -66,6 +66,11 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_JUKEBOX, currentWcc);
             }
 
+            // RFC 1813 3.3.7: the server may write fewer bytes than asked for and reports the count it wrote. Data past
+            // wtmax (FSINFO) is not written.
+            ReadOnlyMemory<byte> accepted = data.Length > _server.Settings.MaximumIoSize
+                ? data.AsMemory(0, _server.Settings.MaximumIoSize)
+                : data;
             NfsWriteFileResponse writeResponse;
             try
             {
@@ -74,7 +79,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                         new NfsWriteFileRequest(
                             resolution.Target!.SourcePath,
                             offset,
-                            data,
+                            accepted,
                             Nfs3MetadataResolver.MapWriteStability(arguments.stable ?? stable_how.UNSTABLE),
                             cancellationToken)).ConfigureAwait(false);
             }

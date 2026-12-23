@@ -1,6 +1,7 @@
 namespace OpenNFS.Server.Internal.V41
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
 
@@ -205,16 +206,28 @@ namespace OpenNFS.Server.Internal.V41
             };
         }
 
-        private static SECINFO4resok CreateFlavors()
+        private SECINFO4resok CreateFlavors()
         {
-            return new SECINFO4resok
+            // RFC 8881 Section 2.6.3.1 and Section 18.29.3: the flavors the server accepts, in order of preference; the
+            // Kerberos V5 triples (Section 2.2.1.1.1.1) only when an RPCSEC_GSS mechanism is registered.
+            List<secinfo4> flavors = new List<secinfo4>();
+            foreach (uint service in NfsSecurityFlavorCatalog.GetRpcSecGssServices(_Services.Settings))
             {
-                Value = new[]
+                flavors.Add(new secinfo4
                 {
-                    new secinfo4 { flavor = AuthSysFlavor },
-                    new secinfo4 { flavor = AuthNoneFlavor },
-                },
-            };
+                    flavor = NfsSecurityFlavorCatalog.RpcSecGssFlavor,
+                    flavor_info = new rpcsec_gss_info
+                    {
+                        oid = new sec_oid4 { Value = NfsSecurityFlavorCatalog.GetKerberosV5Oid() },
+                        qop = new qop4 { Value = 0U },
+                        service = (rpc_gss_svc_t)service,
+                    },
+                });
+            }
+
+            flavors.Add(new secinfo4 { flavor = AuthSysFlavor });
+            flavors.Add(new secinfo4 { flavor = AuthNoneFlavor });
+            return new SECINFO4resok { Value = flavors.ToArray() };
         }
     }
 }

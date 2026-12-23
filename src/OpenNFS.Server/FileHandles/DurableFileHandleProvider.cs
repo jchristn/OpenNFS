@@ -3,6 +3,7 @@ namespace OpenNFS.Server.FileHandles
     using System;
     using System.Buffers.Binary;
     using System.IO;
+    using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -30,23 +31,35 @@ namespace OpenNFS.Server.FileHandles
     /// another process, fails to start. Dispose the provider when the server stops so the index is closed cleanly.
     /// </para>
     /// <para>
-    /// Handles issued by <see cref="IntrinsicHandleProvider"/> before switching to this provider still resolve as they did,
-    /// so mounted clients survive the switch. This type is thread safe.
+    /// Handles carry a truncated HMAC under a secret kept in the state directory (<see cref="SecretFileName"/>), so a
+    /// client cannot name a handle id it was not given. Handles issued by the <see cref="IntrinsicHandleProvider"/> given
+    /// to <see cref="DurableFileHandleProvider(string, IntrinsicHandleProvider)"/> (one made with the secret the server
+    /// used before switching to this provider) still resolve as they did, so mounted clients survive the switch. This
+    /// type is thread safe.
     /// </para>
     /// </remarks>
     public sealed class DurableFileHandleProvider : IFileHandleProvider, IFileHandleLifecycle, IDisposable
     {
         /// <summary>
-        /// The length of every handle this provider issues: a six-byte prefix and a 64-bit handle id.
+        /// The length of every handle this provider issues: a six-byte prefix, a 64-bit handle id, and a 96-bit truncated
+        /// HMAC-SHA256 of the prefix and id under the secret kept in the state directory (<see cref="SecretFileName"/>).
         /// </summary>
-        public const int HandleLengthBytes = 14;
+        public const int HandleLengthBytes = 26;
 
+        /// <summary>
+        /// The name of the file in the state directory that holds the secret handles are authenticated with. It is created
+        /// with a random secret when missing; a handle made under another secret is not found.
+        /// </summary>
+        public const string SecretFileName = "handles.key";
+
+        private const int IdLengthBytes = 8;
         private const string HandlePrefix = "ONFSH3";
         private static readonly byte[] _Prefix = Encoding.ASCII.GetBytes(HandlePrefix);
 
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
-        private readonly IntrinsicHandleProvider _Legacy = new IntrinsicHandleProvider();
+        private readonly IntrinsicHandleProvider _Legacy;
         private readonly DurableHandleStore _Store;
+        private readonly byte[] _Secret;
         private bool _Disposed;
 
         /// <summary>
@@ -61,15 +74,52 @@ namespace OpenNFS.Server.FileHandles
         /// <exception cref="IOException">Thrown when the state cannot be read or written.</exception>
         /// <exception cref="InvalidDataException">Thrown when the state files are not durable filehandle state.</exception>
         public DurableFileHandleProvider(string stateDirectory)
-            : this(stateDirectory, DurableHandleStore.DefaultCacheCapacity, DurableHandleStore.DefaultCompactionMinimumRecords)
+            : this(stateDirectory, new IntrinsicHandleProvider(), DurableHandleStore.DefaultCacheCapacity, DurableHandleStore.DefaultCompactionMinimumRecords)
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="DurableFileHandleProvider"/> class and opens its state; handles
+        /// issued by <paramref name="legacyHandles"/> (for example an <see cref="IntrinsicHandleProvider"/> made with the
+        /// secret the server used before it switched to this provider) keep resolving.
+        /// </summary>
+        /// <param name="stateDirectory">
+        /// Directory that holds the provider's state. It is created when missing. It must be on stable storage that
+        /// outlives the server process, and must not be shared with another provider or exported.
+        /// </param>
+        /// <param name="legacyHandles">The provider that resolves handles this provider did not issue.</param>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="stateDirectory"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="legacyHandles"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when another provider holds the state directory.</exception>
+        /// <exception cref="IOException">Thrown when the state cannot be read or written.</exception>
+        /// <exception cref="InvalidDataException">Thrown when the state files are not durable filehandle state.</exception>
+        public DurableFileHandleProvider(string stateDirectory, IntrinsicHandleProvider legacyHandles)
+            : this(stateDirectory, legacyHandles, DurableHandleStore.DefaultCacheCapacity, DurableHandleStore.DefaultCompactionMinimumRecords)
         {
         }
 
         internal DurableFileHandleProvider(string stateDirectory, int cacheCapacity, long compactionMinimumRecords)
+            : this(stateDirectory, new IntrinsicHandleProvider(), cacheCapacity, compactionMinimumRecords)
+        {
+        }
+
+        internal DurableFileHandleProvider(string stateDirectory, IntrinsicHandleProvider legacyHandles, int cacheCapacity, long compactionMinimumRecords)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(stateDirectory);
+            ArgumentNullException.ThrowIfNull(legacyHandles);
+            _Legacy = legacyHandles;
             StateDirectory = Path.GetFullPath(stateDirectory);
             _Store = DurableHandleStore.Open(StateDirectory, cacheCapacity, compactionMinimumRecords);
+            try
+            {
+                // The store holds the directory's lock, so no other provider creates the secret at the same time.
+                _Secret = IntrinsicHandleProvider.LoadOrCreateSecretFile(Path.Combine(StateDirectory, SecretFileName));
+            }
+            catch
+            {
+                _Store.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -116,6 +166,8 @@ namespace OpenNFS.Server.FileHandles
                 byte[] handle = new byte[HandleLengthBytes];
                 _Prefix.CopyTo(handle, 0);
                 BinaryPrimitives.WriteUInt64BigEndian(handle.AsSpan(_Prefix.Length), handleId);
+                ComputeMac(handle.AsSpan(0, _Prefix.Length + IdLengthBytes)).AsSpan(0, HandleLengthBytes - _Prefix.Length - IdLengthBytes)
+                    .CopyTo(handle.AsSpan(_Prefix.Length + IdLengthBytes));
                 return new NfsCreateFileHandleResponse(new NfsFileHandle(handle));
             }
             finally
@@ -141,7 +193,16 @@ namespace OpenNFS.Server.FileHandles
                 return await _Legacy.ResolveAsync(request).ConfigureAwait(false);
             }
 
-            ulong handleId = BinaryPrimitives.ReadUInt64BigEndian(bytes.Span.Slice(_Prefix.Length));
+            // Handle ids are sequential; the HMAC keeps a client from naming an id it was never given.
+            byte[] expected = ComputeMac(bytes.Span.Slice(0, _Prefix.Length + IdLengthBytes));
+            if (!CryptographicOperations.FixedTimeEquals(
+                expected.AsSpan(0, HandleLengthBytes - _Prefix.Length - IdLengthBytes),
+                bytes.Span.Slice(_Prefix.Length + IdLengthBytes)))
+            {
+                return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false));
+            }
+
+            ulong handleId = BinaryPrimitives.ReadUInt64BigEndian(bytes.Span.Slice(_Prefix.Length, IdLengthBytes));
             await _Gate.WaitAsync(request.CancellationToken).ConfigureAwait(false);
             try
             {
@@ -221,6 +282,11 @@ namespace OpenNFS.Server.FileHandles
             {
                 _Gate.Release();
             }
+        }
+
+        private byte[] ComputeMac(ReadOnlySpan<byte> prefixAndId)
+        {
+            return HMACSHA256.HashData(_Secret, prefixAndId);
         }
     }
 }

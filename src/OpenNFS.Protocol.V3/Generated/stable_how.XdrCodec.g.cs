@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V3.Generated
         public static stable_how Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (stable_how)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                    return (stable_how)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum stable_how.", position);
+            }
         }
     }
 }

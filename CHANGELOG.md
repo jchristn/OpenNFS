@@ -2,6 +2,119 @@
 
 ## [Unreleased]
 
+### Added: transport limits (hardening)
+
+See [docs/transport-limits.md](./docs/transport-limits.md).
+
+- `RpcServerLimits` (`MaximumRecordLength` default 1 MiB + 64 KiB, 4096 to 256 MiB; `RecordTimeout` default 2 minutes; `IdleTimeout` default 6 minutes; `WriteTimeout` default 1 minute; 1 s to 24 h each), set with `OpenNfsServerBuilder.WithTransportLimits` or `OpenNfsServerSettings.TransportLimits`. Every TCP listener enforces them. The NFSv4.1 and NFSv4.2 listeners raise the record limit to their I/O size plus 64 KiB and keep idle connections for at least four leases.
+- `RpcTransportOptions.MaximumRecordLength` (default 16 MiB + 64 KiB) and `RpcTransportOptions.RecordTimeout` (default none) for `RpcTcpTransport`; `RpcRecordLimitException`.
+- Connection close reasons `record_too_large`, `record_timeout` and `connection_limit` (TELEMETRY.md).
+- `HardeningRpcSuites`: call-header rejections on every listener, record-marking and limit cases, and seeded fuzzing of the header decoder and record marking (`OPENNFS_FUZZ_ITERATIONS`, `OPENNFS_FUZZ_SEED`).
+
+### Added: state, cache and I/O limits (hardening)
+
+See [docs/hardening-limits.md](./docs/hardening-limits.md).
+
+- `NfsStateLimits` on `NfsStateSettings.Limits`, each validated when set: `MaximumClients` (4096), `MaximumOpenOwnersPerClient` (4096), `MaximumOpensPerClient` (16384), `MaximumLockOwnersPerClient` (4096), `MaximumLockRangesPerOwner` (4096), `MaximumSessionsPerClient` (16), `MaximumSlotsPerSession` (64), `MaximumConnectionsPerSession` (64), `MaximumSessionReplyCacheBytes` (256 MiB), `MaximumDuplicateRequestEntries` (4096) and `MaximumDuplicateRequestBytes` (32 MiB). Each bound is checked before anything is allocated. NFSv4.0 refuses with `NFS4ERR_RESOURCE` (RFC 7530 16.33, 16.16, 16.10); NFSv4.1 with the error RFC 8881 lists for the operation (`NFS4ERR_DELAY` on EXCHANGE_ID, BIND_CONN_TO_SESSION and LOCK, `NFS4ERR_NOSPC` on CREATE_SESSION and OPEN, `ca_maxrequests` lowered); NLM with `NLM4_DENIED_NOLOCKS`.
+- `OpenNfsServerSettings.MaximumIoSize` (default 1 MiB, 4096 to 16 MiB): NFSv3 `rtmax`/`wtmax` and NFSv4.0 `maxread`/`maxwrite`. READ is clamped to it, WRITE writes at most it, and READDIR and READDIRPLUS stay within the client's count and it (RFC 1813 3.3.6, 3.3.7, 3.3.16, 3.3.17, 3.3.19; RFC 7530 16.23.4, 16.24.4, 16.36.4). Every listener's record limit is at least `MaximumIoSize` plus 64 KiB.
+- `HardeningLimitSuites` and `HardeningIoLimitSuites`.
+
+### Fixed: unbounded server state
+
+- The NFSv3 duplicate request cache kept every reply, including idempotent ones, without bound. It now keeps only the non-idempotent procedures (RFC 1813 Section 4.11) within the entry and byte bounds, oldest first out.
+- NFSv4.0 lease expiry ran only when another request arrived, so an idle server kept an expired client's opens, locks and retained files forever. A sweeper now runs every quarter lease (RFC 7530 Section 9.6.3), and expiry frees the client record, sessions, slot caches, owners, opens, lock ranges, delegations and retained files.
+- The NFSv4.1 fore channel granted `ca_maxrequestsize` and `ca_maxresponsesize` larger than the listener accepts; both now follow `Nfs41MaximumIoSize` plus 64 KiB and never exceed the record limit (RFC 8881 18.36.3). NFSv4.1 WRITE writes at most `maxwrite`, and a READDIR `maxcount` too small for an empty reply gets `NFS4ERR_TOOSMALL` (RFC 8881 18.32.3, 18.23.3).
+
+### Security: filehandles and export confinement
+
+- **A client could forge a filehandle naming any host path and read or write any file the server process could reach.** For example, the intrinsic handle `ONFSH1\0/\0/etc/hosts\0\0` answered PUTFH + READ with the contents of `/etc/hosts`. Every resolved handle, from every provider (`IntrinsicHandleProvider`, `PersistentMappingHandleProvider`, `DurableFileHandleProvider`, or a host's own), must now lie inside a configured export, or the answer is `NFS3ERR_STALE`, `NFS4ERR_STALE` or `NLM4_STALE_FH` (RFC 1813 2.6, RFC 8881 15.1.2.7). How containment is checked depends on the host:
+  - `LocalNfsFileSystem`: real paths, with symbolic links and `..` resolved and the matching on component boundaries, so `/export2` is not inside `/export`.
+  - Opaque-identity hosts: `INfsObjectIdentity.CheckExportMembershipAsync`.
+  - Other hosts: normalized paths.
+  
+  A server with no export resolves no handle. MOUNT hands out handles only for configured exports.
+- Intrinsic and durable filehandles carry an HMAC-SHA256 (truncated to 12 bytes) under a server secret, so a client can no longer forge or alter one. A bad MAC is STALE. Persistent-mapping handles are 128-bit random keys looked up in a table, so they get confinement only.
+  - Configure the secret with `OpenNfsServerBuilder.UseFileHandleSecret(byte[])`, `UseFileHandleSecretFile(path)` (loads the file, or creates it with owner-only permissions) or `OpenNfsServerSettings.FileHandleSecret`. Secrets must be 16 to 64 bytes.
+  - Without a configured secret the server picks a random one, so intrinsic handles go stale across a restart. `DurableFileHandleProvider` keeps its secret in `handles.key` in its state directory.
+  - Cluster nodes behind a load balancer must share one secret.
+  - **Upgrading:** intrinsic and durable handles issued before this release are stale afterwards, and `DurableFileHandleProvider.HandleLengthBytes` is now 26. See [docs/filehandles.md](./docs/filehandles.md).
+- `LocalNfsFileSystem` no longer follows a symbolic link in the last component of a path, and no longer uses one as a directory, for any read, write, create, remove, rename, link or truncate. LOOKUP through a link is `NFS3ERR_NOTDIR`, or `NFS4ERR_SYMLINK` / `NFS4ERR_NOTDIR` (RFC 7530 16.13.5). NFSv3 LOOKUP of `..` at the export root stays at the root (RFC 1813 3.3.3), and NFSv4 `.` and `..` are `NFS4ERR_BADNAME`.
+- RPCSEC_GSS calls on the NFSv4.0 and NFSv4.2 listeners were dispatched without any authentication. Without a usable mechanism, every RPCSEC_GSS call now gets `AUTH_TOOWEAK`, and the Kerberos flavors are advertised only when they can work.
+- ALLOCATE, DEALLOCATE, READ_PLUS, SEEK, COPY, CLONE and IO_ADVISE did not validate stateids. They now check stateid, open mode, grace and lock conflicts the way READ and WRITE do (RFC 8881 8.2.3).
+
+### Fixed: RPCSEC_GSS (RFC 2203)
+
+RPCSEC_GSS now works end to end on every listener. A Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` over NFSv3, NFSv4.0 and NFSv4.1 against an MIT KDC in Docker. See [docs/hardening-gss.md](./docs/hardening-gss.md).
+
+- Context creation registers the context. Before, INIT never did, so no DATA call could succeed after a real INIT.
+- The creation reply carries the MIC of the sequence window, and every accepted reply carries the MIC of its sequence number (5.2.3.1, 5.3.3.2).
+- Integrity and privacy replies are wrapped (5.3.3.2).
+- The call header checksum is verified; a bad one is `RPCSEC_GSS_CREDPROBLEM`.
+- A replayed or below-window request gets no reply at all (5.3.3.1).
+- DESTROY removes the context (5.4).
+- A version 2 creation request gets `AUTH_REJECTEDCRED`.
+- On net8.0, where the Kerberos mechanism cannot compute MICs, the server neither advertises nor accepts it (`OpenNfsKerberosMechanism.IsPlatformSupported`).
+- Added: `RpcSecGssServerOptions` (`SequenceWindowSize` default 128, 1 to 65536; `MaximumContexts` default 4096, 1 to 1048576, least recently used evicted), `OpenNfsServerBuilder.UseRpcSecGssMechanism(mechanism, options)` and `OpenNfsServerSettings.RpcSecGssOptions`.
+- MOUNT lists krb5p, krb5i and krb5, and SECINFO and SECINFO_NO_NAME list the Kerberos V5 triples, only when a usable mechanism is registered.
+
+### Fixed: NFSv4.2
+
+- The NFSv4.2 listener answered every NFSv4.1 REQUIRED operation except the session operations, PUTFH, PUTROOTFH, SAVEFH and LOOKUP with `NFS4ERR_NOTSUPP`; that includes OPEN, READ, WRITE, GETATTR, SECINFO_NO_NAME and RECLAIM_COMPLETE. As a result, a Linux `vers=4.2` mount failed. RFC 7862 defines NFSv4.2 as NFSv4.1 plus new OPTIONAL operations, so minor version 2 now runs through the NFSv4.1 executor with the 4.2 operations added. This applies on the dedicated port, the single NFS port and `OpenNfsTcpNfs42ServerHost`. See [docs/hardening-v42.md](./docs/hardening-v42.md).
+- NFSv4.2 COMPOUNDs enforce `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_TOO_MANY_OPS`, `NFS4ERR_REP_TOO_BIG` and `NFS4ERR_REP_TOO_BIG_TO_CACHE` (RFC 8881 2.10.6.4, 18.46.3).
+- NFSv4.1 and NFSv4.2 share client IDs and state (RFC 8881 2.4).
+- COPY replied `cr_synchronous = false` with a zero write verifier, so a client waited for a CB_OFFLOAD that never came. It now replies synchronous and consecutive with the server's verifier (RFC 7862 15.2.3).
+- Minor version 2 adds `clone_blksize`, `space_freed` and `change_attr_type` to `supported_attrs`; minor version 1 does not report them (RFC 7862 12.2).
+- pynfs `--minorversion=2` runs against the expected-failures list in `scripts/interop/pynfs/nfs42-expected-failures.txt` (extended attributes, RFC 8276, are not implemented).
+
+### Fixed: hostile procedure arguments
+
+See [docs/hardening-decode.md](./docs/hardening-decode.md).
+
+- Every generated XDR codec rejects an enum value that is not a declared member and a union discriminant that selects no arm (RFC 4506 4.3, 4.15). Undecodable arguments to NFSv3, MOUNT, NLM, NSM, portmapper and rpcbind are `GARBAGE_ARGS` (RFC 5531 Section 9), as is NULL called with argument bytes.
+- NFSv4.x COMPOUNDs decode one operation at a time. An undecodable operation gets `NFS4ERR_BADXDR` after the results of the operations before it, and an operation number outside the minor version, `OP_ILLEGAL` (10044) included, gets `NFS4ERR_OP_ILLEGAL` (RFC 7530 15.2.4, RFC 8881 15.1.3.4). NFSv4.0 and NFSv4.2 decode at most 1024 operations, and the next one is `NFS4ERR_RESOURCE`.
+- PUTFH of a handle longer than `NFS4_FHSIZE` is `NFS4ERR_BADHANDLE`. A component name that is not UTF-8 is `NFS4ERR_INVAL`, and an NFSv4.0 name containing a NUL or only whitespace is `NFS4ERR_BADNAME` (RFC 7530 12.7).
+- READ counts from the wire no longer size the read buffer, and `LocalNfsFileSystem` allocates only what the file can supply.
+- Errors that were answered with `SYSTEM_ERR` are now statuses:
+  - Malformed intrinsic filehandles are `NFS3ERR_STALE` / `NFS4ERR_STALE`.
+  - Host permission and I/O errors on NFSv3 map to `NFS3ERR_ACCES`, `NFS3ERR_STALE` or `NFS3ERR_IO`.
+  - NFSv4.0 READDIR of attributes an entry cannot encode returns the encoder's status.
+- NFSv4.1 SETATTR error results always carry `attrsset`.
+- RPCSEC_GSS integrity and privacy bodies are verified or unwrapped, and a bad body is `GARBAGE_ARGS` (RFC 2203 5.3.3.4).
+- `HardeningDecodeSuites` fuzzes every procedure argument with seeded mutations of grammar-generated arguments, against in-memory and `LocalNfsFileSystem` exports.
+
+### Fixed: test process hygiene and the client
+
+- Test helpers (the Docker, dotnet and PowerShell CLIs, packed and sample server processes, `InteropHarness.ps1`, `Invoke-SampleSmoke.ps1`) stop the whole process tree they started, including when the caller cancels. A safety net at runner exit kills anything still registered (`TestProcessRegistry`). Earlier runs left `Sample.OpenNfsServer` processes running for hours.
+- Sample.OpenNfsServer can enable NFSv4.2 (`--enable-nfs42`, `--nfs42-port`, `enableNfs42` / `nfs42Port`); it was missing the OpenNFS.Protocol.V42 reference.
+- Client fixes against a misbehaving server:
+  - A fragment header no longer sizes a buffer (`OpenNfsClientSettings.MaximumReplyRecordLength`, `OpenNfsClientBuilder.WithMaximumReplyRecordLength(int)`, `OpenNfsV41ClientSessionOptions.MaximumReplyRecordLength`).
+  - Replies are matched by xid on NFSv4.1 and the grouped NFSv4.2 path (RFC 5531 Section 9).
+  - A black-holed pooled connection is retired.
+  - An NFSv4.1 call timeout is reported as a timeout, not as cancellation.
+  - NFSv4.2 session setup no longer leaks raw exceptions.
+  - Calls no longer leak a timer.
+  - A blocked write honors cancellation.
+- Tests: `HardeningStressSuites` runs the Linux kernel client in Docker at vers=3, 4.0, 4.1 and 4.2 (see [docs/hardening-stress.md](./docs/hardening-stress.md); `OPENNFS_STRESS_SECONDS` and related variables):
+  - fsx and fsstress;
+  - four clients writing the same files;
+  - kill and restart with checks on fsync'd data;
+  - the write verifier across a restart;
+  - checks that the server releases every open, lock, session, retained file and descriptor afterwards.
+  
+  Also added: `HardeningProcessHygieneSuites`, `HardeningClientRobustnessSuites`, `HardeningConfineSuites`, `HardeningV42Suites` and `HardeningGssSuites`.
+
+### Fixed: hostile input at the RPC layer
+
+- A record-marking fragment header sized the receive buffer: a peer declaring a 1 GiB fragment made the server allocate 1 GiB per connection, and records had no size limit at all. Data is now buffered as it arrives and records past the limit close the connection.
+- `OpenNfsServerSettings.MaximumConnections` (default 256) was documented but never enforced; it is now enforced across all listeners.
+- A call with `rpcvers` other than 2 closed the connection; RFC 5531 Section 9 requires `MSG_DENIED` `RPC_MISMATCH` with the supported range (2..2).
+- A credential or verifier over 400 bytes or running past the record closed the connection; RFC 5531 Sections 8.2 and 9 require `AUTH_ERROR` `AUTH_BADCRED` (credential) or `AUTH_BADVERF` (verifier).
+- A malformed AUTH_SYS body (machine name over 255 bytes, more than 16 gids, cut short) was accepted on MOUNT, NFSv3, NLM, NSM, NFSv4.0 and NFSv4.2; it is now `AUTH_BADCRED` (RFC 5531 Appendix A).
+- A slow peer could hold a connection forever by sending one byte of a record just inside the idle timeout; records now have a whole-record deadline.
+- `XdrReader.ReadVariableArray` allocated an array of the declared count before reading elements; a count larger than the remaining data could hold (RFC 4506 Section 4: every item takes at least 4 bytes) is now refused first.
+- Every listener except NFSv4.1 closed connections idle for 60 seconds, shorter than the NFSv4 lease, so NFSv4.0 and NFSv4.2 clients renewing at two-thirds of a 90 second lease could lose their connection; the idle limit is now `RpcServerLimits.IdleTimeout` (6 minutes), and the NFSv4.2 listener and the single NFS port use at least four leases like NFSv4.1.
+- A failed accept (`EMFILE`, a reset during accept) ended the listener's accept loop for good; the loop now keeps accepting.
+
 ### Added: NFSv4.1 server (RFC 8881)
 
 The NFSv4.1 listener (`OpenNfsServerApplicationOptions.EnableNfs41`, or the single NFS port) now runs a complete NFSv4.1 server over `INfsFileSystem`. The Linux kernel client mounts it with `vers=4.1` for ordinary file work, and pynfs `nfs4.1/testserver.py --minorversion=1` passes everything except the tests listed with their reasons in `scripts/interop/pynfs/nfs41-expected-failures.txt`. See [docs/nfsv41-server.md](./docs/nfsv41-server.md) and [docs/interop-matrix.md](./docs/interop-matrix.md).

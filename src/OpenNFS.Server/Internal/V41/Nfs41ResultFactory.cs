@@ -107,7 +107,8 @@ namespace OpenNFS.Server.Internal.V41
                     result.opsecinfo = new SECINFO4res { status = status };
                     break;
                 case nfs_opnum4.OP_SETATTR:
-                    result.opsetattr = new SETATTR4res { status = status };
+                    // SETATTR4res carries attrsset whatever the status (RFC 8881 Section 18.30.2).
+                    result.opsetattr = new SETATTR4res { status = status, attrsset = new bitmap4 { Value = Array.Empty<uint>() } };
                     break;
                 case nfs_opnum4.OP_SETCLIENTID:
                     result.opsetclientid = new SETCLIENTID4res { status = status };

@@ -53,6 +53,40 @@ namespace OpenNFS.Protocol.V40.Compound
             return _stateManager.IsGracePeriodActive();
         }
 
+        internal Nfs40StateManager StateManager => _stateManager;
+
+        internal int RetainedObjectCount
+        {
+            get
+            {
+                _retainedObjectsGate.Wait();
+                try
+                {
+                    return _retainedObjects.Count;
+                }
+                finally
+                {
+                    _retainedObjectsGate.Release();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reaps expired clients and releases what they held (host locks, retained objects, removed files) even when no
+        /// request arrives, so the state of a client that went away is freed one lease after it last renewed
+        /// (RFC 7530 Section 9.6.3). Runs from <see cref="Nfs40LeaseSweeper"/> and from tests.
+        /// </summary>
+        internal async Task SweepExpiredStateAsync(CancellationToken cancellationToken)
+        {
+            _stateManager.ExpireLeases();
+            await ReleaseExpiredLocksAsync(cancellationToken).ConfigureAwait(false);
+            await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
+            if (_server.Settings.RemovedFiles is not null)
+            {
+                await _server.Settings.RemovedFiles.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         internal void SimulateRecovery()
         {
             _stateManager.SimulateRecovery();
@@ -125,7 +159,16 @@ namespace OpenNFS.Protocol.V40.Compound
             }
         }
 
-        internal async Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        internal Task<COMPOUND4res> ExecuteAsync(COMPOUND4args arguments, CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(arguments, null, nfsstat4.NFS4_OK, cancellationToken);
+        }
+
+        internal async Task<COMPOUND4res> ExecuteAsync(
+            COMPOUND4args arguments,
+            nfs_resop4? decodeFailure,
+            nfsstat4 decodeFailureStatus,
+            CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(arguments);
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,6 +219,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     overallStatus = operationResult.Status;
                     break;
                 }
+            }
+
+            if (overallStatus == nfsstat4.NFS4_OK && decodeFailure is not null)
+            {
+                // RFC 7530 Section 15.2.4: the operation that could not be decoded ends the COMPOUND with its error.
+                results.Add(decodeFailure);
+                overallStatus = decodeFailureStatus;
             }
 
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
@@ -1002,7 +1052,16 @@ namespace OpenNFS.Protocol.V40.Compound
                     return await HandleReadAsync(operation, state, cancellationToken).ConfigureAwait(false);
 
                 case nfs_opnum4.OP_READDIR:
-                    return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        return await HandleReadDirectoryAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Nfs40AttributeEncodingException exception)
+                    {
+                        // An entry's requested attributes could not be encoded: the operation fails with that status
+                        // instead of the exception escaping as SYSTEM_ERR.
+                        return CreateReadDirectoryResult(exception.Status);
+                    }
 
                 case nfs_opnum4.OP_READLINK:
                     return await HandleReadLinkAsync(state, cancellationToken).ConfigureAwait(false);
@@ -1936,6 +1995,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(preparation.Status);
             }
 
+            // The state layer tracks the ranges each lock stateid holds, so it needs the range a LOCKU releases.
+            preparation.PendingOperation.Offset = arguments.offset.Value;
+            preparation.PendingOperation.Length = arguments.length.Value;
             NfsLockRequest request = CreateHostLockRequest(
                 NfsLockOperation.Unlock,
                 refreshedHandle.Target,
@@ -2915,6 +2977,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateWriteResult(nfsstat4.NFS4ERR_INVAL);
             }
 
+            // RFC 7530 16.36.4: the server may write fewer bytes than requested and reports the count it wrote. Data past
+            // maxwrite is not written.
+            byte[] requestedData = arguments.data!;
+            ReadOnlyMemory<byte> accepted = requestedData.Length > _server.Settings.MaximumIoSize
+                ? requestedData.AsMemory(0, _server.Settings.MaximumIoSize)
+                : requestedData;
             NfsWriteFileResponse writeResponse;
             try
             {
@@ -2923,7 +2991,7 @@ namespace OpenNFS.Protocol.V40.Compound
                         new NfsWriteFileRequest(
                             refreshedHandle.Target.SourcePath,
                             arguments.offset.Value,
-                            arguments.data,
+                            accepted,
                             requestedStability,
                             cancellationToken)).ConfigureAwait(false);
             }
@@ -3014,12 +3082,15 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadResult(graceStatus);
             }
 
+            // RFC 7530 16.23.4: the server may return fewer bytes than count. A count above maxread is clamped before the
+            // host is called, so no buffer is ever sized by the client's count.
+            uint count = Math.Min(arguments.count.Value, (uint)_server.Settings.MaximumIoSize);
             NfsReadFileResponse readResponse =
                 await _server.Settings.InstrumentedFileSystem.ReadFileAsync(
                     new NfsReadFileRequest(
                         refreshedHandle.Target.SourcePath,
                         arguments.offset.Value,
-                        arguments.count.Value,
+                        count,
                         cancellationToken)).ConfigureAwait(false);
 
             if (!readResponse.Found)
@@ -3027,12 +3098,21 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadResult(nfsstat4.NFS4ERR_STALE);
             }
 
-            byte[] data = readResponse.Data.ToArray();
+            ReadOnlyMemory<byte> returned = readResponse.Data;
+            bool endOfFile = readResponse.EndOfFile;
+            if (returned.Length > count)
+            {
+                // A host that returns more than was asked for must not push the reply past maxread.
+                returned = returned.Slice(0, (int)count);
+                endOfFile = false;
+            }
+
+            byte[] data = returned.ToArray();
             return CreateReadResult(
                 nfsstat4.NFS4_OK,
                 new READ4resok
                 {
-                    eof = readResponse.EndOfFile,
+                    eof = endOfFile,
                     data = data,
                 });
         }
@@ -3110,7 +3190,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_BAD_COOKIE);
             }
 
-            uint maximumCount = arguments.maxcount.Value;
+            // RFC 7530 16.24.4: maxcount bounds the READDIR4resok; the server may return less, so it is also held to the
+            // server's own transfer maximum.
+            uint maximumCount = Math.Min(arguments.maxcount.Value, (uint)_server.Settings.MaximumIoSize);
             READDIR4res emptyResult = CreateReadDirectorySuccessResult(
                 currentVerifier,
                 new List<entry4>(),
@@ -3121,9 +3203,10 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
             }
 
+            // Each entry is measured once and added to the running total, so the cost is linear in the entries returned.
             List<entry4> selectedEntries = new List<entry4>();
+            long encodedLength = Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(emptyResult);
             bool eof = true;
-            bool appendedEntry = false;
             int startIndex = checked((int)startPosition);
 
             for (int index = startIndex; index < directoryEntries.Count; index++)
@@ -3135,27 +3218,21 @@ namespace OpenNFS.Protocol.V40.Compound
                         directoryEntries[index],
                         (ulong)index + Nfs40DirectoryListingSupport.FirstEntryCookie,
                         cancellationToken).ConfigureAwait(false);
-                selectedEntries.Add(candidateEntry);
-
-                READDIR4res candidateResult = CreateReadDirectorySuccessResult(
-                    currentVerifier,
-                    selectedEntries,
-                    eof: index + 1 >= directoryEntries.Count);
-
-                if (Nfs40DirectoryListingSupport.MeasureReadDirectoryLength(candidateResult) > maximumCount)
+                long entryLength = Nfs40DirectoryListingSupport.MeasureEntryLength(candidateEntry);
+                if (encodedLength + entryLength > maximumCount)
                 {
-                    selectedEntries.RemoveAt(selectedEntries.Count - 1);
                     eof = false;
-
-                    if (!appendedEntry)
+                    if (selectedEntries.Count == 0)
                     {
+                        // RFC 7530 16.24.4: NFS4ERR_TOOSMALL when not even one entry fits in maxcount.
                         return CreateReadDirectoryResult(nfsstat4.NFS4ERR_TOOSMALL);
                     }
 
                     break;
                 }
 
-                appendedEntry = true;
+                encodedLength += entryLength;
+                selectedEntries.Add(candidateEntry);
             }
 
             if (startPosition >= (ulong)directoryEntries.Count)
@@ -3185,7 +3262,7 @@ namespace OpenNFS.Protocol.V40.Compound
             ulong requestedCookie,
             CancellationToken cancellationToken)
         {
-            uint maximumCount = arguments.maxcount!.Value;
+            uint maximumCount = Math.Min(arguments.maxcount!.Value, (uint)_server.Settings.MaximumIoSize);
             uint directoryCount = arguments.dircount?.Value ?? 0U;
             ulong suppliedVerifier = NfsDirectoryPagingSupport.ReadVerifier(
                 Nfs40DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf));
@@ -3569,10 +3646,26 @@ namespace OpenNFS.Protocol.V40.Compound
                     return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                 }
 
-                if (destinationIsDirectory
-                    && !await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false))
+                if (destinationIsDirectory)
                 {
-                    return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    bool empty;
+                    try
+                    {
+                        empty = await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, destinationChildPathInfo.Path, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_ACCESS);
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_IO);
+                    }
+
+                    if (!empty)
+                    {
+                        return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
+                    }
                 }
             }
 
@@ -3915,19 +4008,28 @@ namespace OpenNFS.Protocol.V40.Compound
             };
         }
 
-        private static secinfo4[] CreateSupportedSecurityInfos()
+        private secinfo4[] CreateSupportedSecurityInfos()
         {
-            return new[]
+            // RFC 7530 Section 16.31.4: the flavors the server accepts, in order of preference; the Kerberos V5 triples
+            // (Section 3.2.1.1) only when an RPCSEC_GSS mechanism is registered.
+            List<secinfo4> flavors = new List<secinfo4>();
+            foreach (uint service in NfsSecurityFlavorCatalog.GetRpcSecGssServices(_server.Settings))
             {
-                new secinfo4
+                flavors.Add(new secinfo4
                 {
-                    flavor = (uint)auth_flavor.AUTH_NONE,
-                },
-                new secinfo4
-                {
-                    flavor = (uint)auth_flavor.AUTH_SYS,
-                },
-            };
+                    flavor = NfsSecurityFlavorCatalog.RpcSecGssFlavor,
+                    flavor_info = new rpcsec_gss_info
+                    {
+                        oid = new sec_oid4 { Value = NfsSecurityFlavorCatalog.GetKerberosV5Oid() },
+                        qop = new qop4 { Value = 0U },
+                        service = (rpc_gss_svc_t)service,
+                    },
+                });
+            }
+
+            flavors.Add(new secinfo4 { flavor = (uint)auth_flavor.AUTH_NONE });
+            flavors.Add(new secinfo4 { flavor = (uint)auth_flavor.AUTH_SYS });
+            return flavors.ToArray();
         }
 
         private async Task<(nfsstat4 Status, int[] AppliedAttributeIds)> ApplyCreateAttributesAsync(
@@ -4159,8 +4261,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     cancellationToken).ConfigureAwait(false);
             if (attributeResult.Attributes is null)
             {
-                throw new InvalidDataException(
-                    "Unable to encode requested READDIR attributes due to status " + attributeResult.ErrorStatus.ToString() + ".");
+                throw new Nfs40AttributeEncodingException(attributeResult.ErrorStatus);
             }
 
             fattr4 attributes = attributeResult.Attributes;

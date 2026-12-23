@@ -17,7 +17,16 @@ namespace OpenNFS.Protocol.V42.Generated
         public static secinfo_style4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (secinfo_style4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                    return (secinfo_style4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum secinfo_style4.", position);
+            }
         }
     }
 }

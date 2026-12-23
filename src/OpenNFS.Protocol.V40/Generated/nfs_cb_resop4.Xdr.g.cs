@@ -53,6 +53,8 @@ namespace OpenNFS.Protocol.V40.Generated
                 case 10044:
                     value.opcbillegal = CB_ILLEGAL4res.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union nfs_cb_resop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

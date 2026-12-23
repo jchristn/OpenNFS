@@ -47,6 +47,10 @@ namespace OpenNFS.Protocol.V40.Generated
                 case 4:
                     value.opcbrecall = CB_RECALL4args.ReadFrom(reader);
                     break;
+                case 10044:
+                    break;
+                default:
+                    throw new XdrDataException("The union nfs_cb_argop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

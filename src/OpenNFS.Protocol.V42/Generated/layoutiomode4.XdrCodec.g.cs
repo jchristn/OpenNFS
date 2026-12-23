@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V42.Generated
         public static layoutiomode4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (layoutiomode4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                    return (layoutiomode4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum layoutiomode4.", position);
+            }
         }
     }
 }

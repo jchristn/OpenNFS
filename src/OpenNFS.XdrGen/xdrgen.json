@@ -21,6 +21,13 @@
         "mount3.x",
         "nlm4.x",
         "nsm.x"
+      ],
+      "strictDecoding": true,
+      "openEnums": [
+        "mountstat3",
+        "nfsstat3",
+        "nlm4_stats",
+        "res"
       ]
     },
     {
@@ -30,6 +37,12 @@
       "outputNamespace": "OpenNFS.Protocol.V40.Generated",
       "entryPointFiles": [
         "nfs4_0.x"
+      ],
+      "strictDecoding": true,
+      "openEnums": [
+        "nfs_cb_opnum4",
+        "nfs_opnum4",
+        "nfsstat4"
       ]
     },
     {
@@ -39,6 +52,13 @@
       "outputNamespace": "OpenNFS.Protocol.V41.Generated",
       "entryPointFiles": [
         "nfs4_1.x"
+      ],
+      "strictDecoding": true,
+      "openEnums": [
+        "layouttype4",
+        "nfs_cb_opnum4",
+        "nfs_opnum4",
+        "nfsstat4"
       ]
     },
     {
@@ -48,6 +68,13 @@
       "outputNamespace": "OpenNFS.Protocol.V42.Generated",
       "entryPointFiles": [
         "nfs4_2.x"
+      ],
+      "strictDecoding": true,
+      "openEnums": [
+        "layouttype4",
+        "nfs_cb_opnum4",
+        "nfs_opnum4",
+        "nfsstat4"
       ]
     }
   ]

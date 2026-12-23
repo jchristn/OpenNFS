@@ -61,6 +61,13 @@ namespace OpenNFS.Server.FileSystems
                 return Task.FromResult(new NfsLookupPathResponse(new NfsPathInfo(resolvedSourcePath, NfsPathKind.Missing)));
             }
 
+            if (!LocalNfsFileSystemNoFollow.IsRealDirectory(request.DirectorySourcePath))
+            {
+                // A symbolic link is not followed as a directory: names under it are on the link's target, which may be
+                // outside the export.
+                return Task.FromResult(new NfsLookupPathResponse(new NfsPathInfo(resolvedSourcePath, NfsPathKind.Missing)));
+            }
+
             return Task.FromResult(new NfsLookupPathResponse(GetPathInfo(resolvedSourcePath)));
         }
 
@@ -75,7 +82,7 @@ namespace OpenNFS.Server.FileSystems
             request.CancellationToken.ThrowIfCancellationRequested();
 
             List<NfsDirectoryEntryInfo> entries = new List<NfsDirectoryEntryInfo>();
-            if (!Directory.Exists(request.DirectorySourcePath))
+            if (!LocalNfsFileSystemNoFollow.IsRealDirectory(request.DirectorySourcePath))
             {
                 return Task.FromResult(new NfsReadDirectoryResponse(entries));
             }
@@ -108,16 +115,11 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.ReadAsync(retained, request.Offset, request.Count, request.CancellationToken).ConfigureAwait(false);
             }
 
-            if (!File.Exists(request.SourcePath))
+            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Read);
+            if (stream is null)
             {
                 return new NfsReadFileResponse(Array.Empty<byte>(), endOfFile: true, found: false);
             }
-
-            using FileStream stream = new FileStream(
-                request.SourcePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
 
             if (request.Offset >= (ulong)stream.Length)
             {
@@ -126,7 +128,9 @@ namespace OpenNFS.Server.FileSystems
 
             stream.Position = checked((long)request.Offset);
 
-            int requestedByteCount = request.Count > int.MaxValue ? int.MaxValue : (int)request.Count;
+            // The count comes from the wire: size the buffer by what the file can supply, never by the request alone.
+            ulong remainingBytes = (ulong)stream.Length - request.Offset;
+            int requestedByteCount = (int)Math.Min(Math.Min((ulong)request.Count, remainingBytes), (ulong)int.MaxValue);
             byte[] buffer = new byte[requestedByteCount];
             int totalBytesRead = 0;
 
@@ -191,19 +195,14 @@ namespace OpenNFS.Server.FileSystems
                 return await LocalNfsFileSystemRetainedFiles.WriteAsync(retained, request.Offset, request.Data, request.Stability, request.CancellationToken).ConfigureAwait(false);
             }
 
-            if (!File.Exists(request.SourcePath))
+            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            if (stream is null)
             {
                 return new NfsWriteFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing), 0, request.Stability);
             }
 
             byte[] data = request.Data.ToArray();
             NfsWriteStability committedStability = request.Stability;
-
-            using FileStream stream = new FileStream(
-                request.SourcePath,
-                FileMode.Open,
-                FileAccess.Write,
-                FileShare.ReadWrite | FileShare.Delete);
 
             stream.Position = checked((long)request.Offset);
 
@@ -245,16 +244,11 @@ namespace OpenNFS.Server.FileSystems
                 return LocalNfsFileSystemRetainedFiles.Commit(retained);
             }
 
-            if (!File.Exists(request.SourcePath))
+            using FileStream? stream = LocalNfsFileSystemNoFollow.OpenRegularFile(request.SourcePath, FileAccess.Write);
+            if (stream is null)
             {
                 return new NfsCommitFileResponse(new NfsPathInfo(request.SourcePath, NfsPathKind.Missing));
             }
-
-            using FileStream stream = new FileStream(
-                request.SourcePath,
-                FileMode.Open,
-                FileAccess.Write,
-                FileShare.ReadWrite | FileShare.Delete);
 
             await stream.FlushAsync(request.CancellationToken).ConfigureAwait(false);
             stream.Flush(flushToDisk: true);
@@ -273,21 +267,31 @@ namespace OpenNFS.Server.FileSystems
             request.CancellationToken.ThrowIfCancellationRequested();
 
             RequireRepresentableEntryName(request.EntryName);
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.ParentDirectorySourcePath);
             string resolvedSourcePath = Path.Combine(request.ParentDirectorySourcePath, request.EntryName);
-            if (File.Exists(resolvedSourcePath) || Directory.Exists(resolvedSourcePath))
+            if (LocalNfsFileSystemNoFollow.EntryExists(resolvedSourcePath))
             {
+                // Any entry, also a dangling symbolic link, is reported as it is; a link is never followed to create its target.
                 return Task.FromResult(new NfsCreatePathResponse(GetPathInfo(resolvedSourcePath), createdNew: false));
             }
 
             switch (request.PathKind)
             {
                 case NfsPathKind.File:
-                    using (FileStream stream = new FileStream(
-                        resolvedSourcePath,
-                        request.FailIfExists ? FileMode.CreateNew : FileMode.OpenOrCreate,
-                        FileAccess.ReadWrite,
-                        FileShare.ReadWrite | FileShare.Delete))
+                    try
                     {
+                        // CreateNew is O_CREAT | O_EXCL, which never follows a symbolic link, even one created meanwhile.
+                        using (FileStream stream = new FileStream(
+                            resolvedSourcePath,
+                            FileMode.CreateNew,
+                            FileAccess.ReadWrite,
+                            FileShare.ReadWrite | FileShare.Delete))
+                        {
+                        }
+                    }
+                    catch (IOException) when (!request.FailIfExists && LocalNfsFileSystemNoFollow.EntryExists(resolvedSourcePath))
+                    {
+                        return Task.FromResult(new NfsCreatePathResponse(GetPathInfo(resolvedSourcePath), createdNew: false));
                     }
 
                     break;
@@ -314,8 +318,9 @@ namespace OpenNFS.Server.FileSystems
             request.CancellationToken.ThrowIfCancellationRequested();
 
             RequireRepresentableEntryName(request.EntryName);
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.ParentDirectorySourcePath);
             string resolvedSourcePath = Path.Combine(request.ParentDirectorySourcePath, request.EntryName);
-            if (File.Exists(resolvedSourcePath) || Directory.Exists(resolvedSourcePath))
+            if (LocalNfsFileSystemNoFollow.EntryExists(resolvedSourcePath))
             {
                 return Task.FromResult(new NfsCreateSymbolicLinkResponse(GetPathInfo(resolvedSourcePath), createdNew: false));
             }
@@ -343,10 +348,12 @@ namespace OpenNFS.Server.FileSystems
             request.CancellationToken.ThrowIfCancellationRequested();
 
             RequireRepresentableEntryName(request.DestinationEntryName);
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.DestinationParentDirectorySourcePath);
             string linkPath = Path.Combine(request.DestinationParentDirectorySourcePath, request.DestinationEntryName);
-            if (!File.Exists(request.SourcePath))
+            if (!LocalNfsFileSystemNoFollow.IsRegularFile(request.SourcePath))
             {
-                throw new FileNotFoundException("The hard-link source does not exist or is not a file.", request.SourcePath);
+                // link(2) follows a symbolic link on macOS, so a link source would give a second name to its target.
+                throw new FileNotFoundException("The hard-link source does not exist or is not a regular file.", request.SourcePath);
             }
 
             LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);
@@ -369,11 +376,13 @@ namespace OpenNFS.Server.FileSystems
                 throw new FileNotFoundException("The entry name cannot exist on this host file system.", resolvedSourcePath);
             }
 
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.ParentDirectorySourcePath);
             switch (request.PathKind)
             {
                 case NfsPathKind.File:
                 case NfsPathKind.SymbolicLink:
-                    if (File.Exists(resolvedSourcePath))
+                    // File.Exists and File.Delete act on a symbolic link itself, never on its target.
+                    if (LocalNfsFileSystemNoFollow.EntryExists(resolvedSourcePath) && !LocalNfsFileSystemNoFollow.IsRealDirectory(resolvedSourcePath))
                     {
                         ClearWindowsReadOnlyAttribute(resolvedSourcePath);
                         File.Delete(resolvedSourcePath);
@@ -382,7 +391,7 @@ namespace OpenNFS.Server.FileSystems
                     break;
 
                 case NfsPathKind.Directory:
-                    if (Directory.Exists(resolvedSourcePath))
+                    if (LocalNfsFileSystemNoFollow.IsRealDirectory(resolvedSourcePath))
                     {
                         Directory.Delete(resolvedSourcePath);
                     }
@@ -414,6 +423,8 @@ namespace OpenNFS.Server.FileSystems
             }
 
             RequireRepresentableEntryName(request.DestinationEntryName);
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.SourceParentDirectorySourcePath);
+            LocalNfsFileSystemNoFollow.RequireRealDirectory(request.DestinationParentDirectorySourcePath);
 
             if (string.Equals(
                 sourceSourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -446,7 +457,12 @@ namespace OpenNFS.Server.FileSystems
                     break;
 
                 case NfsPathKind.Directory:
-                    if (Directory.Exists(destinationSourcePath))
+                    if (LocalNfsFileSystemNoFollow.EntryExists(destinationSourcePath) && !LocalNfsFileSystemNoFollow.IsRealDirectory(destinationSourcePath))
+                    {
+                        throw new IOException("The destination is not a directory.");
+                    }
+
+                    if (LocalNfsFileSystemNoFollow.IsRealDirectory(destinationSourcePath))
                     {
                         if (!request.ReplaceExistingDestination)
                         {
@@ -517,11 +533,8 @@ namespace OpenNFS.Server.FileSystems
                 }
 
                 long newLength = checked((long)request.Size.Value);
-                using (FileStream stream = new FileStream(
-                    sourcePath,
-                    FileMode.Open,
-                    FileAccess.Write,
-                    FileShare.ReadWrite | FileShare.Delete))
+                using (FileStream stream = LocalNfsFileSystemNoFollow.OpenRegularFile(sourcePath, FileAccess.Write)
+                    ?? throw new FileNotFoundException("The source path is no longer a regular file.", sourcePath))
                 {
                     stream.SetLength(newLength);
                     stream.Flush(flushToDisk: true);
@@ -590,6 +603,11 @@ namespace OpenNFS.Server.FileSystems
         }
 
         internal int RetainedFileCount => _RetainedFiles.Count;
+
+        internal bool IsRetainedPath(string sourcePath)
+        {
+            return _RetainedFiles.TryGet(sourcePath, out _);
+        }
 
         /// <summary>
         /// Determines whether an NFS entry name can be stored verbatim by the host file system.

@@ -117,6 +117,8 @@ namespace Test.Shared.Infrastructure
                     throw new InvalidOperationException("The dotnet CLI could not be started for the packed OpenNFS server consumer process.", exception);
                 }
 
+                TestProcessRegistry.Register(process);
+
                 TaskCompletionSource<(int MountPort, int NfsPort, int Nfs40Port, int Nfs41Port, int Nfs42Port)> readyTcs =
                     new TaskCompletionSource<(int MountPort, int NfsPort, int Nfs40Port, int Nfs41Port, int Nfs42Port)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -248,17 +250,8 @@ namespace Test.Shared.Infrastructure
             {
             }
 
-            try
-            {
-                await process.WaitForExitAsync().ConfigureAwait(false);
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            finally
-            {
-                process.Dispose();
-            }
+            await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            process.Dispose();
         }
 
         private static async Task<string> ReadOutputAsync(

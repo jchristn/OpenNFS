@@ -46,6 +46,9 @@ namespace Test.Shared.Infrastructure
 
         internal bool UseAuthNone { get; set; }
 
+        /// <summary>The COMPOUND minor version this client sends: 1 (the default), or 2 for NFSv4.2 (RFC 7862).</summary>
+        internal uint MinorVersion { get; set; } = 1U;
+
         internal ulong ClientId { get; private set; }
 
         internal uint CreateSessionSequence { get; private set; }
@@ -134,7 +137,7 @@ namespace Test.Shared.Infrastructure
 
         internal async Task<COMPOUND4res> SendAsync(IReadOnlyList<nfs_argop4> operations, CancellationToken cancellationToken)
         {
-            return await SendAsync(operations, 1, cancellationToken).ConfigureAwait(false);
+            return await SendAsync(operations, MinorVersion, cancellationToken).ConfigureAwait(false);
         }
 
         internal async Task<COMPOUND4res> SendAsync(IReadOnlyList<nfs_argop4> operations, uint minorVersion, CancellationToken cancellationToken)
