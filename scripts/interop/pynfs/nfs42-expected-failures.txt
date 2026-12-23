@@ -2,7 +2,9 @@
 #
 # Same format as nfs41-expected-failures.txt: one test code per line, and text after '#' is the required reason.
 # A failure not listed here fails the run; a listed test that passes is reported so the entry can be removed.
-# Compared by the Touchstone case HardeningV42Suites.PynfsMinorVersion2. Minor version 2 runs the NFSv4.1
+# Compared by the Touchstone cases HardeningV42Suites.PynfsMinorVersion2 and
+# Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs, both with the selection "all" (the compliance case also fails
+# when a listed test passes). Minor version 2 runs the NFSv4.1
 # implementation (RFC 7862 Section 1.2), so the NFSv4.1 entries below apply unchanged.
 
 # Delegations. OpenNFS grants no delegations (RFC 8881 10.4 lets a server decline every delegation and

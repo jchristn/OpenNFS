@@ -16,12 +16,6 @@ namespace Test.Shared.Compliance
     internal static class ConformanceComplianceCases
     {
         /// <summary>
-        /// Why the NFSv4.2 pynfs case does not run: see <c>scripts/interop/pynfs/nfs42-expected-failures.txt</c>.
-        /// </summary>
-        internal const string Nfs42PynfsSkipReason =
-            "pynfs --maketree cannot build its tree on the NFSv4.2 listener: CREATE and OPEN are NFS4ERR_NOTSUPP there (see scripts/interop/pynfs/nfs42-expected-failures.txt)";
-
-        /// <summary>
         /// Creates the conformance cases for one protocol version.
         /// </summary>
         /// <param name="protocol">Protocol version.</param>
@@ -62,9 +56,9 @@ namespace Test.Shared.Compliance
                     cases.Add(ComplianceCases.Conformance(
                         protocol,
                         "PynfsMinorVersion2AgainstOpenNfs",
-                        "pynfs nfs4.1/testserver.py --minorversion=2 all sparse copy xattr against the OpenNFS NFSv4.2 listener; failures exactly match scripts/interop/pynfs/nfs42-expected-failures.txt",
-                        token => RunPynfsAsync(protocol, "pynfs nfs4.1 --minorversion=2", "nfs4.1", 2, new[] { "all", "sparse", "copy", "xattr" }, "nfs42", token),
-                        dockerSkipReason ?? Nfs42PynfsSkipReason));
+                        "pynfs nfs4.1/testserver.py --minorversion=2 all against the OpenNFS NFSv4.2 listener; failures exactly match scripts/interop/pynfs/nfs42-expected-failures.txt",
+                        token => RunPynfsAsync(protocol, "pynfs nfs4.1 --minorversion=2", "nfs4.1", 2, new[] { "all" }, "nfs42", token),
+                        dockerSkipReason));
                     cases.Add(Cthon(protocol, "cthon04-nfsv42", dockerSkipReason));
                     break;
             }

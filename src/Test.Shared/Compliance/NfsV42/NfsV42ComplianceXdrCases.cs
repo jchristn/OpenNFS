@@ -183,7 +183,8 @@ namespace Test.Shared.Compliance
 
             Nfs42ComplianceProbeContext context = new Nfs42ComplianceProbeContext(new byte[] { 1, 1 }, new byte[] { 2, 2, 2 }, new byte[] { 3 }, 0xA1A2A3A4A5A6A7A8UL);
             List<Nfs42ComplianceProbe> probes = new List<Nfs42ComplianceProbe>();
-            probes.AddRange(Nfs42ComplianceProbes.CreateMissing());
+            probes.AddRange(Nfs42ComplianceProbes.CreateRequired());
+            probes.AddRange(Nfs42ComplianceProbes.CreateImplemented());
             probes.AddRange(Nfs42ComplianceProbes.CreateDeclined());
             for (int index = 0; index < probes.Count; index++)
             {

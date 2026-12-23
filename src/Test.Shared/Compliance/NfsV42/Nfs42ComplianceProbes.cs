@@ -6,10 +6,11 @@ namespace Test.Shared.Compliance
     using OpenNFS.Rpc.Xdr;
 
     /// <summary>
-    /// The probe tables: one request per operation the NFSv4.2 listener is missing (REQUIRED in RFC 7862 Table 5, with
-    /// the status the specification gives for that request) and per operation it declines (OPTIONAL, RECOMMENDED or
-    /// MNI, which must be NFS4ERR_NOTSUPP, RFC 7862 Section 13). Files used: <c>file</c> (content <c>compliance</c>),
-    /// directory <c>dir</c>, and the expendable files <c>victim</c> and <c>rename-me</c>.
+    /// The probe tables: one request per REQUIRED operation (RFC 7862 Table 5, with the status the specification gives
+    /// for that request), positive and negative requests for the OPTIONAL and RECOMMENDED operations carried over from
+    /// NFSv4.1 that the server implements (RFC 8881 Section 18), and one request per operation it declines (OPTIONAL,
+    /// RECOMMENDED or MNI, which must be NFS4ERR_NOTSUPP, RFC 7862 Section 13). Files used: <c>file</c> (content
+    /// <c>compliance</c>), directory <c>dir</c>, and the expendable files <c>victim</c> and <c>rename-me</c>.
     /// </summary>
     internal static class Nfs42ComplianceProbes
     {
@@ -18,9 +19,9 @@ namespace Test.Shared.Compliance
         private const uint TypeAttributeWord = 1U << 1;
         private const uint FilesLayout = 1U;
 
-        /// <summary>Creates the probes of the REQUIRED operations the NFSv4.2 listener does not dispatch.</summary>
+        /// <summary>Creates the probes of the REQUIRED operations (RFC 7862 Table 5) other than the session operations.</summary>
         /// <returns>The probes, RECLAIM_COMPLETE first (it must precede OPEN and LOCK, RFC 8881 18.51.3).</returns>
-        internal static IReadOnlyList<Nfs42ComplianceProbe> CreateMissing()
+        internal static IReadOnlyList<Nfs42ComplianceProbe> CreateRequired()
         {
             return new List<Nfs42ComplianceProbe>
             {
@@ -47,7 +48,7 @@ namespace Test.Shared.Compliance
                 new Nfs42ComplianceProbe("LOCKU", nfs_opnum4.OP_LOCKU, "RFC 8881 8.2.4, 18.12.3", c => On(c.FileHandle, Op(nfs_opnum4.OP_LOCKU, w => { w.WriteUInt32(WriteLock); w.WriteUInt32(0U); Nfs42ComplianceXdr.BogusStateId(w); w.WriteUInt64(0UL); w.WriteUInt64(1UL); })), nfsstat4.NFS4ERR_BAD_STATEID),
                 new Nfs42ComplianceProbe("LOOKUPP", nfs_opnum4.OP_LOOKUPP, "RFC 8881 18.14.3", c => On(c.DirectoryHandle, Op(nfs_opnum4.OP_LOOKUPP, null)), nfsstat4.NFS4_OK),
                 new Nfs42ComplianceProbe("NVERIFY", nfs_opnum4.OP_NVERIFY, "RFC 8881 18.15.3", c => On(c.RootHandle, Op(nfs_opnum4.OP_NVERIFY, Nfs42ComplianceXdr.EmptyAttributes)), nfsstat4.NFS4ERR_SAME),
-                new Nfs42ComplianceProbe("OPEN", nfs_opnum4.OP_OPEN, "RFC 8881 18.16.3", c => On(c.RootHandle, Op(nfs_opnum4.OP_OPEN, w =>
+                new Nfs42ComplianceProbe("OPEN", nfs_opnum4.OP_OPEN, "RFC 8881 8.4.2.1, 18.16.3, 18.51.3", c => AfterReclaimComplete(c.RootHandle, Op(nfs_opnum4.OP_OPEN, w =>
                 {
                     w.WriteUInt32(0U);
                     w.WriteUInt32(ShareAccessRead);
@@ -75,6 +76,32 @@ namespace Test.Shared.Compliance
             };
         }
 
+        /// <summary>
+        /// Creates the positive and negative probes of the OPTIONAL and RECOMMENDED NFSv4.1 operations the server
+        /// implements on NFSv4.2: DELEGRETURN, LINK, READLINK and SECINFO_NO_NAME (RFC 7862 Table 5, RFC 8881 Section 18).
+        /// </summary>
+        /// <returns>The probes.</returns>
+        internal static IReadOnlyList<Nfs42ComplianceProbe> CreateImplemented()
+        {
+            return new List<Nfs42ComplianceProbe>
+            {
+                new Nfs42ComplianceProbe("DELEGRETURN", "BadStateId", "DELEGRETURN of a stateid that is not a delegation gets NFS4ERR_BAD_STATEID; the server grants no delegations", nfs_opnum4.OP_DELEGRETURN, "RFC 8881 10.2, 18.6.3", c => On(c.FileHandle, Op(nfs_opnum4.OP_DELEGRETURN, Nfs42ComplianceXdr.BogusStateId)), nfsstat4.NFS4ERR_BAD_STATEID),
+                new Nfs42ComplianceProbe("LINK", "Created", "LINK of the saved file into the current directory gets NFS4_OK", nfs_opnum4.OP_LINK, "RFC 8881 18.9.3", c => Link(c.FileHandle, c.RootHandle, "hard-link"), nfsstat4.NFS4_OK),
+                new Nfs42ComplianceProbe("LINK", "Exists", "LINK onto a name that exists in the target directory gets NFS4ERR_EXIST", nfs_opnum4.OP_LINK, "RFC 8881 18.9.3", c => Link(c.FileHandle, c.RootHandle, "victim"), nfsstat4.NFS4ERR_EXIST),
+                new Nfs42ComplianceProbe("LINK", "SourceIsDirectory", "LINK whose saved filehandle is a directory gets NFS4ERR_ISDIR", nfs_opnum4.OP_LINK, "RFC 8881 18.9.3", c => Link(c.DirectoryHandle, c.RootHandle, "dir-link"), nfsstat4.NFS4ERR_ISDIR),
+                new Nfs42ComplianceProbe("LINK", "TargetNotDirectory", "LINK whose current filehandle is not a directory gets NFS4ERR_NOTDIR", nfs_opnum4.OP_LINK, "RFC 8881 18.9.3", c => Link(c.FileHandle, c.FileHandle, "link"), nfsstat4.NFS4ERR_NOTDIR),
+                new Nfs42ComplianceProbe("READLINK", "Symlink", "READLINK of a symbolic link made by CREATE NF4LNK gets NFS4_OK", nfs_opnum4.OP_READLINK, "RFC 8881 18.4.3, 18.24.3", c => Ops(
+                    Encode(Nfs42ComplianceOps.PutFh(c.RootHandle)),
+                    Op(nfs_opnum4.OP_CREATE, w => { w.WriteUInt32((uint)nfs_ftype4.NF4LNK); Nfs42ComplianceXdr.Text(w, "target/path.txt"); Nfs42ComplianceXdr.Text(w, "symlink"); Nfs42ComplianceXdr.EmptyAttributes(w); }),
+                    Op(nfs_opnum4.OP_READLINK, null)), nfsstat4.NFS4_OK),
+                new Nfs42ComplianceProbe("READLINK", "RegularFile", "READLINK of a regular file gets NFS4ERR_INVAL or NFS4ERR_WRONG_TYPE", nfs_opnum4.OP_READLINK, "RFC 8881 15.1.2.9, 18.24.3", c => On(c.FileHandle, Op(nfs_opnum4.OP_READLINK, null)), nfsstat4.NFS4ERR_INVAL, nfsstat4.NFS4ERR_WRONG_TYPE),
+                new Nfs42ComplianceProbe("SECINFO_NO_NAME", "CurrentFh", "SECINFO_NO_NAME with SECINFO_STYLE4_CURRENT_FH on the root gets NFS4_OK", nfs_opnum4.OP_SECINFO_NO_NAME, "RFC 8881 18.45.3", c => On(c.RootHandle, Op(nfs_opnum4.OP_SECINFO_NO_NAME, w => w.WriteUInt32((uint)secinfo_style4.SECINFO_STYLE4_CURRENT_FH))), nfsstat4.NFS4_OK),
+                new Nfs42ComplianceProbe("SECINFO_NO_NAME", "Parent", "SECINFO_NO_NAME with SECINFO_STYLE4_PARENT on a directory below the root gets NFS4_OK", nfs_opnum4.OP_SECINFO_NO_NAME, "RFC 8881 18.45.3", c => On(c.DirectoryHandle, Op(nfs_opnum4.OP_SECINFO_NO_NAME, w => w.WriteUInt32((uint)secinfo_style4.SECINFO_STYLE4_PARENT))), nfsstat4.NFS4_OK),
+                new Nfs42ComplianceProbe("SECINFO_NO_NAME", "ParentOfRoot", "SECINFO_NO_NAME with SECINFO_STYLE4_PARENT at the root gets NFS4ERR_NOENT", nfs_opnum4.OP_SECINFO_NO_NAME, "RFC 8881 18.45.3", c => On(c.RootHandle, Op(nfs_opnum4.OP_SECINFO_NO_NAME, w => w.WriteUInt32((uint)secinfo_style4.SECINFO_STYLE4_PARENT))), nfsstat4.NFS4ERR_NOENT),
+                new Nfs42ComplianceProbe("SECINFO_NO_NAME", "ParentOfFile", "SECINFO_NO_NAME with SECINFO_STYLE4_PARENT on a regular file gets NFS4ERR_NOTDIR", nfs_opnum4.OP_SECINFO_NO_NAME, "RFC 8881 18.45.3", c => On(c.FileHandle, Op(nfs_opnum4.OP_SECINFO_NO_NAME, w => w.WriteUInt32((uint)secinfo_style4.SECINFO_STYLE4_PARENT))), nfsstat4.NFS4ERR_NOTDIR),
+            };
+        }
+
         /// <summary>Creates the probes of the operations the NFSv4.2 listener declines with NFS4ERR_NOTSUPP.</summary>
         /// <returns>The probes.</returns>
         internal static IReadOnlyList<Nfs42ComplianceProbe> CreateDeclined()
@@ -84,11 +111,8 @@ namespace Test.Shared.Compliance
             return new List<Nfs42ComplianceProbe>
             {
                 new Nfs42ComplianceProbe("DELEGPURGE", nfs_opnum4.OP_DELEGPURGE, Optional, c => Ops(Op(nfs_opnum4.OP_DELEGPURGE, w => w.WriteUInt64(c.ClientId))), nfsstat4.NFS4ERR_NOTSUPP),
-                new Nfs42ComplianceProbe("DELEGRETURN", nfs_opnum4.OP_DELEGRETURN, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_DELEGRETURN, Nfs42ComplianceXdr.BogusStateId)), nfsstat4.NFS4ERR_NOTSUPP),
-                new Nfs42ComplianceProbe("LINK", nfs_opnum4.OP_LINK, Optional, c => Ops(Encode(Nfs42ComplianceOps.PutFh(c.FileHandle)), Encode(Nfs42ComplianceOps.SaveFh()), Encode(Nfs42ComplianceOps.PutFh(c.RootHandle)), Op(nfs_opnum4.OP_LINK, w => Nfs42ComplianceXdr.Text(w, "hard-link"))), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("OPENATTR", nfs_opnum4.OP_OPENATTR, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_OPENATTR, w => w.WriteBoolean(false))), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("OPEN_CONFIRM", nfs_opnum4.OP_OPEN_CONFIRM, MustNot, c => On(c.FileHandle, Op(nfs_opnum4.OP_OPEN_CONFIRM, w => { Nfs42ComplianceXdr.BogusStateId(w); w.WriteUInt32(1U); })), nfsstat4.NFS4ERR_NOTSUPP),
-                new Nfs42ComplianceProbe("READLINK", nfs_opnum4.OP_READLINK, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_READLINK, null)), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("RENEW", nfs_opnum4.OP_RENEW, MustNot, c => Ops(Op(nfs_opnum4.OP_RENEW, w => w.WriteUInt64(c.ClientId))), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("SETCLIENTID", nfs_opnum4.OP_SETCLIENTID, MustNot, c => Ops(Op(nfs_opnum4.OP_SETCLIENTID, w =>
                 {
@@ -137,7 +161,6 @@ namespace Test.Shared.Compliance
                     w.WriteUInt32(4096U);
                 })), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("LAYOUTRETURN", nfs_opnum4.OP_LAYOUTRETURN, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_LAYOUTRETURN, w => { w.WriteBoolean(false); w.WriteUInt32(FilesLayout); w.WriteUInt32(1U); w.WriteUInt32(3U); })), nfsstat4.NFS4ERR_NOTSUPP),
-                new Nfs42ComplianceProbe("SECINFO_NO_NAME", nfs_opnum4.OP_SECINFO_NO_NAME, "RFC 7862 13 (RECOMMENDED; NFS4ERR_NOTSUPP when not implemented)", c => On(c.RootHandle, Op(nfs_opnum4.OP_SECINFO_NO_NAME, w => w.WriteUInt32(0U))), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("WANT_DELEGATION", nfs_opnum4.OP_WANT_DELEGATION, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_WANT_DELEGATION, w => { w.WriteUInt32(0x0100U); w.WriteUInt32((uint)open_claim_type4.CLAIM_FH); })), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("COPY_NOTIFY", nfs_opnum4.OP_COPY_NOTIFY, "RFC 7862 13, 15.3 (OPTIONAL, COPYer)", c => On(c.FileHandle, Op(nfs_opnum4.OP_COPY_NOTIFY, w => { Nfs42ComplianceXdr.AnonymousStateId(w); w.WriteUInt32((uint)netloc_type4.NL4_NAME); Nfs42ComplianceXdr.Text(w, "destination.example"); })), nfsstat4.NFS4ERR_NOTSUPP),
                 new Nfs42ComplianceProbe("LAYOUTERROR", nfs_opnum4.OP_LAYOUTERROR, Optional, c => On(c.FileHandle, Op(nfs_opnum4.OP_LAYOUTERROR, w => { w.WriteUInt64(0UL); w.WriteUInt64(1UL); Nfs42ComplianceXdr.BogusStateId(w); w.WriteUInt32(0U); })), nfsstat4.NFS4ERR_NOTSUPP),
@@ -184,6 +207,22 @@ namespace Test.Shared.Compliance
         private static IReadOnlyList<byte[]> Ops(params byte[][] operations)
         {
             return operations;
+        }
+
+        private static IReadOnlyList<byte[]> AfterReclaimComplete(byte[] handle, byte[] operation)
+        {
+            // RFC 8881 18.51.3: a client sends RECLAIM_COMPLETE before its first non-reclaim OPEN; until then, during the
+            // grace period, the server may refuse it with NFS4ERR_GRACE (RFC 8881 8.4.2.1).
+            return new[] { Op(nfs_opnum4.OP_RECLAIM_COMPLETE, w => w.WriteBoolean(false)), Encode(Nfs42ComplianceOps.PutFh(handle)), operation };
+        }
+
+        private static IReadOnlyList<byte[]> Link(byte[] source, byte[] targetDirectory, string name)
+        {
+            return Ops(
+                Encode(Nfs42ComplianceOps.PutFh(source)),
+                Encode(Nfs42ComplianceOps.SaveFh()),
+                Encode(Nfs42ComplianceOps.PutFh(targetDirectory)),
+                Op(nfs_opnum4.OP_LINK, w => Nfs42ComplianceXdr.Text(w, name)));
         }
 
         private static IReadOnlyList<byte[]> On(byte[] handle, byte[] operation)
