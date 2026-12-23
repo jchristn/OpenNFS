@@ -487,8 +487,8 @@ Conformance runs: `Compliance-NFSv3.Cthon04AgainstOpenNfs`, `Compliance-NFSv3.Ct
 | `LOOKUP` | 3 | procedure | REQ | RFC 1813 3.3.3 | yes | yes | 8/2/1 | 6/9 | `NfsV3FoundationSuites.DispatcherServesLookupAndReadProceduresFromServerSurface`, `NfsV3FoundationSuites.LookupAndReadHandlersMapNotDirNoEntAndIsDirStatuses` |
 | `ACCESS` | 4 | procedure | REQ | RFC 1813 3.3.4 | yes | yes | 5/2/1 | 3/5 | `NfsV3FoundationSuites.DispatcherServesMetadataProceduresFromServerSurface` |
 | `READLINK` | 5 | procedure | REQ | RFC 1813 3.3.5 | yes | yes | 6/2/1 | 4/8 | `NfsV3FoundationSuites.DispatcherServesReadLinkAndSymLinkProceduresFromServerSurface`, `NfsV3FoundationSuites.ReadLinkAndSymLinkHandlersMapInvalExistAndNotDirStatuses` |
-| `READ` | 6 | procedure | REQ | RFC 1813 3.3.6 | yes | yes | 7/2/1 | 5/8 | `NfsV3FoundationSuites.DispatcherServesLookupAndReadProceduresFromServerSurface`, `NfsV3FoundationSuites.LookupAndReadHandlersMapNotDirNoEntAndIsDirStatuses`, `InteropSuites.LinuxKernelClientMountsOpenNfsServer` |
-| `WRITE` | 7 | procedure | REQ | RFC 1813 3.3.7 | yes | yes | 9/2/1 | 5/11 | `NfsV3FoundationSuites.DispatcherServesWriteAndCommitProceduresFromServerSurface`, `NfsV3FoundationSuites.WriteAndCommitHandlersMapInvalidDirectoryAndStaleStatuses`, `ReplaySuites.V3DuplicateWriteIsIdempotentPositive` |
+| `READ` | 6 | procedure | REQ | RFC 1813 3.3.6 | yes | yes | 8/2/1 | 5/8 | `NfsV3FoundationSuites.DispatcherServesLookupAndReadProceduresFromServerSurface`, `NfsV3FoundationSuites.LookupAndReadHandlersMapNotDirNoEntAndIsDirStatuses`, `InteropSuites.LinuxKernelClientMountsOpenNfsServer` |
+| `WRITE` | 7 | procedure | REQ | RFC 1813 3.3.7 | yes | yes | 10/2/1 | 5/11 | `NfsV3FoundationSuites.DispatcherServesWriteAndCommitProceduresFromServerSurface`, `NfsV3FoundationSuites.WriteAndCommitHandlersMapInvalidDirectoryAndStaleStatuses`, `ReplaySuites.V3DuplicateWriteIsIdempotentPositive` |
 | `CREATE` | 8 | procedure | REQ | RFC 1813 3.3.8 | yes | yes | 11/2/1 | 8/13 | `NfsV3FoundationSuites.DispatcherServesCreateMkdirRemoveAndRmDirProceduresFromServerSurface`, `NfsV3FoundationSuites.CreateRemoveAndRmDirHandlersMapExistNotDirIsDirAndNotEmptyStatuses` |
 | `MKDIR` | 9 | procedure | REQ | RFC 1813 3.3.9 | yes | yes | 9/2/1 | 7/13 | `NfsV3FoundationSuites.DispatcherServesCreateMkdirRemoveAndRmDirProceduresFromServerSurface` |
 | `SYMLINK` | 10 | procedure | REQ | RFC 1813 3.3.10 | yes | yes | 9/2/1 | 6/13 | `NfsV3FoundationSuites.DispatcherServesReadLinkAndSymLinkProceduresFromServerSurface`, `NfsV3FoundationSuites.ReadLinkAndSymLinkHandlersMapInvalExistAndNotDirStatuses` |
@@ -502,7 +502,7 @@ Conformance runs: `Compliance-NFSv3.Cthon04AgainstOpenNfs`, `Compliance-NFSv3.Ct
 | `FSSTAT` | 18 | procedure | REQ | RFC 1813 3.3.18 | yes | yes | 5/2/1 | 3/5 | `NfsV3FoundationSuites.DispatcherServesMetadataProceduresFromServerSurface` |
 | `FSINFO` | 19 | procedure | REQ | RFC 1813 3.3.19 | yes | yes | 5/2/1 | 3/4 | `NfsV3FoundationSuites.DispatcherServesMetadataProceduresFromServerSurface` |
 | `PATHCONF` | 20 | procedure | REQ | RFC 1813 3.3.20 | yes | yes | 5/2/1 | 3/4 | `NfsV3FoundationSuites.DispatcherServesMetadataProceduresFromServerSurface` |
-| `COMMIT` | 21 | procedure | REQ | RFC 1813 3.3.21 | yes | yes | 5/2/1 | 3/5 | `NfsV3FoundationSuites.DispatcherServesWriteAndCommitProceduresFromServerSurface` |
+| `COMMIT` | 21 | procedure | REQ | RFC 1813 3.3.21 | yes | yes | 6/2/1 | 3/5 | `NfsV3FoundationSuites.DispatcherServesWriteAndCommitProceduresFromServerSurface` |
 
 <details><summary>Cases and errors per entry</summary>
 
@@ -536,12 +536,12 @@ Conformance runs: `Compliance-NFSv3.Cthon04AgainstOpenNfs`, `Compliance-NFSv3.Ct
   - XDR cases: `Compliance-NFSv3.ReadlinkArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_IO`, `NFS3ERR_INVAL` (tested), `NFS3ERR_ACCES`, `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_NOTSUPP`, `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
 - `NFSv3:READ`
-  - server cases: `Compliance-NFSv3.ReadReturnsDataCountAndEof`, `Compliance-NFSv3.ReadOfDirectoryIsInvalOrIsDir`, `Compliance-NFSv3.ReadOfUnreadableFileIsAcces`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
+  - server cases: `Compliance-NFSv3.ReadReturnsDataCountAndEof`, `Compliance-NFSv3.ReadOfDirectoryIsInvalOrIsDir`, `Compliance-NFSv3.ReadOfUnreadableFileIsAcces`, `Compliance-NFSv3.OwnerReadsAndWritesAfterChmodZero`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
   - client cases: `Compliance-NFSv3.ClientLookupReadLinkRead`, `Compliance-NFSv3.ClientAgainstLinuxKnfsd`
   - XDR cases: `Compliance-NFSv3.ReadArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_IO`, `NFS3ERR_NXIO`, `NFS3ERR_ACCES` (tested), `NFS3ERR_INVAL` (tested), `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
 - `NFSv3:WRITE`
-  - server cases: `Compliance-NFSv3.WriteReturnsCountCommittedAndVerifier`, `Compliance-NFSv3.WriteOnReadOnlyExportIsRofs`, `Compliance-NFSv3.WriteToDirectoryIsInvalOrIsDir`, `Compliance-NFSv3.WriteCountBeyondDataIsGarbageArgs`, `Compliance-NFSv3.CommitReturnsWriteVerifier`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
+  - server cases: `Compliance-NFSv3.OwnerReadsAndWritesAfterChmodZero`, `Compliance-NFSv3.WriteReturnsCountCommittedAndVerifier`, `Compliance-NFSv3.WriteOnReadOnlyExportIsRofs`, `Compliance-NFSv3.WriteToDirectoryIsInvalOrIsDir`, `Compliance-NFSv3.WriteCountBeyondDataIsGarbageArgs`, `Compliance-NFSv3.CommitReturnsWriteVerifier`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
   - client cases: `Compliance-NFSv3.ClientWriteCommit`, `Compliance-NFSv3.ClientAgainstLinuxKnfsd`
   - XDR cases: `Compliance-NFSv3.WriteArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_IO`, `NFS3ERR_ACCES`, `NFS3ERR_FBIG`, `NFS3ERR_DQUOT`, `NFS3ERR_NOSPC`, `NFS3ERR_ROFS` (tested), `NFS3ERR_INVAL` (tested), `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
@@ -611,7 +611,7 @@ Conformance runs: `Compliance-NFSv3.Cthon04AgainstOpenNfs`, `Compliance-NFSv3.Ct
   - XDR cases: `Compliance-NFSv3.PathconfArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
 - `NFSv3:COMMIT`
-  - server cases: `Compliance-NFSv3.CommitReturnsWriteVerifier`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
+  - server cases: `Compliance-NFSv3.OwnerReadsAndWritesAfterChmodZero`, `Compliance-NFSv3.CommitReturnsWriteVerifier`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
   - client cases: `Compliance-NFSv3.ClientWriteCommit`, `Compliance-NFSv3.ClientAgainstLinuxKnfsd`
   - XDR cases: `Compliance-NFSv3.CommitArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_IO`, `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
