@@ -15,8 +15,8 @@ namespace OpenNFS.Protocol.V42.Server.Operations
     /// standards-compliant "no hints accepted" response. The remaining operations target features the
     /// current server does not advertise (asynchronous copy and inter-server copy in the OFFLOAD and
     /// COPY_NOTIFY cases; pre-allocated WRITE_SAME without explicit host opt-in), so they surface
-    /// <c>NFS4ERR_NOTSUPP</c> rather than fabricating success — RFC 7862 §15.7 / §15.8 / §15.9 / §15.11
-    /// permit that response when the corresponding feature is not advertised.
+    /// <c>NFS4ERR_NOTSUPP</c> rather than fabricating success (RFC 7862 §15.7 / §15.8 / §15.9 / §15.11
+    /// permit that response when the corresponding feature is not advertised).
     /// </remarks>
     public sealed class Nfs42AdvisoryOperationsProcessor
     {

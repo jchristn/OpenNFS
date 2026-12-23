@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Native C# NFS server hosting surface (ONC RPC, MOUNT v3, NFSv3, NFSv4.x) with a built-in local file system backend, pluggable host capabilities including SETATTR attribute mutation, and an embeddable OpenNfsServerApplication suitable for in-process test servers. Alpha.</Description>
+    <Description>Embeddable NFS server for .NET: NFSv3, NFSv4.0, NFSv4.1 and NFSv4.2 with ONC RPC, MOUNT, NLM, NSM, RPCSEC_GSS Kerberos and RPC-with-TLS. Serves any storage through INfsFileSystem, shares open and lock state across instances through INfsStateStore, and ships a local-disk file system and durable filehandles. Native AOT compatible. Alpha.</Description>
     <IsPackable>true</IsPackable>
     <PackageId>OpenNFS.Server</PackageId>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Title>OpenNFS.Server</Title>
-    <PackageTags>nfs;nfsv3;nfsv4;server;onc-rpc;mount;storage;opentelemetry;telemetry</PackageTags>
-    <PackageReleaseNotes>v0.2.0: built-in observability. OpenNFS now emits OpenTelemetry-shaped metrics and traces through the base class library (Meter and ActivitySource named OpenNFS.Server and OpenNFS.Client) with no new package dependencies and near-zero cost when nothing listens: per-procedure RPC duration and status, per-stage timing, NFSv4 COMPOUND operation spans, backend (file system and capability) calls, connections, NFSv4 state gauges, client RPC calls, retries, connection pool, and mounted-session operations. Subscribe by name from any OpenTelemetry host. See TELEMETRY.md and CHANGELOG.md.</PackageReleaseNotes>
+    <PackageTags>nfs;nfsv3;nfsv4;nfsv41;nfsv42;nfs-server;server;onc-rpc;sunrpc;mount;nlm;rpcsec-gss;kerberos;rpc-with-tls;storage;aot;opentelemetry</PackageTags>
+    <PackageReleaseNotes>0.3.0: a complete NFSv4.1 server with NFSv4.2 on the same engine and a single-port mode; a storage seam for hosts that are not a local disk (caller context, opaque object identity, directory paging, files removed while open); shared open and lock state across instances (INfsStateStore); HMAC-authenticated, export-confined filehandles and a durable filehandle provider; RPCSEC_GSS (krb5, krb5i, krb5p) on every listener and RPC-with-TLS (RFC 9289); strict decoding and enforced transport and state limits; per-version compliance suites; native AOT. Breaking changes are listed first in https://github.com/jchristn/OpenNFS/blob/main/CHANGELOG.md.</PackageReleaseNotes>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>

@@ -444,7 +444,7 @@ namespace Test.Shared
                             Nfs42AdvisoryOperationsProcessor advisoryProcessor = new Nfs42AdvisoryOperationsProcessor();
 
                             // OP_ALLOCATE, OP_COPY, OP_COPY_NOTIFY, OP_DEALLOCATE, OP_IO_ADVISE, OP_OFFLOAD_CANCEL,
-                            // OP_OFFLOAD_STATUS, OP_READ_PLUS, OP_SEEK, OP_WRITE_SAME, OP_CLONE — every v4.2
+                            // OP_OFFLOAD_STATUS, OP_READ_PLUS, OP_SEEK, OP_WRITE_SAME, OP_CLONE: every v4.2
                             // op in scope (pNFS opnum slots are out of scope for this project).
 
                             ALLOCATE4res allocate = await sparseProcessor.ProcessAllocateAsync(

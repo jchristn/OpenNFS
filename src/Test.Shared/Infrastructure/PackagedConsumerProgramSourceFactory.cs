@@ -175,7 +175,7 @@ public static class Program
         // Anonymous-stateid READ is permitted by RFC 7530, but some Linux NFSv4.0 server
         // implementations (notably the kernel knfsd built into Debian 12) reject it for files
         // visible only via export pseudo-roots. Attempt the read for the trusted servers that
-        // accept it, but treat failure as soft — the create-through-open round trip below
+        // accept it, but treat failure as soft; the create-through-open round trip below
         // validates the same end-to-end surface using a real OPEN stateid that every conforming
         // server must accept.
         _ = await ReadWithRetryAsync(

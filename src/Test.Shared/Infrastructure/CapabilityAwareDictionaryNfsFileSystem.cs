@@ -693,7 +693,7 @@ namespace Test.Shared.Infrastructure
                 return string.Empty;
             }
 
-            // Canonicalize the separator so '\' and '/' compare equal — server-side path resolution
+            // Canonicalize the separator so '\' and '/' compare equal; server-side path resolution
             // on Linux can produce mixed-separator strings when an export's source path uses Windows
             // syntax, and we still need to match those paths against the dictionary entries.
             return sourcePath.TrimEnd('/', '\\').Replace('\\', '/');

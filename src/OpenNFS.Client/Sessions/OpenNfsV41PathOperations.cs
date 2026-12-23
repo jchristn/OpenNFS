@@ -17,7 +17,7 @@ namespace OpenNFS.Client.Sessions
     /// <para>
     /// Path resolution mirrors the v3 mounted-session contract: paths are session-scoped, every
     /// COMPOUND re-resolves from <c>PUTROOTFH</c>, and no client-side handle cache is implied. Callers
-    /// retain full COMPOUND fidelity — they can prepend or append additional ops to the produced array
+    /// retain full COMPOUND fidelity: they can prepend or append additional ops to the produced array
     /// when a single round-trip needs to do more than one logical operation.
     /// </para>
     /// </remarks>
