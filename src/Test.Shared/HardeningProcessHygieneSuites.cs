@@ -122,7 +122,6 @@ namespace Test.Shared
             string rootDirectory = CreateRoot("dispose");
             try
             {
-                int liveBefore = TestProcessRegistry.LiveCount;
                 SampleOpenNfsServerProcess server = await SampleOpenNfsServerProcess.StartWithArgumentsAsync(SampleArguments(rootDirectory), cancellationToken).ConfigureAwait(false);
                 int processId = server.ProcessId;
                 if (!TestProcessRegistry.IsRunning(processId))
@@ -130,11 +129,16 @@ namespace Test.Shared
                     throw new InvalidOperationException("The started sample server (PID " + processId + ") is not running.");
                 }
 
+                if (!TestProcessRegistry.IsRegistered(processId))
+                {
+                    throw new InvalidOperationException("The started sample server (PID " + processId + ") is not registered with the process registry.");
+                }
+
                 await server.DisposeAsync().ConfigureAwait(false);
                 await AssertGoneAsync(processId, cancellationToken).ConfigureAwait(false);
-                if (TestProcessRegistry.LiveCount != liveBefore)
+                if (TestProcessRegistry.IsRegistered(processId))
                 {
-                    throw new InvalidOperationException("Expected " + liveBefore + " registered live processes after disposal but found " + TestProcessRegistry.LiveCount + ".");
+                    throw new InvalidOperationException("The disposed sample server (PID " + processId + ") is still registered with the process registry.");
                 }
             }
             finally

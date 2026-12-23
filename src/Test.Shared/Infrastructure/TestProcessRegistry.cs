@@ -32,15 +32,15 @@ namespace Test.Shared.Infrastructure
             }
         }
 
-        /// <summary>Gets the number of registered processes that have not been unregistered.</summary>
-        internal static int LiveCount
+        /// <summary>
+        /// Reports whether a process with this id is registered and has not been unregistered. Cases run in parallel, so a
+        /// case checks the processes it started rather than counting every registered process.
+        /// </summary>
+        internal static bool IsRegistered(int processId)
         {
-            get
+            lock (_Gate)
             {
-                lock (_Gate)
-                {
-                    return _Live.Count;
-                }
+                return _Live.ContainsKey(processId);
             }
         }
 
