@@ -86,9 +86,17 @@ namespace Test.Shared.Infrastructure
         /// EXCHANGE_ID, CREATE_SESSION with CREATE_SESSION4_FLAG_CONN_BACK_CHAN and the callback program, and
         /// RECLAIM_COMPLETE. With <paramref name="waitForProbe"/>, waits for the server's CB_NULL on the backchannel.
         /// </summary>
-        internal async Task EstablishAsync(string ownerName, bool backchannel, bool waitForProbe, CancellationToken cancellationToken)
+        internal Task EstablishAsync(string ownerName, bool backchannel, bool waitForProbe, CancellationToken cancellationToken)
         {
-            byte[] verifier = Guid.NewGuid().ToByteArray().AsSpan(0, 8).ToArray();
+            return EstablishAsync(ownerName, Guid.NewGuid().ToByteArray().AsSpan(0, 8).ToArray(), backchannel, waitForProbe, true, cancellationToken);
+        }
+
+        /// <summary>
+        /// As <see cref="EstablishAsync(string, bool, bool, CancellationToken)"/> with a given verifier, so a client can
+        /// come back after a server restart as the same client, and RECLAIM_COMPLETE only when asked.
+        /// </summary>
+        internal async Task EstablishAsync(string ownerName, byte[] verifier, bool backchannel, bool waitForProbe, bool reclaimComplete, CancellationToken cancellationToken)
+        {
             COMPOUND4res exchanged = await SendAsync(new[] { Nfs41WireOps.ExchangeId(Encoding.UTF8.GetBytes(ownerName), verifier, 0U) }, cancellationToken).ConfigureAwait(false);
             Nfs41WireAssert.Status(exchanged, 0, nfsstat4.NFS4_OK, "EXCHANGE_ID");
             EXCHANGE_ID4resok exchange = exchanged.resarray![0].opexchange_id!.eir_resok4!;
@@ -112,8 +120,12 @@ namespace Test.Shared.Infrastructure
             Nfs41WireAssert.True(
                 !backchannel || (session.csr_flags & (uint)Nfs41Constants.CREATE_SESSION4_FLAG_CONN_BACK_CHAN) != 0U,
                 "CREATE_SESSION binds the connection to the backchannel (RFC 8881 18.36.4).");
-            COMPOUND4res reclaimed = await SendInSessionAsync(cancellationToken, Nfs41WireOps.ReclaimComplete(false)).ConfigureAwait(false);
-            Nfs41WireAssert.Compound(reclaimed, nfsstat4.NFS4_OK, "RECLAIM_COMPLETE");
+            if (reclaimComplete)
+            {
+                COMPOUND4res reclaimed = await SendInSessionAsync(cancellationToken, Nfs41WireOps.ReclaimComplete(false)).ConfigureAwait(false);
+                Nfs41WireAssert.Compound(reclaimed, nfsstat4.NFS4_OK, "RECLAIM_COMPLETE");
+            }
+
             if (backchannel && waitForProbe)
             {
                 await WaitForAsync(() => NullCount > probesBefore, TimeSpan.FromSeconds(10), "the server's CB_NULL probe of the backchannel", cancellationToken).ConfigureAwait(false);

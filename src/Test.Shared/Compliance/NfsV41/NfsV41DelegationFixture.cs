@@ -74,6 +74,15 @@ namespace Test.Shared.Compliance
             return client;
         }
 
+        /// <summary>A client with the owner and verifier given, which sends RECLAIM_COMPLETE only when asked.</summary>
+        internal async Task<Nfs41BackchannelTestClient> ClientAsync(string ownerName, byte[] verifier, bool reclaimComplete, CancellationToken cancellationToken)
+        {
+            Nfs41BackchannelTestClient client = await Nfs41BackchannelTestClient.ConnectAsync(Wire.Port, cancellationToken).ConfigureAwait(false);
+            _Clients.Add(client);
+            await client.EstablishAsync(ownerName, verifier, true, true, reclaimComplete, cancellationToken).ConfigureAwait(false);
+            return client;
+        }
+
         internal byte[] NextOwner()
         {
             return Encoding.ASCII.GetBytes("owner-" + Interlocked.Increment(ref _NextOwner));
