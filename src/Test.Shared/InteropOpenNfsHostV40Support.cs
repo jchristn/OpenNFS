@@ -389,7 +389,9 @@
                   || !docsLookupResult.IsSuccess
                   || !noteLookupResult.IsSuccess
                   || missingSecurityInfoResult.Status != OpenNfsV40Status.NoEnt
-                  || unsupportedAclReadResult.Status != OpenNfsV40Status.AttributeNotSupported
+                  || !unsupportedAclReadResult.IsSuccess
+                  || unsupportedAclReadResult.Entries.Count != 0
+                  || (unsupportedAclReadResult.SupportedAcls ?? OpenNfsV40AclSupport.None) != OpenNfsV40AclSupport.None
                   || unsupportedAclWriteResult.Status != OpenNfsV40Status.AttributeNotSupported
                   || !setClientIdResult.IsSuccess
                   || !confirmClientIdResult.IsSuccess
@@ -401,7 +403,7 @@
                   || directoryCommitResult.Status != OpenNfsV40Status.IsDirectory
                   || badStateCloseResult.Status != OpenNfsV40Status.BadStateId)
               {
-                  throw new InvalidOperationException("Expected negative NFSv4.0 peer validation against the OpenNFS host to preserve NOENT, SECINFO NOENT, ACL ATTRNOTSUPP, ISDIR, BAD_STATEID, and directory-commit behavior.");
+                  throw new InvalidOperationException("Expected negative NFSv4.0 peer validation against the OpenNFS host to preserve NOENT, SECINFO NOENT, an ACL GETATTR with no ACL entries or ACL types (unsupported attributes are omitted, RFC 7530 16.7.4), ACL SETATTR ATTRNOTSUPP, ISDIR, BAD_STATEID, and directory-commit behavior.");
               }
         }
     }
