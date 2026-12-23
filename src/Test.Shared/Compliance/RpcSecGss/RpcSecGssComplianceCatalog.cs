@@ -8,7 +8,7 @@ namespace Test.Shared.Compliance
     /// </summary>
     internal static class RpcSecGssComplianceCatalog
     {
-        private const string ListenerNote = " The server runs RPCSEC_GSS on the MOUNTv3 and NFSv3 listeners when a mechanism is registered (OpenNfsServerBuilder.UseRpcSecGssMechanism); without one, RPCSEC_GSS calls get AUTH_ERROR AUTH_TOOWEAK.";
+        private const string ListenerNote = " The server runs RPCSEC_GSS on every listener (one shared authenticator) when a mechanism is registered (OpenNfsServerBuilder.UseRpcSecGssMechanism); without one, RPCSEC_GSS calls get AUTH_ERROR AUTH_TOOWEAK. These cases run on the MOUNTv3 and NFSv3 listeners; HardeningGssSuites run creation, sequencing and protection on NLM, NSM and NFSv4.0, 4.1 and 4.2 as well.";
 
         private const string ClientNote = " OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call.";
 
@@ -31,7 +31,7 @@ namespace Test.Shared.Compliance
                 new ComplianceEntry(P, ComplianceEntryKind.Procedure, "RPCSEC_GSS_INIT", 1, Required, "RFC 2203 5.2.2, 5.2.3",
                     new[] { "AUTH_REJECTEDCRED", "AUTH_BADCRED" }, Yes, Yes,
                     existingCases: new[] { "SecuritySuites.RpcSecGssContextEstablishment", "SecuritySuites.InitArgumentsAndResultRoundTrip" },
-                    notes: "rpc_gss_init_res carries the handle, gss_major, gss_minor, seq_window 32 and the token; a GSS_S_COMPLETE reply is verified with the MIC of seq_window, others carry a NULL verifier, and a failed creation has NULL handle and token." + ListenerNote + ClientNote + " The client sends creation requests on NULLPROC with a NULL verifier and checks the seq_window MIC."),
+                    notes: "rpc_gss_init_res carries the handle, gss_major, gss_minor, the server-chosen seq_window (default 128, configurable through RpcSecGssServerOptions.SequenceWindowSize) and the token; a GSS_S_COMPLETE reply is verified with the MIC of seq_window, others carry a NULL verifier, and a failed creation has NULL handle and token." + ListenerNote + ClientNote + " The client sends creation requests on NULLPROC with a NULL verifier and checks the seq_window MIC."),
                 new ComplianceEntry(P, ComplianceEntryKind.Procedure, "RPCSEC_GSS_CONTINUE_INIT", 2, Required, "RFC 2203 5.2.2, 5.2.3.1.1",
                     new[] { "AUTH_BADCRED" }, Yes, Yes,
                     notes: "Continues a context the mechanism answered with GSS_S_CONTINUE_NEEDED; the handle does not change." + ClientNote),
@@ -41,7 +41,7 @@ namespace Test.Shared.Compliance
                 new ComplianceEntry(P, ComplianceEntryKind.Behavior, "SEQUENCE_WINDOW", null, Required, "RFC 2203 5.3.3.1",
                     null, Yes, No,
                     existingCases: new[] { "SecuritySuites.RpcSecGssSequenceWindow", "SecuritySuites.SequenceWindowAcceptsAndRejectsExpectedValues" },
-                    notes: "A window of 32 sequence numbers per context moves forward only after the header MIC verifies; replays and numbers below the window are discarded without a reply."),
+                    notes: "A window of seq_window sequence numbers per context (the value advertised in rpc_gss_init_res, default 128) moves forward only after the header MIC verifies; replays and numbers below the window are discarded without a reply."),
                 new ComplianceEntry(P, ComplianceEntryKind.Behavior, "INTEGRITY_SERVICE", null, Required, "RFC 2203 5.3.2.2",
                     null, Yes, Missing,
                     notes: "The server verifies rpc_gss_integ_data arguments and returns integrity-protected results. The client sends service none only (OpenNfsRpcGssService.Integrity is refused as unsupported)."),

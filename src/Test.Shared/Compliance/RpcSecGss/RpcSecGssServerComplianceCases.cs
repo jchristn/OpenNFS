@@ -22,7 +22,7 @@ namespace Test.Shared.Compliance
             return new List<TestCaseDescriptor>
             {
                 ComplianceCases.Server(p, "InitCompletesWithSeqWindowMicVerifier",
-                    "RPCSEC_GSS_INIT on NULLPROC returns MSG_ACCEPTED SUCCESS with rpc_gss_init_res (non-NULL handle, GSS_S_COMPLETE, seq_window 32, the mechanism token) and an RPCSEC_GSS verifier holding the MIC of seq_window, on MOUNT and NFSv3 (RFC 2203 5.2.2, 5.2.3.1)",
+                    "RPCSEC_GSS_INIT on NULLPROC returns MSG_ACCEPTED SUCCESS with rpc_gss_init_res (non-NULL handle, GSS_S_COMPLETE, a non-zero seq_window, the mechanism token) and an RPCSEC_GSS verifier holding the MIC of seq_window, on MOUNT and NFSv3 (RFC 2203 5.2.2, 5.2.3.1)",
                     new[] { "RPCSEC_GSS_INIT" }, InitAsync),
                 ComplianceCases.Server(p, "ContinueInitCompletesMultiRoundContext",
                     "An INIT answered with GSS_S_CONTINUE_NEEDED has a NULL verifier and a handle; CONTINUE_INIT with that handle completes it with the seq_window MIC and the same handle (RFC 2203 5.2.2, 5.2.3.1)",
@@ -101,7 +101,10 @@ namespace Test.Shared.Compliance
                 RpcComplianceWire.RequireReplyTo(reply, xid, "INIT");
                 TransportSuiteSupport.RequireAccepted(reply, accept_stat.SUCCESS, "INIT");
                 RpcSecGssInitResult result = RpcSecGssInitResultCodec.Read(reply.ProcedurePayload);
-                Require(!result.ContextHandle.IsEmpty && result.MajorStatus == RpcSecGssMajorStatus.Complete && result.MinorStatus == 0 && result.SequenceWindow == 32 && Encoding.ASCII.GetString(result.Token.Span) == "done",
+
+                // RFC 2203 Section 5.3.3.1: the server chooses seq_window ("based on the number of requests it expects to
+                // process simultaneously"); no size is fixed, so only a usable (non-zero) window is required.
+                Require(!result.ContextHandle.IsEmpty && result.MajorStatus == RpcSecGssMajorStatus.Complete && result.MinorStatus == 0 && result.SequenceWindow > 0 && Encoding.ASCII.GetString(result.Token.Span) == "done",
                     "rpc_gss_init_res was handle " + result.ContextHandle.Length + " bytes, gss_major " + result.MajorStatus + ", seq_window " + result.SequenceWindow);
                 RpcSecGssComplianceClient.RequireMicVerifier(reply, result.ContextHandle.Span, RpcSecGssComplianceClient.EncodeUInt32(result.SequenceWindow), "INIT");
             }, cancellationToken);
@@ -247,13 +250,23 @@ namespace Test.Shared.Compliance
         {
             return ForBothListenersAsync(async (wire, program, version, procedure, mechanism, name) =>
             {
-                byte[] handle = await RpcSecGssComplianceClient.EstablishAsync(wire, program, version, cancellationToken).ConfigureAwait(false);
-                await RequireDataAcceptedAsync(wire, program, version, handle, 100, cancellationToken).ConfigureAwait(false);
-                await RequireDataAcceptedAsync(wire, program, version, handle, 90, cancellationToken).ConfigureAwait(false);
-                await RequireDiscardedAsync(wire, program, version, handle, 100, "a replay of seq_num 100", cancellationToken).ConfigureAwait(false);
-                await RequireDiscardedAsync(wire, program, version, handle, 90, "a replay of seq_num 90", cancellationToken).ConfigureAwait(false);
-                await RequireDiscardedAsync(wire, program, version, handle, 60, "seq_num 60, below the 32-wide window ending at 100", cancellationToken).ConfigureAwait(false);
-                await RequireDataAcceptedAsync(wire, program, version, handle, 69, cancellationToken).ConfigureAwait(false);
+                // RFC 2203 Section 5.3.3.1: the window is the seq_window the server advertised in rpc_gss_init_res
+                // (Section 5.2.3.1), starting with the highest sequence number seen.
+                RpcSecGssInitResult context = await RpcSecGssComplianceClient.EstablishContextAsync(wire, program, version, cancellationToken).ConfigureAwait(false);
+                byte[] handle = context.ContextHandle.ToArray();
+                uint window = context.SequenceWindow;
+                uint highest = window + 100U;
+                uint inside = highest - (window / 2U);
+                uint below = highest - window;
+                await RequireDataAcceptedAsync(wire, program, version, handle, highest, cancellationToken).ConfigureAwait(false);
+                await RequireDataAcceptedAsync(wire, program, version, handle, inside, cancellationToken).ConfigureAwait(false);
+                await RequireDiscardedAsync(wire, program, version, handle, highest, "a replay of seq_num " + highest, cancellationToken).ConfigureAwait(false);
+                await RequireDiscardedAsync(wire, program, version, handle, inside, "a replay of seq_num " + inside, cancellationToken).ConfigureAwait(false);
+                await RequireDiscardedAsync(wire, program, version, handle, below, "seq_num " + below + ", below the " + window + "-wide window ending at " + highest, cancellationToken).ConfigureAwait(false);
+                if (below + 1U != inside)
+                {
+                    await RequireDataAcceptedAsync(wire, program, version, handle, below + 1U, cancellationToken).ConfigureAwait(false);
+                }
             }, cancellationToken);
         }
 

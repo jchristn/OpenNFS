@@ -141,6 +141,16 @@ namespace Test.Shared.Compliance
         /// </summary>
         internal static async Task<byte[]> EstablishAsync(RpcComplianceWire wire, uint program, uint version, CancellationToken cancellationToken)
         {
+            RpcSecGssInitResult result = await EstablishContextAsync(wire, program, version, cancellationToken).ConfigureAwait(false);
+            return result.ContextHandle.ToArray();
+        }
+
+        /// <summary>
+        /// Establishes a context in one round with token <c>single</c> and returns the whole rpc_gss_init_res, so a case
+        /// can use the seq_window the server advertised (RFC 2203 Section 5.2.3.1; the server chooses it, Section 5.3.3.1).
+        /// </summary>
+        internal static async Task<RpcSecGssInitResult> EstablishContextAsync(RpcComplianceWire wire, uint program, uint version, CancellationToken cancellationToken)
+        {
             uint xid = NextXid();
             RpcMessageEnvelope reply = await wire.CallAsync(CreateInitCall(xid, program, version, RpcSecGssProcedure.Init, ReadOnlyMemory<byte>.Empty, "single"), cancellationToken).ConfigureAwait(false);
             RpcComplianceWire.RequireReplyTo(reply, xid, "INIT");
@@ -151,7 +161,7 @@ namespace Test.Shared.Compliance
                 throw new InvalidOperationException("INIT did not complete: gss_major " + result.MajorStatus + ".");
             }
 
-            return result.ContextHandle.ToArray();
+            return result;
         }
 
         internal static Task SendAsync(RpcComplianceWire wire, RpcMessageEnvelope call, CancellationToken cancellationToken)
