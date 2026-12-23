@@ -60,17 +60,16 @@ cthon04 at `86a4501a6e1e415844dc632894a85a5253cc1505` (`scripts/interop/connecta
 
 | Version | Case | Ran | Passed | Failed (all expected) | List |
 | --- | --- | --- | --- | --- | --- |
-| vers=3 | `Compliance-NFSv3.Cthon04AgainstOpenNfs` | 30 | 28 | 2 | `cthon04-nfsv3-expected-failures.txt` |
-| vers=4.0 | `Compliance-NFSv4-0.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv40-expected-failures.txt` |
-| vers=4.1 | `Compliance-NFSv4-1.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv41-expected-failures.txt` |
-| vers=4.2 | `Compliance-NFSv4-2.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv42-expected-failures.txt` |
+| vers=3 | `Compliance-NFSv3.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv3-expected-failures.txt` |
+| vers=4.0 | `Compliance-NFSv4-0.Cthon04AgainstOpenNfs` | 30 | 30 | 0 | `cthon04-nfsv40-expected-failures.txt` |
+| vers=4.1 | `Compliance-NFSv4-1.Cthon04AgainstOpenNfs` | 30 | 30 | 0 | `cthon04-nfsv41-expected-failures.txt` |
+| vers=4.2 | `Compliance-NFSv4-2.Cthon04AgainstOpenNfs` | 30 | 30 | 0 | `cthon04-nfsv42-expected-failures.txt` |
 | knfsd vers=3 (self-check) | `Compliance-NFSv3.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv3-expected-failures.txt` |
 | knfsd vers=4.1 (self-check) | `Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv41-expected-failures.txt` |
 
 | Failures | Versions | Reason |
 | --- | --- | --- |
-| `basic/test6` | 3 | READDIR returns no `.` and `..` entries (allowed by RFC 1813 3.2). |
-| `special/op_chmod` | 3, 4.0, 4.1, 4.2 | The unprivileged server process cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server). |
+| `basic/test6` | 3 | test6 requires `readdir` to return `.` and `..`; the Linux NFSv3 client passes READDIR entries through without adding them, and OpenNFS does not return them. RFC 1813 3.2 items 2 and 3: clients that need `.` "should implement it for themselves and not depend upon the server", and the server handles `..` "even if those directories do not contain UNIX-style `.` or `..` entries". |
 
 ### NetApp nfstest
 
@@ -100,7 +99,7 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 
 | Suite | Case | Result |
 | --- | --- | --- |
-| `nfs4.0/testserver.py --minorversion=0 all` | `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs` | 689 tests: 496 passed, 8 failed (all listed with their RFC 7530 citation), 185 not run. Not run: 86 tests outside the `all` flag (delegation, fs_locations, reboot, spoof and others), `COMP6` (excluded), about 72 that depend on `LOOKBLK` or `LOOKCHAR` (no devices on an unprivileged host), the `GSS` tests (no Kerberos), the `ACL` tests that need `ACL0` (no ACL host), and the two `ganesha`-flagged tests. |
+| `nfs4.0/testserver.py --minorversion=0 all` | `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs` | 689 tests: 496 passed, 8 failed (all listed with their RFC 7530 citation), 185 not run. Not run: 86 tests whose flags leave them out of `all` (delegation 32, fslocations 13, reboot 9, lock 6, read 4, spoof 3, write 3, setattr 3, secinfo 2, rename 2, lookupp 2, one each in compound, setclientidconfirm, open, remove, lookup, link, putfh); 72 block and character device variants (`CR3`, `CR4` and the `b`/`c` variants of tests whose file, directory, link, FIFO and socket variants run) that depend on `LOOKBLK` or `LOOKCHAR`, which fail because an unprivileged host cannot mknod devices; 14 more `b`/`c` device variants skipped at run time; `GSS1` to `GSS8` (no Kerberos); `ACL5` and `ACL10` (the host has no ACLs); `LOCK13a` and `LKU6c` (ganesha-only); `COMP6` (excluded). |
 | `nfs4.1/testserver.py --minorversion=1 all` | `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs` | Same run and list as the NFSv4.1 section above (`nfs41-expected-failures.txt`). |
 | `nfs4.1/testserver.py --minorversion=2 all` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` and `HardeningV42Suites.PynfsMinorVersion2` | 266 tests: 162 passed, 36 failed (all listed in `nfs42-expected-failures.txt` with their RFC citation: no delegations, block and character devices, `CSESS29`, the RFC 8276 `XATT` tests, and `ALLOC1` to `ALLOC3` because ALLOCATE is OPTIONAL and the host has no sparse-file capability), 68 not run. Minor version 2 runs on the NFSv4.1 engine. |
 

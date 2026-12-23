@@ -6,4 +6,3 @@
 # Compared by the Touchstone case Compliance-NFSv3.Cthon04AgainstOpenNfs.
 
 basic/test6       # READDIR returns no "." and ".." entries; RFC 1813 3.2 lets a server's directories lack them, cthon04 expects them
-special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server)

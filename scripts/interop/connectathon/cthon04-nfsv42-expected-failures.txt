@@ -5,4 +5,3 @@
 # missing feature. A failure not listed here fails the run, and so does a listed test that passes (remove its entry).
 # Compared by the Touchstone case Compliance-NFSv4-2.Cthon04AgainstOpenNfs.
 
-special/op_chmod  # the OpenNFS process runs unprivileged; LocalNfsFileSystem cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server)

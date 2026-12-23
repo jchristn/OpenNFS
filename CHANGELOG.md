@@ -35,6 +35,7 @@
 - ONC RPC: a credential flavor the server does not know is `MSG_DENIED` `AUTH_ERROR` `AUTH_REJECTEDCRED` on every listener (RFC 5531 9); RPCSEC_GSS `CONTINUE_INIT`, `DATA` and `DESTROY` with an empty handle are `AUTH_BADCRED` (RFC 2203 5.2.2, 5.3.3.3).
 - `OpenNFS.Client` NFSv4.1 callback channel: an undefined callback operation gets a `CB_ILLEGAL` result with `NFS4ERR_OP_ILLEGAL` instead of `GARBAGE_ARGS` (RFC 8881 20.13, 15.2).
 - `IntrinsicHandleProvider`: a handle of a length or prefix it never issues is malformed, so `PUTFH` gives `NFS4ERR_BADHANDLE` rather than `NFS4ERR_STALE` (RFC 7530 4.2.3, RFC 8881 15.1.2.1).
+- `LocalNfsFileSystem` owner override (RFC 1813 4.4): the owner the server reports (AUTH_SYS uid 0) keeps reading and writing a file after its mode is changed to forbid it, as a local process with the file open does; the mode is put back through the opened descriptor. Connectathon `special/op_chmod` now passes at every version.
 - NFSv3: the `NFS3ERR_ROFS` check reads the export's read-only flag from the export provider without the source path checks of `GetExportsAsync`.
 
 ### Added: transport limits (hardening)
