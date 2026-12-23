@@ -34,7 +34,8 @@ namespace Test.Shared.Compliance
                 ComplianceCases.Server(Protocol, "RmDirDotIsInvalAndDotDotIsExist", "RFC 1813 3.3.13: RMDIR of '.' is NFS3ERR_INVAL and of '..' is NFS3ERR_EXIST", new[] { "RMDIR" }, RmDirDotAsync, new[] { "RMDIR:NFS3ERR_INVAL", "RMDIR:NFS3ERR_EXIST" }),
                 ComplianceCases.Server(Protocol, "RmDirOnReadOnlyExportIsRofs", "RFC 1813 3.3.13: RMDIR on a read-only export is NFS3ERR_ROFS", new[] { "RMDIR" }, RmDirReadOnlyAsync, new[] { "RMDIR:NFS3ERR_ROFS" }),
                 ComplianceCases.Server(Protocol, "RenameMovesEntryWithBothWcc", "RFC 1813 3.3.14: RENAME moves the object, keeps its fileid, replaces a compatible target and returns fromdir_wcc and todir_wcc", new[] { "RENAME" }, RenameAsync),
-                ComplianceCases.Server(Protocol, "RenameKeepsFileId", "RFC 1813 2.5 and 3.3.14: fileid identifies the file, so RENAME keeps it", new[] { "RENAME" }, RenameKeepsFileIdAsync, skipReason: "Known violation: fileid is derived from the path in Nfs3MetadataResolver.CreateFileId, so RENAME changes it; the fix belongs to Nfs3MetadataResolver.cs, outside this slice."),
+                ComplianceCases.Server(Protocol, "RenameKeepsFileId", "RFC 1813 2.5 and 3.3.14: fileid identifies the file, so RENAME keeps it", new[] { "RENAME" }, RenameKeepsFileIdAsync),
+                ComplianceCases.Server(Protocol, "RenameAcrossDirectoriesKeepsFileId", "RFC 1813 2.5, 3.3.14 and 3.3.17: a file and a directory moved to another directory keep their fileids in GETATTR, LOOKUP and READDIRPLUS", new[] { "RENAME" }, RenameAcrossDirectoriesKeepsFileIdAsync),
                 ComplianceCases.Server(Protocol, "RenameMissingSourceIsNoEnt", "RFC 1813 3.3.14: RENAME of a missing source is NFS3ERR_NOENT", new[] { "RENAME" }, RenameNoEntAsync, new[] { "RENAME:NFS3ERR_NOENT" }),
                 ComplianceCases.Server(Protocol, "RenameAcrossExportsIsXdev", "RFC 1813 3.3.14: RENAME between two exported file systems is NFS3ERR_XDEV", new[] { "RENAME" }, RenameXdevAsync, new[] { "RENAME:NFS3ERR_XDEV" }),
                 ComplianceCases.Server(Protocol, "RenameIntoOwnSubdirectoryIsInval", "RFC 1813 3.3.14: RENAME of a directory into its own subtree is NFS3ERR_INVAL", new[] { "RENAME" }, RenameIntoSelfAsync, new[] { "RENAME:NFS3ERR_INVAL" }),
@@ -239,6 +240,57 @@ namespace Test.Shared.Compliance
                     V3Expect.Status(result.status, nfsstat3.NFS3_OK, "RENAME");
                     LOOKUP3res moved = await V3Nfs.LookupAsync(nfs, root, "kept", ct).ConfigureAwait(false);
                     V3Expect.True(moved.resok!.obj_attributes!.attributes!.fileid!.Value!.Value == before.resok!.obj_attributes!.fileid!.Value!.Value, "RENAME must keep the fileid.");
+                },
+                cancellationToken);
+        }
+
+        private static Task RenameAcrossDirectoriesKeepsFileIdAsync(CancellationToken cancellationToken)
+        {
+            return V3Scenario.RunAsync(
+                async (server, nfs, root, ct) =>
+                {
+                    byte[] source = await V3Nfs.MakeDirectoryAsync(nfs, root, "src", ct).ConfigureAwait(false);
+                    byte[] destination = await V3Nfs.MakeDirectoryAsync(nfs, root, "dst", ct).ConfigureAwait(false);
+                    byte[] file = await V3Nfs.CreateFileAsync(nfs, source, "file", ct).ConfigureAwait(false);
+                    byte[] directory = await V3Nfs.MakeDirectoryAsync(nfs, source, "dir", ct).ConfigureAwait(false);
+                    ulong fileId = (await V3Nfs.GetAttrAsync(nfs, file, ct).ConfigureAwait(false)).resok!.obj_attributes!.fileid!.Value!.Value;
+                    ulong directoryId = (await V3Nfs.GetAttrAsync(nfs, directory, ct).ConfigureAwait(false)).resok!.obj_attributes!.fileid!.Value!.Value;
+                    V3Expect.True(fileId != directoryId, "Two objects must not share a fileid.");
+
+                    RENAME3res moveFile = await V3Nfs.RenameAsync(nfs, source, "file", destination, "moved-file", ct).ConfigureAwait(false);
+                    V3Expect.Status(moveFile.status, nfsstat3.NFS3_OK, "RENAME of a file to another directory");
+                    RENAME3res moveDirectory = await V3Nfs.RenameAsync(nfs, source, "dir", destination, "moved-dir", ct).ConfigureAwait(false);
+                    V3Expect.Status(moveDirectory.status, nfsstat3.NFS3_OK, "RENAME of a directory to another directory");
+
+                    foreach ((string name, ulong expected) in new[] { ("moved-file", fileId), ("moved-dir", directoryId) })
+                    {
+                        LOOKUP3res lookup = await V3Nfs.LookupAsync(nfs, destination, name, ct).ConfigureAwait(false);
+                        V3Expect.Status(lookup.status, nfsstat3.NFS3_OK, "LOOKUP of " + name);
+                        ulong looked = lookup.resok!.obj_attributes!.attributes!.fileid!.Value!.Value;
+                        V3Expect.True(looked == expected, "LOOKUP of " + name + " after RENAME must report the original fileid " + expected + ", got " + looked + ".");
+                        GETATTR3res byHandle = await V3Nfs.GetAttrAsync(nfs, lookup.resok.@object!.data!, ct).ConfigureAwait(false);
+                        V3Expect.True(byHandle.resok!.obj_attributes!.fileid!.Value!.Value == expected, "GETATTR of " + name + " after RENAME must report the original fileid.");
+                    }
+
+                    READDIRPLUS3res listing = await V3Nfs.ReadDirPlusAsync(nfs, destination, 0, new byte[8], 4096, 32768, ct).ConfigureAwait(false);
+                    V3Expect.Status(listing.status, nfsstat3.NFS3_OK, "READDIRPLUS of the destination directory");
+                    int seen = 0;
+                    for (entryplus3list? list = listing.resok!.reply!.entries; list?.Value is not null; list = list.Value.nextentry)
+                    {
+                        entryplus3 entry = list.Value;
+                        string name = entry.name!.Value!;
+                        ulong expected = name == "moved-file" ? fileId : name == "moved-dir" ? directoryId : 0UL;
+                        if (expected == 0UL)
+                        {
+                            continue;
+                        }
+
+                        seen++;
+                        V3Expect.True(entry.fileid!.Value!.Value == expected, "READDIRPLUS entry " + name + " must carry the original fileid.");
+                        V3Expect.True(entry.name_attributes?.attributes is null || entry.name_attributes.attributes.fileid!.Value!.Value == expected, "READDIRPLUS name_attributes of " + name + " must carry the original fileid.");
+                    }
+
+                    V3Expect.True(seen == 2, "READDIRPLUS of the destination must list both moved entries, saw " + seen + ".");
                 },
                 cancellationToken);
         }

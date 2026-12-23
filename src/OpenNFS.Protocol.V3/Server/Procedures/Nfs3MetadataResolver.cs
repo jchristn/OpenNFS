@@ -215,7 +215,10 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
         {
             ArgumentNullException.ThrowIfNull(target);
 
-            // The host's own number when it reports one (NfsPathInfo.FileId), so the fileid stays the same across renames.
+            // RFC 1813 2.5 (fileid3) and 3.3.14: the fileid names the file, so RENAME must not change it. The host's own number
+            // when it reports one (NfsPathInfo.FileId), else a hash of the host's stable identity (or of the source path when
+            // the host has none). The fallback key is the one the NFSv4.0 and NFSv4.1 attribute encoders use, so one object
+            // reports one fileid over every version.
             return new fileid3
             {
                 Value = CreateUInt64(pathInfo?.FileId ?? ComputeDeterministicIdentifier(GetFileIdentitySeed(target))),
@@ -349,16 +352,11 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
 
         private static string GetFileIdentitySeed(NfsFileHandleTarget target)
         {
-            if (target.StableIdentity is null)
-            {
-                return target.ExportPath + "|" + target.SourcePath;
-            }
-
-            return target.ExportPath
-                + "|"
-                + target.StableIdentity.Scheme
-                + "|"
-                + target.StableIdentity.Value;
+            // Same key as Nfs40AttributeSupport.CreateFileId and Nfs41AttributeEncoder.CreateFileId. The export path is not part
+            // of it: fileids are unique within an fsid, and the fsid already comes from the export.
+            return target.StableIdentity is null
+                ? target.SourcePath
+                : target.StableIdentity.Scheme + ":" + target.StableIdentity.Value;
         }
 
         private static uint GetModeValue(NfsPathKind pathKind)

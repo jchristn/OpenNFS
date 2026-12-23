@@ -1,15 +1,18 @@
 namespace Test.Shared
 {
     using System;
+    using System.Buffers.Binary;
     using System.Collections.Generic;
     using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Client.Compound;
     using OpenNFS.Protocol.V3.Hosting;
     using OpenNFS.Protocol.V40.Generated;
     using OpenNFS.Protocol.V40.Hosting;
+    using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
     using Test.Shared.Infrastructure;
     using Touchstone.Core;
@@ -43,6 +46,12 @@ namespace Test.Shared
                     displayName: "NFSv3: filehandles stay valid across renames, '.' and '..' come from the host, and moving a directory beneath itself is NFS3ERR_INVAL",
                     tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
                     executeAsync: ExecuteV3RenameAsync),
+                new TestCaseDescriptor(
+                    suiteId: SuiteId,
+                    caseId: "FileIdSurvivesRenameAndMatchesAcrossVersions",
+                    displayName: "NFSv3 and NFSv4.0 on a host without NfsPathInfo.FileId: a file keeps its fileid across renames of itself and its parent, and both versions report the same fileid",
+                    tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
+                    executeAsync: ExecuteFileIdAcrossVersionsAsync),
             };
         }
 
@@ -211,6 +220,76 @@ namespace Test.Shared
             OpenNfsV3RenameResult ontoSelf = await client.Directories.RenameV3Async(directoryHandle, "y", directoryHandle, "y", cancellationToken).ConfigureAwait(false);
             Require(other.IsSuccess && ontoSelf.IsSuccess, "Expected renaming an entry onto itself to succeed as a no-op, got " + ontoSelf.Status + ".");
             RequireNoPathParsing(fileSystem);
+        }
+
+        private static async Task ExecuteFileIdAcrossVersionsAsync(CancellationToken cancellationToken)
+        {
+            // RFC 1813 2.5 and RFC 7530 5.8.2.21: the fileid identifies the object, so RENAME keeps it. The reference host
+            // reports no NfsPathInfo.FileId, so this checks the server's fallback from the stable identity.
+            OpaqueIdentityReferenceFileSystem fileSystem = new OpaqueIdentityReferenceFileSystem();
+            OpenNfsServer server = CreateServer(fileSystem, OpaqueIdentityReferenceFileSystem.RootId);
+            int mountPort = ReservePort();
+            int nfsPort = ReservePort();
+            int nfs40Port = ReservePort();
+            await using OpenNfsTcpServerHost host = OpenNfsTcpServerHost.Start(server, "0.0.0.0", mountPort, nfsPort, nlmPort: 0, nsmPort: 0);
+            await using OpenNfsTcpNfs40ServerHost host40 = OpenNfsTcpNfs40ServerHost.Start(server, "0.0.0.0", nfs40Port);
+            await using OpenNfsClient client = CreateClient(nfsPort, mountPort, 0U, 0U);
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await using OpenNfsClient client40 = CreateClient(nfs40Port, 0, 0U, 0U);
+            await client40.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            OpenNfsMountV3Result mount = await client.Exports.MountV3Async("/", cancellationToken).ConfigureAwait(false);
+            Require(mount.IsSuccess, "MOUNT failed: " + mount.Status);
+            byte[] rootHandle = mount.RootFileHandle.ToArray();
+            OpenNfsV3CreatePathResult directory = await client.Directories.CreateDirectoryV3Async(rootHandle, "p", cancellationToken).ConfigureAwait(false);
+            Require(directory.IsSuccess, "MKDIR failed: " + directory.Status);
+            byte[] directoryHandle = directory.ObjectFileHandle.ToArray();
+            OpenNfsV3CreatePathResult file = await client.Directories.CreateFileV3Async(directoryHandle, "f", true, cancellationToken).ConfigureAwait(false);
+            Require(file.IsSuccess, "CREATE failed: " + file.Status);
+            byte[] fileHandle = file.ObjectFileHandle.ToArray();
+            ulong before = await ReadFileIdV3Async(client, fileHandle, cancellationToken).ConfigureAwait(false);
+
+            OpenNfsV3RenameResult renameFile = await client.Directories.RenameV3Async(directoryHandle, "f", directoryHandle, "g", cancellationToken).ConfigureAwait(false);
+            Require(renameFile.IsSuccess, "RENAME f -> g failed: " + renameFile.Status);
+            OpenNfsV3RenameResult renameDirectory = await client.Directories.RenameV3Async(rootHandle, "p", rootHandle, "q", cancellationToken).ConfigureAwait(false);
+            Require(renameDirectory.IsSuccess, "RENAME p -> q failed: " + renameDirectory.Status);
+
+            ulong afterByHandle = await ReadFileIdV3Async(client, fileHandle, cancellationToken).ConfigureAwait(false);
+            Require(afterByHandle == before, "Expected NFSv3 GETATTR through the old filehandle to keep fileid " + before + " after the renames, got " + afterByHandle + ".");
+            OpenNfsV3LookupResult lookupQ = await client.Directories.LookupV3Async(rootHandle, "q", cancellationToken).ConfigureAwait(false);
+            OpenNfsV3LookupResult lookupG = await client.Directories.LookupV3Async(lookupQ.ObjectFileHandle.ToArray(), "g", cancellationToken).ConfigureAwait(false);
+            Require(lookupQ.IsSuccess && lookupG.IsSuccess, "LOOKUP under the new names failed: " + lookupQ.Status + ", " + lookupG.Status);
+            ulong afterByName = await ReadFileIdV3Async(client, lookupG.ObjectFileHandle.ToArray(), cancellationToken).ConfigureAwait(false);
+            Require(afterByName == before, "Expected NFSv3 GETATTR through the new name to keep fileid " + before + ", got " + afterByName + ".");
+
+            byte[] root40 = (await client40.Directories.GetRootV40Async(cancellationToken).ConfigureAwait(false)).ObjectFileHandle.ToArray();
+            OpenNfsV40LookupResult lookupQ40 = await client40.Directories.LookupV40Async(root40, "q", cancellationToken).ConfigureAwait(false);
+            Require(lookupQ40.IsSuccess, "NFSv4.0 LOOKUP q failed: " + lookupQ40.Status);
+            OpenNfsV40LookupResult lookupG40 = await client40.Directories.LookupV40Async(lookupQ40.ObjectFileHandle.ToArray(), "g", cancellationToken).ConfigureAwait(false);
+            Require(lookupG40.IsSuccess, "NFSv4.0 LOOKUP g failed: " + lookupG40.Status);
+            ulong v40 = await ReadFileIdV40Async(client40, lookupG40.ObjectFileHandle.ToArray(), cancellationToken).ConfigureAwait(false);
+            Require(v40 == before, "Expected NFSv4.0 GETATTR fileid to equal the NFSv3 fileid " + before + ", got " + v40 + ".");
+            RequireNoPathParsing(fileSystem);
+        }
+
+        private static async Task<ulong> ReadFileIdV3Async(OpenNfsClient client, byte[] handle, CancellationToken cancellationToken)
+        {
+            OpenNfsV3GetAttributesResult result = await client.Files.GetAttributesV3Async(handle, cancellationToken).ConfigureAwait(false);
+            Require(result.IsSuccess && result.Attributes is not null, "NFSv3 GETATTR failed: " + result.Status);
+            return result.Attributes!.FileId;
+        }
+
+        private static async Task<ulong> ReadFileIdV40Async(OpenNfsClient client, byte[] handle, CancellationToken cancellationToken)
+        {
+            const int AttributeWordBits = 32;
+            int attribute = (int)Nfs40Constants.FATTR4_FILEID;
+            uint[] mask = new uint[(attribute / AttributeWordBits) + 1];
+            mask[attribute / AttributeWordBits] = 1U << (attribute % AttributeWordBits);
+            XdrWriter writer = new XdrWriter();
+            new GETATTR4args { attr_request = new bitmap4 { Value = mask } }.WriteTo(writer);
+            COMPOUND4res result = await ExecuteRawAsync(client, new[] { PutFh(handle), new OpenNfsCompoundOperation((uint)nfs_opnum4.OP_GETATTR, writer.ToArray()) }, cancellationToken).ConfigureAwait(false);
+            RequireStatus(result.status, nfsstat4.NFS4_OK, "NFSv4.0 GETATTR fileid");
+            return BinaryPrimitives.ReadUInt64BigEndian(result.resarray![1].opgetattr!.resok4!.obj_attributes!.attr_vals!.Value!);
         }
     }
 }
