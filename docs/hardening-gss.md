@@ -88,4 +88,5 @@ Docker cannot run privileged Linux containers.
   from NFSv4.1 or by trying them.
 - The NFSv3 duplicate request cache keys on the credential and verifier, and a retransmitted RPCSEC_GSS request carries
   a new sequence number, so a retransmission runs again instead of being answered from the cache.
-- The OpenNFS client library does not speak RPCSEC_GSS.
+- The OpenNFS client speaks RPCSEC_GSS with Kerberos V5 at service `none` only (`WithRpcSecGssKerberos`, net10.0): no
+  `krb5i` or `krb5p`, one context per call. See [known-limitations.md](known-limitations.md).

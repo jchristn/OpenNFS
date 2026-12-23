@@ -32,7 +32,7 @@ Instrumentation is best-effort: every recording helper swallows listener failure
 | Meter | `OpenNFS.Client` | Client transport pipeline, TCP/UDP executors, connection pool, mounted sessions, NFSv4.1 callback channel |
 | ActivitySource | `OpenNFS.Client` | Same as above |
 
-Every name (sources, instruments, attribute keys, and bounded label values) is a constant on the public static class `OpenNFS.Telemetry.OpenNfsTelemetryNames`, which ships in both packages. The names are public contract: dashboards and alerts depend on them, and a rename is a breaking change. Meters and activity sources carry the package version (for example `0.2.0`).
+Every name (sources, instruments, attribute keys, and bounded label values) is a constant on the public static class `OpenNFS.Telemetry.OpenNfsTelemetryNames`, which ships in both packages. The names are public contract: dashboards and alerts depend on them, and a rename is a breaking change. Meters and activity sources carry the package version (for example `0.3.0`).
 
 ## Subscribing from a host
 

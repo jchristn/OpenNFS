@@ -21,8 +21,8 @@ header. The RPC header itself (rpcvers, credential and verifier lengths, record 
 | RPCSEC_GSS_INIT arguments that are not one token | `GARBAGE_ARGS` | RFC 2203 Section 5.2.2 |
 
 An NFSv3 file handle longer than `NFS3_FHSIZE` (64) is not a valid encoding of `nfs_fh3` (an `opaque<64>`), so it is
-`GARBAGE_ARGS`, as on the Linux server. A handle within 64 bytes that the server never issued is `NFS3ERR_BADHANDLE` or
-`NFS3ERR_STALE`.
+`GARBAGE_ARGS`, as on the Linux server. An empty NFSv3 handle is `NFS3ERR_BADHANDLE`; any other handle within 64 bytes
+that the server never issued is `NFS3ERR_STALE`.
 
 ## Arguments that decode but name nothing
 
@@ -30,13 +30,14 @@ A decoded argument must still never reach a host API that throws on it. These ar
 
 | Argument | Reply | Reference |
 | --- | --- | --- |
-| An intrinsic file handle (the default `IntrinsicHandleProvider`) with an empty or relative export path, an empty source path, or half a stable identity | `NFS3ERR_STALE` / `NFS4ERR_STALE` | RFC 1813 Section 2.6, RFC 8881 Section 15.1.2.1 |
+| An NFSv4.0 or NFSv4.1 handle of a length or prefix the provider never writes (`IsMalformed`) | `NFS4ERR_BADHANDLE` | RFC 7530 Section 4.2.3, RFC 8881 Section 15.1.2.1 |
+| A handle whose MAC does not verify, or an intrinsic handle with an empty or relative export path, an empty source path, or half a stable identity | `NFS3ERR_STALE` / `NFS4ERR_STALE` | RFC 1813 Section 2.6, RFC 8881 Section 15.1.2.7 |
 | NFSv4.0 READDIR asking for attributes an entry cannot encode | the encoder's status, such as `NFS4ERR_ATTRNOTSUPP` | RFC 7530 Section 16.24.4 |
 | NFSv3 call on a `LocalNfsFileSystem` export that meets a host permission or I/O error the handler does not map | `NFS3ERR_ACCES`, `NFS3ERR_STALE`, or `NFS3ERR_IO` | RFC 1813 Section 2.6 |
 
-The intrinsic handle carries its export path and host source path in clear text, so a client can write one naming any
-host path; this layer only makes sure a malformed one is refused instead of throwing. Containing a handle to the
-exports is a separate decision for the file-handle provider.
+This layer only makes sure a malformed handle is refused instead of throwing. Whether a well-formed handle may be used
+at all is decided afterwards: intrinsic and durable handles carry an HMAC under the server secret, and every resolved
+handle must lie inside a configured export. See [filehandles.md](filehandles.md).
 
 ## Strict XDR decoding
 

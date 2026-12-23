@@ -25,7 +25,7 @@ Objects the server keeps for open clients after a removal (see Files removed whi
 
 ### Which error
 
-The server answers a forged or outside handle with the stale status, not `NFS3ERR_BADHANDLE` or `NFS4ERR_BADHANDLE`. RFC 1813 section 2.6 defines `NFS3ERR_STALE` as a handle whose object "no longer exists or access to it has been revoked", RFC 7530 section 13.1.2.7 and RFC 8881 section 15.1.2.7 define `NFS4ERR_STALE` as a handle that "no longer exists or access to it has been revoked". A handle made under a previous secret, after a restart without a kept secret, cannot be told apart from a forged one, and for that handle stale is the right answer. `BADHANDLE` (RFC 8881 section 15.1.2.1, "not a valid filehandle") stays for handles that fail to decode at the XDR level or exceed the protocol's size.
+The server answers a forged or outside handle with the stale status, not `NFS3ERR_BADHANDLE` or `NFS4ERR_BADHANDLE`. RFC 1813 section 2.6 defines `NFS3ERR_STALE` as a handle whose object "no longer exists or access to it has been revoked", RFC 7530 section 13.1.2.7 and RFC 8881 section 15.1.2.7 define `NFS4ERR_STALE` as a handle that "no longer exists or access to it has been revoked". A handle made under a previous secret, after a restart without a kept secret, cannot be told apart from a forged one, and for that handle stale is the right answer. `BADHANDLE` (RFC 8881 section 15.1.2.1, "not a valid filehandle") stays for handles that fail to decode at the XDR level or exceed the protocol's size, and, on NFSv4.0 and NFSv4.1, for bytes of a length or prefix the provider never writes (`NfsFileHandleResolution.IsMalformed`). A handle with the right shape whose MAC does not verify is stale.
 
 MOUNT (`MNT`) returns a root handle only for a path that is exactly a configured export path. Anything else, including `/..`, `/etc`, `//`, and the export's host source path, is `MNT3ERR_NOENT`.
 
@@ -123,7 +123,7 @@ The server tells the provider about every rename and removal it makes (`IFileHan
 
 Handles issued by an `IntrinsicHandleProvider` resolve through `DurableFileHandleProvider(stateDirectory, legacyHandles)` when you pass that provider (with the secret it was made with), so you can switch a server to this provider without unmounting clients. Their deep-path digest handles resolve only until the next restart, as before. The one-argument constructor resolves only intrinsic handles made by its own random-secret provider, which is to say none from before a restart.
 
-Durable handles issued before 0.3.0 (14 bytes, no authenticator) no longer resolve: clients that hold them get a stale handle once and must mount again.
+Pre-release builds of this provider issued 14-byte handles without an authenticator. Those handles no longer resolve: a client that holds one gets a stale handle once and must mount again.
 
 Dispose the provider after the server stops, so the index is marked clean and the next start does not rebuild it.
 

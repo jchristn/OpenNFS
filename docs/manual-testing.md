@@ -1,6 +1,6 @@
 # Manual Testing
 
-This guide targets the current ALPHA repository state. Commands, defaults, and workflow expectations are subject to change, and only very limited compatibility testing has been done relative to the eventual support bar.
+OpenNFS is alpha; commands and defaults in this guide can change between releases.
 
 This repository is ready for manual testing on its best-covered path today:
 
@@ -78,7 +78,7 @@ Script rules:
 
 ## Current Limits
 
-- The strongest manual path is still the mounted-session NFSv3 client flow.
-- The public runnable server surface currently exposes NFSv3-era listeners and NFSv4.0, not a sample-hosted v4.1 or v4.2 wire surface.
-- The public menu client does not yet implement RPCSEC_GSS client flows; Kerberos work in this repo is currently server-side and harness-oriented.
-- Passing archived conformance subsets now exist for `pjdfstest`, Connectathon, and `pynfs`, but manual success here is still not a release-support claim by itself.
+- The menu client drives the NFSv3 mounted session; NFSv4 is reached from code, not from the menu.
+- The sample and test servers serve NFSv4.1 and NFSv4.2 when enabled (`--enable-nfs41`, `--enable-nfs42` on the sample; `v41 on`, `v42 on` in the test server).
+- The menu client cannot set a Kerberos principal, so `auth rpcsecgss` is not usable from it; the client's RPCSEC_GSS support is reached through `WithRpcSecGssKerberos` in code (see [known-limitations.md](known-limitations.md)).
+- Automated conformance results live in [interop-matrix.md](interop-matrix.md); a manual session is a smoke check, not a substitute.

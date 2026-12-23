@@ -214,7 +214,7 @@ namespace OpenNFS.TestClient
             Console.WriteLine("Notes:");
             Console.WriteLine("  - The current test client exercises the best-covered NFSv3 mounted-session path.");
             Console.WriteLine("  - AUTH_SYS lets you configure machine, uid, gid, and supplementary gids.");
-            Console.WriteLine("  - RPCSEC_GSS remains unimplemented in the current public client surface.");
+            Console.WriteLine("  - This menu cannot set a Kerberos principal; use WithRpcSecGssKerberos in code for RPCSEC_GSS.");
             Console.WriteLine();
         }
 

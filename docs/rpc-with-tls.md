@@ -102,7 +102,7 @@ public Task<NfsReadFileResponse> ReadFileAsync(NfsReadFileRequest request)
 }
 ```
 
-`NfsCallerContext.Transport` is `NfsTransportKind.Tls` and `ClientCertificate` is the certificate the client presented (null when it sent none) on the NFSv3, MOUNT, NLM, NFSv4.0, and NFSv4.2 paths and on the single NFS port. The connection loop records the full handshake outcome on the `RpcConnectionInfo` it attaches to every `RpcMessageEnvelope` (`envelope.Connection.Security`), and the caller context is built from it.
+`NfsCallerContext.Transport` is `NfsTransportKind.Tls` and `ClientCertificate` is the certificate the client presented (null when it sent none) on the NFSv3, MOUNT, NLM, NFSv4.0, NFSv4.1 and NFSv4.2 paths and on the single NFS port. The connection loop records the full handshake outcome on the `RpcConnectionInfo` it attaches to every `RpcMessageEnvelope` (`envelope.Connection.Security`), and the caller context is built from it.
 
 `RpcTransportSecurity` (namespace `OpenNFS.Rpc.Transport`) exposes `IsTlsProtected`, `Protocol` (`SslProtocols.Tls13`), `CipherSuite`, `ApplicationProtocol` (`sunrpc`), `ClientCertificate`, `ServerCertificate`, and `IsClientAuthenticated`. `RpcTransportSecurity.Current` returns the same value for the call in progress from any code that runs for it (it is an `AsyncLocal`); outside an RPC, and on cleartext connections, it is `RpcTransportSecurity.Cleartext`, never null.
 
@@ -163,7 +163,7 @@ The Docker Desktop kernel on macOS (checked on `7.0.14-linuxkit`) has `CONFIG_NE
 
 ## Platform note: macOS
 
-The .NET TLS stack on macOS does not offer TLS 1.3 to `SslStream`, and RFC 9289 forbids earlier versions, so an OpenNFS server or client running on macOS cannot complete an RPC-with-TLS handshake (it fails with "The requested security protocol is not supported"). Linux (OpenSSL) and Windows (SChannel, Windows 11 / Server 2022 or later) work. The handshake cases in `RpcTlsSuites` skip on macOS with that reason; `scripts/interop/tls/run-tls-suites-in-linux.sh` runs them in a Linux .NET SDK container.
+The .NET TLS stack on macOS does not offer TLS 1.3 to `SslStream`, and RFC 9289 forbids earlier versions, so an OpenNFS server or client running on macOS cannot complete an RPC-with-TLS handshake (it fails with "The requested security protocol is not supported"). Linux (OpenSSL) works. Windows (SChannel, Windows 11 / Server 2022 or later) offers TLS 1.3 but has not been tested. The handshake cases in `RpcTlsSuites` skip on macOS with that reason; `scripts/interop/tls/run-tls-suites-in-linux.sh` runs them in a Linux .NET SDK container.
 
 ## Tests
 
