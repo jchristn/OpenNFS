@@ -25,6 +25,18 @@ namespace OpenNFS.Server.FileSystems
         private const int LinuxChangeTimeOffset = 104;
         private const int LinuxCurrentDirectory = -100;
         private const int MacOsCurrentDirectory = -2;
+        private const uint WindowsFileReadAttributes = 0x80;
+        private const uint WindowsShareAll = 0x7;
+        private const uint WindowsOpenExisting = 3;
+        private const uint WindowsBackupSemantics = 0x02000000;
+        private const uint WindowsOpenReparsePoint = 0x00200000;
+        private const int WindowsFileInformationSize = 52;
+        private const int WindowsCreationTimeOffset = 4;
+        private const int WindowsLastWriteTimeOffset = 20;
+        private const int WindowsVolumeSerialOffset = 28;
+        private const int WindowsLinkCountOffset = 40;
+        private const int WindowsFileIndexHighOffset = 44;
+        private const int WindowsFileIndexLowOffset = 48;
 
         internal static void Create(string existingPath, string linkPath)
         {
@@ -70,7 +82,9 @@ namespace OpenNFS.Server.FileSystems
 
         /// <summary>
         /// Reads the object's number with lstat on Linux and macOS: st_ino mixed with st_dev, so objects on different devices
-        /// under one export do not share a number. Returns null on other hosts or when the call is unavailable.
+        /// under one export do not share a number. On Windows it is the file index mixed with the volume serial number, from
+        /// GetFileInformationByHandle, which hard links share and a rename keeps. Returns null on other hosts or when the
+        /// call is unavailable.
         /// </summary>
         internal static ulong? TryGetFileId(string path)
         {
@@ -88,7 +102,8 @@ namespace OpenNFS.Server.FileSystems
 
         /// <summary>
         /// Reads the link count, the object's number, the status change time (st_ctime, which chmod, chown, link
-        /// and writes all advance) and st_mode (file type and permission bits) with one lstat call.
+        /// and writes all advance) and st_mode (file type and permission bits) with one lstat call. On Windows the change
+        /// time is the later of the last write and creation times and the mode is 0 (Windows has no st_mode).
         /// </summary>
         internal static bool TryReadStat(string path, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc, out uint fileMode)
         {
@@ -172,7 +187,7 @@ namespace OpenNFS.Server.FileSystems
             fileMode = 0;
             if (OperatingSystem.IsWindows())
             {
-                return false;
+                return TryStatWindows(path, handle, out linkCount, out fileId, out changeTimeUtc);
             }
 
             byte[] buffer = new byte[StatBufferSize];
@@ -256,6 +271,72 @@ namespace OpenNFS.Server.FileSystems
             }
         }
 
+        private static bool TryStatWindows(string? path, SafeFileHandle? handle, out uint linkCount, out ulong fileId, out DateTimeOffset changeTimeUtc)
+        {
+            linkCount = 0;
+            fileId = 0;
+            changeTimeUtc = DateTimeOffset.UnixEpoch;
+            byte[] buffer = new byte[WindowsFileInformationSize];
+            try
+            {
+                if (handle is not null)
+                {
+                    if (!GetFileInformationByHandle(handle, buffer))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    // FILE_READ_ATTRIBUTES does not conflict with any share mode, so this works while others hold the file
+                    // open. Backup semantics opens a directory; open-reparse-point reads a symbolic link itself.
+                    using SafeFileHandle opened = CreateFileW(
+                        path!,
+                        WindowsFileReadAttributes,
+                        WindowsShareAll,
+                        IntPtr.Zero,
+                        WindowsOpenExisting,
+                        WindowsBackupSemantics | WindowsOpenReparsePoint,
+                        IntPtr.Zero);
+                    if (opened.IsInvalid || !GetFileInformationByHandle(opened, buffer))
+                    {
+                        return false;
+                    }
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+            catch (DllNotFoundException)
+            {
+                return false;
+            }
+
+            // BY_HANDLE_FILE_INFORMATION: dwFileAttributes, three FILETIMEs (creation at 4, last access at 12, last write
+            // at 20), dwVolumeSerialNumber at 28, nFileSizeHigh, nFileSizeLow, nNumberOfLinks at 40, nFileIndexHigh at 44,
+            // nFileIndexLow at 48.
+            linkCount = BitConverter.ToUInt32(buffer, WindowsLinkCountOffset);
+            ulong fileIndex = ((ulong)BitConverter.ToUInt32(buffer, WindowsFileIndexHighOffset) << 32) | BitConverter.ToUInt32(buffer, WindowsFileIndexLowOffset);
+            fileId = MixFileId(BitConverter.ToUInt32(buffer, WindowsVolumeSerialOffset), fileIndex);
+            DateTimeOffset creation = ReadFileTime(buffer, WindowsCreationTimeOffset);
+            DateTimeOffset lastWrite = ReadFileTime(buffer, WindowsLastWriteTimeOffset);
+            changeTimeUtc = lastWrite >= creation ? lastWrite : creation;
+            return true;
+        }
+
+        private static DateTimeOffset ReadFileTime(byte[] buffer, int offset)
+        {
+            long fileTime = BitConverter.ToInt64(buffer, offset);
+            if (fileTime <= 0L)
+            {
+                return DateTimeOffset.UnixEpoch;
+            }
+
+            DateTimeOffset value = DateTimeOffset.FromFileTime(fileTime).ToUniversalTime();
+            return value < DateTimeOffset.UnixEpoch ? DateTimeOffset.UnixEpoch : value;
+        }
+
         private static DateTimeOffset ReadTimespec(byte[] buffer, int offset)
         {
             long seconds = BitConverter.ToInt64(buffer, offset);
@@ -291,6 +372,20 @@ namespace OpenNFS.Server.FileSystems
 
         [DllImport("libc", SetLastError = true, CharSet = CharSet.Ansi)]
         private static extern int linkat(int existingDirectory, string existingPath, int linkDirectory, string linkPath, int flags);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateFileW(
+            string fileName,
+            uint desiredAccess,
+            uint shareMode,
+            IntPtr securityAttributes,
+            uint creationDisposition,
+            uint flagsAndAttributes,
+            IntPtr templateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         [return: MarshalAs(UnmanagedType.Bool)]
