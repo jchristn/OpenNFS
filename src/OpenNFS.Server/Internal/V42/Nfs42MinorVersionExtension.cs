@@ -419,6 +419,13 @@ namespace OpenNFS.Server.Internal.V42
                 return Status(nfs_opnum4.OP_SEEK, access);
             }
 
+            // RFC 7862 Section 15.11.3: if sa_offset is beyond the end of the file, SEEK MUST return NFS4ERR_NXIO. An offset equal
+            // to the size is the start of the virtual hole every file has at its end, so it is not beyond the end.
+            if (arguments.sa_offset.Value > file.Handle.PathInfo.Length)
+            {
+                return Status(nfs_opnum4.OP_SEEK, V41.nfsstat4.NFS4ERR_NXIO);
+            }
+
             SEEK4res result = await _Sparse.ProcessSeekAsync(arguments, file.Handle.Target.SourcePath).ConfigureAwait(false);
             return Encode(new nfs_resop4 { resop = nfs_opnum4.OP_SEEK, opseek = result });
         }
@@ -486,6 +493,14 @@ namespace OpenNFS.Server.Internal.V42
                 return Status(nfs_opnum4.OP_COPY, access);
             }
 
+            // RFC 7862 Section 15.2.3: SAVED_FH and CURRENT_FH MUST be different files, and a source offset or source offset
+            // plus count greater than the size of the source file MUST fail; both are NFS4ERR_INVAL.
+            if (string.Equals(source.Handle.FileKey, destination.Handle.FileKey, StringComparison.Ordinal)
+                || !IsSourceRangeInside(arguments.ca_src_offset.Value, count, source.Handle.PathInfo.Length))
+            {
+                return Status(nfs_opnum4.OP_COPY, V41.nfsstat4.NFS4ERR_INVAL);
+            }
+
             COPY4res result = await _CopyClone.ProcessCopyAsync(arguments, source.Handle.Target.SourcePath, destination.Handle.Target.SourcePath).ConfigureAwait(false);
             if (result.cr_resok4?.cr_response is not null)
             {
@@ -535,8 +550,47 @@ namespace OpenNFS.Server.Internal.V42
                 return Status(nfs_opnum4.OP_CLONE, access);
             }
 
+            // RFC 7862 Section 15.13.3: a source offset or source offset plus count greater than the size of the source file
+            // MUST fail with NFS4ERR_INVAL, as MUST overlapping source and target ranges in the same file.
+            ulong sourceOffset = arguments.cl_src_offset.Value;
+            ulong targetOffset = arguments.cl_dst_offset.Value;
+            ulong sourceSize = source.Handle.PathInfo.Length;
+            if (!IsSourceRangeInside(sourceOffset, count, sourceSize))
+            {
+                return Status(nfs_opnum4.OP_CLONE, V41.nfsstat4.NFS4ERR_INVAL);
+            }
+
+            if (string.Equals(source.Handle.FileKey, destination.Handle.FileKey, StringComparison.Ordinal))
+            {
+                ulong length = count == 0UL ? sourceSize - sourceOffset : count;
+                bool overlap = length > 0UL && sourceOffset < SaturatingAdd(targetOffset, length) && targetOffset < sourceOffset + length;
+                if (overlap)
+                {
+                    return Status(nfs_opnum4.OP_CLONE, V41.nfsstat4.NFS4ERR_INVAL);
+                }
+            }
+
             CLONE4res result = await _CopyClone.ProcessCloneAsync(arguments, source.Handle.Target.SourcePath, destination.Handle.Target.SourcePath).ConfigureAwait(false);
             return Encode(new nfs_resop4 { resop = nfs_opnum4.OP_CLONE, opclone = result });
+        }
+
+        /// <summary>
+        /// Whether a COPY or CLONE source range lies inside the source file (RFC 7862 Sections 15.2.3 and 15.13.3): neither
+        /// the offset nor the offset plus count may be greater than the size. A count of zero means "to the end of the file".
+        /// </summary>
+        private static bool IsSourceRangeInside(ulong offset, ulong count, ulong size)
+        {
+            if (offset > size)
+            {
+                return false;
+            }
+
+            return count == 0UL || count <= size - offset;
+        }
+
+        private static ulong SaturatingAdd(ulong left, ulong right)
+        {
+            return ulong.MaxValue - left < right ? ulong.MaxValue : left + right;
         }
     }
 }
