@@ -14,9 +14,12 @@ namespace Test.Shared.Infrastructure
     /// <summary>
     /// An in-memory listener for the OpenNFS meters and activity sources, built only on the base class library
     /// (<see cref="MeterListener"/> and <see cref="ActivityListener"/>), the same way any host subscribes.
+    /// Listeners are process-wide and the runner executes cases in parallel, so a capture keeps only the measurements and
+    /// spans recorded in the execution context of the case that created it (that case's servers and clients inherit it).
     /// </summary>
     internal sealed class TelemetryCapture : IDisposable
     {
+        private static readonly AsyncLocal<TelemetryCapture?> _Owner = new AsyncLocal<TelemetryCapture?>();
         private readonly ActivityListener _ActivityListener;
         private readonly ConcurrentQueue<Activity> _Activities = new ConcurrentQueue<Activity>();
         private readonly ConcurrentQueue<CapturedMeasurement> _Measurements = new ConcurrentQueue<CapturedMeasurement>();
@@ -25,6 +28,7 @@ namespace Test.Shared.Infrastructure
 
         internal TelemetryCapture()
         {
+            _Owner.Value = this;
             _MeterListener = new MeterListener();
             _MeterListener.InstrumentPublished = (instrument, listener) =>
             {
@@ -43,10 +47,18 @@ namespace Test.Shared.Infrastructure
             {
                 ShouldListenTo = source => IsOpenNfsSource(source.Name),
                 Sample = (ref ActivityCreationOptions<ActivityContext> options) => ActivitySamplingResult.AllDataAndRecorded,
-                ActivityStopped = activity => _Activities.Enqueue(activity),
+                ActivityStopped = activity =>
+                {
+                    if (IsOwnContext)
+                    {
+                        _Activities.Enqueue(activity);
+                    }
+                },
             };
             ActivitySource.AddActivityListener(_ActivityListener);
         }
+
+        private bool IsOwnContext => ReferenceEquals(_Owner.Value, this);
 
         internal IReadOnlyCollection<string> PublishedInstruments => _PublishedInstruments.Keys.ToList();
 
@@ -133,6 +145,11 @@ namespace Test.Shared.Infrastructure
         private void Capture<T>(Instrument instrument, T value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
             where T : struct
         {
+            if (!IsOwnContext)
+            {
+                return;
+            }
+
             Dictionary<string, string> captured = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, object?> tag in tags)
             {

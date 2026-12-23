@@ -20,6 +20,11 @@ namespace Test.Shared
     /// </summary>
     internal static class TelemetryResilienceCases
     {
+        // Listeners are process-wide and .NET stops notifying the remaining listeners once one throws, so the faulty
+        // listeners below fault only for telemetry recorded in this case's own execution context (the round trip's
+        // server and client inherit it). Telemetry cases running in parallel then still see their own measurements.
+        private static readonly AsyncLocal<bool> _FaultScope = new AsyncLocal<bool>();
+
         internal static IReadOnlyList<TestCaseDescriptor> CreateCases()
         {
             return new TestCaseDescriptor[]
@@ -60,6 +65,7 @@ namespace Test.Shared
                     executeAsync: async cancellationToken =>
                     {
                         int faults = 0;
+                        int tracingFaults = 0;
                         using MeterListener meterListener = new MeterListener();
                         meterListener.InstrumentPublished = (instrument, listener) =>
                         {
@@ -70,13 +76,19 @@ namespace Test.Shared
                         };
                         meterListener.SetMeasurementEventCallback<long>((instrument, value, tags, state) =>
                         {
-                            Interlocked.Increment(ref faults);
-                            throw new InvalidOperationException("faulty metrics listener");
+                            if (_FaultScope.Value)
+                            {
+                                Interlocked.Increment(ref faults);
+                                throw new InvalidOperationException("faulty metrics listener");
+                            }
                         });
                         meterListener.SetMeasurementEventCallback<double>((instrument, value, tags, state) =>
                         {
-                            Interlocked.Increment(ref faults);
-                            throw new InvalidOperationException("faulty metrics listener");
+                            if (_FaultScope.Value)
+                            {
+                                Interlocked.Increment(ref faults);
+                                throw new InvalidOperationException("faulty metrics listener");
+                            }
                         });
                         meterListener.Start();
 
@@ -84,15 +96,29 @@ namespace Test.Shared
                         {
                             ShouldListenTo = source => source.Name == OpenNfsTelemetryNames.ServerActivitySourceName || source.Name == OpenNfsTelemetryNames.ClientActivitySourceName,
                             Sample = (ref ActivityCreationOptions<ActivityContext> options) => ActivitySamplingResult.AllDataAndRecorded,
-                            ActivityStopped = activity => throw new InvalidOperationException("faulty tracing listener"),
+                            ActivityStopped = activity =>
+                            {
+                                if (_FaultScope.Value)
+                                {
+                                    Interlocked.Increment(ref tracingFaults);
+                                    throw new InvalidOperationException("faulty tracing listener");
+                                }
+                            },
                         };
                         ActivitySource.AddActivityListener(activityListener);
+
+                        _FaultScope.Value = true;
 
                         await RunRoundTripAsync(cancellationToken).ConfigureAwait(false);
 
                         if (Volatile.Read(ref faults) == 0)
                         {
                             throw new InvalidOperationException("Expected the faulty listener to have been invoked during the round trip.");
+                        }
+
+                        if (Volatile.Read(ref tracingFaults) == 0)
+                        {
+                            throw new InvalidOperationException("Expected the faulty tracing listener to have been invoked during the round trip.");
                         }
                     }),
             };
