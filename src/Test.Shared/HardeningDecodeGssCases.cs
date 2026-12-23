@@ -59,7 +59,9 @@ namespace Test.Shared
 
             // A handle that names no context: "no context" is RPCSEC_GSS_CREDPROBLEM (RFC 2203 Section 5.3.3.3).
             await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, new byte[] { 9, 9, 9 }), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CREDPROBLEM, "unknown handle", cancellationToken).ConfigureAwait(false);
-            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, Array.Empty<byte>()), Array.Empty<byte>(), auth_stat.RPCSEC_GSS_CREDPROBLEM, "DATA with an empty handle", cancellationToken).ConfigureAwait(false);
+            // RFC 2203 5.2.3.1: every handle the server issues is non-NULL, so an empty one is a malformed credential
+            // (AUTH_BADCRED), not a context the server lost (RPCSEC_GSS_CREDPROBLEM, 5.3.3.3).
+            await fixture.ExpectDeniedAsync(EncodeCredential(1U, ProcedureData, 1U, ServiceNone, Array.Empty<byte>()), Array.Empty<byte>(), auth_stat.AUTH_BADCRED, "DATA with an empty handle", cancellationToken).ConfigureAwait(false);
         }
 
         internal static async Task IntegrityAndPrivacyBodiesAsync(CancellationToken cancellationToken)
