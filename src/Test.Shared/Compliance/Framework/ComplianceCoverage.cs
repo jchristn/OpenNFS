@@ -10,6 +10,8 @@ namespace Test.Shared.Compliance
     /// </summary>
     internal sealed class ComplianceCoverage
     {
+        private const string KnownViolationPrefix = "Known violation";
+        private const string KnownGapPrefix = "Known gap";
         private readonly Dictionary<string, List<string>> _ServerCases = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<string>> _ClientCases = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         private readonly Dictionary<string, List<string>> _XdrCases = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -88,9 +90,14 @@ namespace Test.Shared.Compliance
             return Get(_ProtocolCases, ComplianceProtocols.GetPrefix(protocol));
         }
 
-        /// <summary>Gets a value indicating whether a case is skipped (has a skip reason).</summary>
+        /// <summary>
+        /// Gets a value indicating whether a case is skipped on every host: its skip reason records a known violation or
+        /// gap ("Known violation" or "Known gap"). A case a host cannot run (no Docker, no TLS 1.3, no Unix permission bits,
+        /// no Kerberos KDC) is not reported here, because that skip depends on the host and the matrix must render the
+        /// same on every host.
+        /// </summary>
         /// <param name="testId">Test id.</param>
-        /// <returns>True when skipped.</returns>
+        /// <returns>True when skipped on every host.</returns>
         internal bool IsSkipped(string testId)
         {
             return _SkippedCases.Contains(testId);
@@ -103,6 +110,13 @@ namespace Test.Shared.Compliance
         internal bool IsErrorTested(string entryId, string error)
         {
             return _TestedErrors.TryGetValue(entryId, out HashSet<string>? errors) && errors.Contains(error);
+        }
+
+        private static bool IsHostIndependentSkip(string? skipReason)
+        {
+            return skipReason is not null
+                && (skipReason.StartsWith(KnownViolationPrefix, StringComparison.Ordinal)
+                    || skipReason.StartsWith(KnownGapPrefix, StringComparison.Ordinal));
         }
 
         private static IReadOnlyList<string> Get(Dictionary<string, List<string>> map, string key)
@@ -127,7 +141,7 @@ namespace Test.Shared.Compliance
         private void Add(TestCaseDescriptor testCase)
         {
             _Cases.Add(testCase);
-            if (testCase.IsSkipped)
+            if (testCase.IsSkipped && IsHostIndependentSkip(testCase.SkipReason))
             {
                 _SkippedCases.Add(testCase.TestId);
             }

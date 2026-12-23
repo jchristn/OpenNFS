@@ -15,7 +15,9 @@ MOUNT, NLM, NSM, rpcbind and NFSv4.0 procedures are `REQ` unless their specifica
 Server and client: `yes` implemented; `declined (ERR)` not implemented and answered with the error the specification
 names; `MISSING` required but not implemented (a known violation, listed at the end); `-` does not apply.
 Cases: `S` server wire cases, `C` client cases, `X` XDR round-trip cases. Errors: spec-listed errors a server case
-drives the server to return, out of those listed.
+drives the server to return, out of those listed. `(skipped)` marks a case skipped on every host because it records a
+known violation or gap; a case the host cannot run (no Docker, no TLS 1.3, no Unix permission bits, no Kerberos KDC)
+reports Skipped with its reason in the test run and is not marked here, so this file is the same on every host.
 
 ## Summary
 
@@ -132,25 +134,25 @@ Suite `Compliance-RPCSEC-GSS`.
 
 - `RPCSEC_GSS:RPCSEC_GSS_DATA`
   - server cases: `Compliance-RPCSEC-GSS.DataWithServiceNoneIsAnsweredWithSequenceMic`, `Compliance-RPCSEC-GSS.DataWithIntegrityProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.DataWithPrivacyProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`, `Compliance-RPCSEC-GSS.DataCredentialProblemsAreRejected`, `Compliance-RPCSEC-GSS.ReplayedAndBelowWindowRequestsAreSilentlyDiscarded`
-  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer` (skipped)
+  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.IntegrityAndPrivacyDataRoundTrip`
   - errors: `RPCSEC_GSS_CREDPROBLEM` (tested), `RPCSEC_GSS_CTXPROBLEM` (tested), `AUTH_BADCRED` (tested), `GARBAGE_ARGS` (tested)
   - notes: The server checks version, service, handle, the header MIC and the sequence window, unprotects integrity and privacy arguments, and answers with the MIC of seq_num and protected results. The server runs RPCSEC_GSS on every listener (one shared authenticator) when a mechanism is registered (OpenNfsServerBuilder.UseRpcSecGssMechanism); without one, RPCSEC_GSS calls get AUTH_ERROR AUTH_TOOWEAK. These cases run on the MOUNTv3 and NFSv3 listeners; HardeningGssSuites run creation, sequencing and protection on NLM, NSM and NFSv4.0, 4.1 and 4.2 as well. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call. The client sends service none only, signs the header and checks the reply verifier; a retransmission by the transport pipeline reuses the sequence number although Section 5.3.3.1 asks for a new one.
 - `RPCSEC_GSS:RPCSEC_GSS_INIT`
   - server cases: `Compliance-RPCSEC-GSS.InitCompletesWithSeqWindowMicVerifier`, `Compliance-RPCSEC-GSS.ContinueInitCompletesMultiRoundContext`, `Compliance-RPCSEC-GSS.FailedCreationReturnsNullHandleAndToken`, `Compliance-RPCSEC-GSS.MalformedCreationRequestsAreRejected`
-  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer` (skipped)
+  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.InitArgumentsAndResultRoundTrip`
   - errors: `AUTH_REJECTEDCRED` (tested), `AUTH_BADCRED` (tested)
   - notes: rpc_gss_init_res carries the handle, gss_major, gss_minor, the server-chosen seq_window (default 128, configurable through RpcSecGssServerOptions.SequenceWindowSize) and the token; a GSS_S_COMPLETE reply is verified with the MIC of seq_window, others carry a NULL verifier, and a failed creation has NULL handle and token. The server runs RPCSEC_GSS on every listener (one shared authenticator) when a mechanism is registered (OpenNfsServerBuilder.UseRpcSecGssMechanism); without one, RPCSEC_GSS calls get AUTH_ERROR AUTH_TOOWEAK. These cases run on the MOUNTv3 and NFSv3 listeners; HardeningGssSuites run creation, sequencing and protection on NLM, NSM and NFSv4.0, 4.1 and 4.2 as well. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call. The client sends creation requests on NULLPROC with a NULL verifier and checks the seq_window MIC.
 - `RPCSEC_GSS:RPCSEC_GSS_CONTINUE_INIT`
   - server cases: `Compliance-RPCSEC-GSS.ContinueInitCompletesMultiRoundContext`, `Compliance-RPCSEC-GSS.MalformedCreationRequestsAreRejected`
-  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer` (skipped)
+  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.InitArgumentsAndResultRoundTrip`
   - errors: `AUTH_BADCRED` (tested)
   - notes: Continues a context the mechanism answered with GSS_S_CONTINUE_NEEDED; the handle does not change. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call.
 - `RPCSEC_GSS:RPCSEC_GSS_DESTROY`
   - server cases: `Compliance-RPCSEC-GSS.DestroyAnswersAndDeletesTheContext`
-  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer` (skipped)
+  - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.DestroyArgumentsAndResultsAreVoid`
   - errors: `RPCSEC_GSS_CREDPROBLEM` (tested)
   - notes: DESTROY is checked like a data request (header MIC, sequence window), answered with the MIC of seq_num, and then deletes the context from the store and the mechanism. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call. The client destroys its context after each call.
@@ -364,12 +366,12 @@ Suite `Compliance-RPC-TLS`.
 <details><summary>Cases and errors per entry</summary>
 
 - `RPC-TLS:SAME_PORTS`
-  - server cases: `Compliance-RPC-TLS.ProbeOnEveryListenerGetsStartTls`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc` (skipped)
+  - server cases: `Compliance-RPC-TLS.ProbeOnEveryListenerGetsStartTls`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc`
+  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc`
   - notes: Every listener (MOUNT, NFSv3, NLM, NSM, NFSv4.0, 4.1, 4.2 and the single port) offers RPC-with-TLS on the port it serves cleartext on; the client probes the port it would use anyway.
 - `RPC-TLS:AUTH_TLS_PROBE`
-  - server cases: `Compliance-RPC-TLS.ProbeOnEveryListenerGetsStartTls`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientProbeIsWellFormedAndHonorsNotOffered`, `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc` (skipped)
+  - server cases: `Compliance-RPC-TLS.ProbeOnEveryListenerGetsStartTls`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc`
+  - client cases: `Compliance-RPC-TLS.ClientProbeIsWellFormedAndHonorsNotOffered`, `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc`
   - notes: The server answers a NULL call with AUTH_TLS, a zero-length credential and an AUTH_NONE verifier with MSG_ACCEPTED SUCCESS and an AUTH_NONE verifier holding the 8 bytes STARTTLS; the client sends exactly that probe and its ClientHello on the same connection.
 - `RPC-TLS:PROBE_NOT_OFFERED`
   - server cases: `Compliance-RPC-TLS.ProbeWithoutTlsIsNotOfferedOnEveryListener`
@@ -380,7 +382,7 @@ Suite `Compliance-RPC-TLS`.
   - errors: `AUTH_BADCRED` (tested)
   - notes: AUTH_TLS on any procedure other than NULL is rejected with MSG_DENIED AUTH_ERROR AUTH_BADCRED.
 - `RPC-TLS:PROBE_INSIDE_TLS`
-  - server cases: `Compliance-RPC-TLS.ProbeInsideTlsGetsBadCred` (skipped)
+  - server cases: `Compliance-RPC-TLS.ProbeInsideTlsGetsBadCred`
   - errors: `AUTH_BADCRED` (tested)
   - notes: An AUTH_TLS probe inside an established TLS session is rejected with AUTH_BADCRED and the session keeps working.
 - `RPC-TLS:PROBE_CREDENTIAL_LENGTH`
@@ -389,38 +391,38 @@ Suite `Compliance-RPC-TLS`.
   - errors: `AUTH_BADCRED` (tested)
   - notes: The probe credential MUST be zero length: the server rejects a non-empty AUTH_TLS body with AUTH_BADCRED (the RFC leaves the server reaction open; BADCRED is the reply Section 4.1 gives for other misuse of AUTH_TLS).
 - `RPC-TLS:PEER_IDENTITY_REQUEST`
-  - server cases: `Compliance-RPC-TLS.ServerRequestsClientCertificate` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientPresentsItsCertificateForMutualAuthentication` (skipped)
+  - server cases: `Compliance-RPC-TLS.ServerRequestsClientCertificate`
+  - client cases: `Compliance-RPC-TLS.ClientPresentsItsCertificateForMutualAuthentication`
   - notes: The server requests a client certificate in every handshake (ClientCertificateMode None is not offered); the client presents one when configured with RpcTlsClientOptions.ClientCertificate.
 - `RPC-TLS:MUTUAL_AUTHENTICATION`
-  - server cases: `Compliance-RPC-TLS.ClientCertificatesAreValidated` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientPresentsItsCertificateForMutualAuthentication` (skipped)
+  - server cases: `Compliance-RPC-TLS.ClientCertificatesAreValidated`
+  - client cases: `Compliance-RPC-TLS.ClientPresentsItsCertificateForMutualAuthentication`
   - notes: A presented client certificate is validated against the configured chain policy (RFC 5280 Section 6) and the host validator; a failed validation rejects the association. The (serial number, issuer) identity reaches NfsCallerContext.
 - `RPC-TLS:GSS_CHANNEL_BINDING`
-  - server cases: `Compliance-RPC-TLS.RpcSecGssInsideTlsRunsWithoutChannelBinding` (skipped)
+  - server cases: `Compliance-RPC-TLS.RpcSecGssInsideTlsRunsWithoutChannelBinding`
   - notes: RPCSEC_GSS contexts established inside TLS are not bound to the session with the tls-exporter channel binding: IRpcSecGssMechanism and the client's NegotiateAuthentication use carry no channel bindings. The server and client run RPCSEC_GSS over TLS without them.
 - `RPC-TLS:TLS13_ONLY`
-  - server cases: `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc` (skipped), `Compliance-RPC-TLS.Tls12AndMissingAlpnAreRefused` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc` (skipped), `Compliance-RPC-TLS.ClientRefusesTls12AndMissingAlpn` (skipped)
+  - server cases: `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc`, `Compliance-RPC-TLS.Tls12AndMissingAlpnAreRefused`
+  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc`, `Compliance-RPC-TLS.ClientRefusesTls12AndMissingAlpn`
   - notes: Both sides enable TLS 1.3 only; a TLS 1.2 peer cannot establish a session.
 - `RPC-TLS:ALPN_SUNRPC`
-  - server cases: `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc` (skipped), `Compliance-RPC-TLS.Tls12AndMissingAlpnAreRefused` (skipped)
-  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc` (skipped), `Compliance-RPC-TLS.ClientRefusesTls12AndMissingAlpn` (skipped)
+  - server cases: `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc`, `Compliance-RPC-TLS.Tls12AndMissingAlpnAreRefused`
+  - client cases: `Compliance-RPC-TLS.ClientUpgradesTheProbedConnectionToTls13Sunrpc`, `Compliance-RPC-TLS.ClientRefusesTls12AndMissingAlpn`
   - notes: The client offers ALPN sunrpc and refuses a session where the server did not select it; the server selects only sunrpc and refuses a client that does not offer it.
 - `RPC-TLS:SPURIOUS_DATA`
-  - server cases: `Compliance-RPC-TLS.SpuriousDataAfterStartTlsDropsConnection` (skipped)
+  - server cases: `Compliance-RPC-TLS.SpuriousDataAfterStartTlsDropsConnection`
   - notes: Data other than a ClientHello after STARTTLS is discarded without response and the connection is dropped.
 - `RPC-TLS:DTLS_UDP`
   - notes: OpenNFS serves and calls RPC over TCP only, so DTLS on UDP does not apply.
 - `RPC-TLS:SERVER_CERTIFICATE_VALIDATION`
-  - client cases: `Compliance-RPC-TLS.ClientValidatesTheServerCertificate` (skipped)
+  - client cases: `Compliance-RPC-TLS.ClientValidatesTheServerCertificate`
   - notes: The client validates the server certificate path (RFC 5280 Section 6) against the configured chain policy or the system store and checks the DNS-ID or iPAddress subjectAltName against RpcTlsClientOptions.TargetHost (RFC 6125 Section 6).
 - `RPC-TLS:PRE_SHARED_KEYS`
   - notes: Only X.509 PKIX peer authentication is offered; TLS pre-shared keys are not, which the RFC allows.
 - `RPC-TLS:NO_ZERO_RTT`
   - notes: 0-RTT data is never sent or accepted: SslStream does not support TLS 1.3 early data.
 - `RPC-TLS:AUDIT_LOG`
-  - server cases: `Compliance-RPC-TLS.TlsRequiredListenerRefusesCleartextButAnswersProbe`, `Compliance-RPC-TLS.CleartextSelectionIsAudited`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc` (skipped)
+  - server cases: `Compliance-RPC-TLS.TlsRequiredListenerRefusesCleartextButAnswersProbe`, `Compliance-RPC-TLS.CleartextSelectionIsAudited`, `Compliance-RPC-TLS.UpgradeOnEveryListenerNegotiatesTls13AndSunrpc`
   - notes: The server writes an RpcTlsAuditRecord (Established, HandshakeFailed, NotOffered, CleartextRefused, Cleartext) with the listener, peer and negotiated security for every security mode selection. The client exposes the selected security (RpcTlsClientConnection.Security) but writes no audit log.
 - `RPC-TLS:TLS_REQUIRED_POLICY`
   - server cases: `Compliance-RPC-TLS.TlsRequiredListenerRefusesCleartextButAnswersProbe`

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `docs/compliance-matrix.md` no longer depends on the host that rendered it. `(skipped)` now marks only cases skipped on every host (a recorded known violation or gap); a case the host cannot run (no Docker, no TLS 1.3, no Unix permission bits, no Kerberos KDC) skips at run time with its reason and is not marked. `Compliance-Inventory.MatrixDocumentIsCurrent` failed on the GitHub Windows and macOS runners because the checked-in file had been rendered on a Mac with Docker.
+- Client telemetry: a transport attempt that the response timeout abandons is recorded on `opennfs.client.rpc.attempt.duration` as `opennfs.outcome=exception` with `error.type=System.TimeoutException`. It was recorded as `cancelled` with `System.OperationCanceledException`, which means the caller cancelled. The refused-connect case also leaves room for Windows, which retries a connect to a closed loopback port for about two seconds before it reports the refusal.
+
 ## [0.3.0] - 2026-12-23
 
 Package version `0.3.0` for `OpenNFS.Server` and `OpenNFS.Client`. The version carries no prerelease suffix, but the libraries are still alpha and the 0.x API can change between releases. This release completes the NFSv4.1 server, runs NFSv4.2 on it, opens the server to storage that is not a local disk and to several instances sharing state, authenticates and confines filehandles, and makes RPCSEC_GSS and RPC-with-TLS work on every listener. Code and deployments written for 0.2.x need attention for the items marked **Breaking** under Changed.

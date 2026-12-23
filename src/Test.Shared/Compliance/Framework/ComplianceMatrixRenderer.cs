@@ -40,7 +40,9 @@ namespace Test.Shared.Compliance
             Line(builder, "Server and client: `yes` implemented; `declined (ERR)` not implemented and answered with the error the specification");
             Line(builder, "names; `MISSING` required but not implemented (a known violation, listed at the end); `-` does not apply.");
             Line(builder, "Cases: `S` server wire cases, `C` client cases, `X` XDR round-trip cases. Errors: spec-listed errors a server case");
-            Line(builder, "drives the server to return, out of those listed.");
+            Line(builder, "drives the server to return, out of those listed. `(skipped)` marks a case skipped on every host because it records a");
+            Line(builder, "known violation or gap; a case the host cannot run (no Docker, no TLS 1.3, no Unix permission bits, no Kerberos KDC)");
+            Line(builder, "reports Skipped with its reason in the test run and is not marked here, so this file is the same on every host.");
             Line(builder, string.Empty);
 
             RenderSummary(builder, coverage);
