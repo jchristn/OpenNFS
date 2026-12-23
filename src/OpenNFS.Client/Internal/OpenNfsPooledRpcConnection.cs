@@ -210,14 +210,29 @@ namespace OpenNFS.Client.Internal
                 // server does not read; a record cut off mid-write leaves the stream unusable, so the connection is closed.
                 using CancellationTokenSource writeTimeoutSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
                 writeTimeoutSource.CancelAfter(writeTimeout);
+                // Some socket implementations (.NET 8 on macOS among them) finish a cancelled send only after a delay, so the
+                // connection is closed as soon as the caller cancels, which also ends the blocked write.
+                // The call's own completion is removed first, so the failure is not set on a task its caller no longer awaits.
+                using CancellationTokenRegistration closeOnCancel = cancellationToken.Register(() =>
+                {
+                    _pending.TryRemove(xid, out _);
+                    Fail(new IOException("Sending the RPC with xid " + xid + " to " + DescribeEndpoint() + " was cancelled part way; the connection was closed."));
+                });
                 await _stream.WriteAsync(framedCall.AsMemory(), writeTimeoutSource.Token).ConfigureAwait(false);
                 await _stream.FlushAsync(writeTimeoutSource.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (cancellationToken.IsCancellationRequested)
             {
+                // The write ends with OperationCanceledException, or with an I/O or disposal error when the cancellation
+                // registration closed the stream under it; either way the caller cancelled.
                 _pending.TryRemove(xid, out _);
                 Fail(new IOException("Sending the RPC with xid " + xid + " to " + DescribeEndpoint() + " was cancelled part way; the connection was closed."));
-                throw;
+                if (exception is OperationCanceledException)
+                {
+                    throw;
+                }
+
+                throw new OperationCanceledException("Sending the RPC with xid " + xid + " was cancelled.", exception, cancellationToken);
             }
             catch (Exception exception)
             {
