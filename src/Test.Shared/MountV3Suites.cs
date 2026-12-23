@@ -184,6 +184,7 @@ namespace Test.Shared
                                     CreateCall(
                                         xid: 0x45000002,
                                         procedure: (uint)MOUNT_PROGRAM_Program.Procedure_MOUNT_V3_MOUNTPROC3_MNT,
+                                        credential: CreateSystemCredential("listing-client"),
                                         procedurePayload: WritePayload(
                                             new dirpath
                                             {

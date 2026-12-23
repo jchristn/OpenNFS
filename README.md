@@ -183,6 +183,14 @@ Point several instances at the same `INfsStateStore` and give them one filehandl
 
 The server runs RPCSEC_GSS on every listener once a mechanism is registered (`UseRpcSecGssMechanism`). `OpenNfsKerberosMechanism` provides Kerberos V5 through `NegotiateAuthentication`, and the Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` against an MIT KDC in Docker. Integrity and privacy need the net10.0 build, because .NET 8 exposes no GSS MIC functions. `UseTls` adds RPC-with-TLS: every listener answers the `AUTH_TLS` probe and upgrades the connection to TLS 1.3, optionally with mutual TLS, and can refuse cleartext. [docs/hardening-gss.md](docs/hardening-gss.md) and [docs/rpc-with-tls.md](docs/rpc-with-tls.md) have the setup.
 
+MOUNT v3 follows RFC 1813 5.1.1 and 5.2: `MNT`, `UMNT` and `UMNTALL` need AUTH_SYS or RPCSEC_GSS, and with AUTH_NONE they get `AUTH_ERROR` `AUTH_TOOWEAK`, whether or not the path is exported. `NULL`, `DUMP` and `EXPORT` (`showmount`) still answer AUTH_NONE. An export meant for anonymous clients opts in with `AllowAuthNoneMount`:
+
+```csharp
+builder.AddExport(new OpenNfsExportDefinition("/public", "/srv/public", readOnly: true) { AllowAuthNoneMount = true });
+```
+
+Such mounts are recorded under the host name `anonymous`, and `INfsMountAuthorization` still decides whether they are allowed.
+
 Hostile input meets a limit before it meets an allocation. Records, connections, idle and slow peers, NFSv4 clients, owners, opens, locks, sessions and cache sizes all have documented bounds that a host can change ([docs/transport-limits.md](docs/transport-limits.md), [docs/hardening-limits.md](docs/hardening-limits.md)).
 
 ### The client

@@ -157,6 +157,23 @@ namespace Test.Shared.Infrastructure
         }
 
         /// <summary>
+        /// Sends a call with an AUTH_SYS credential (uid and gid 0) and an AUTH_NONE verifier on this client's connection.
+        /// MOUNT MNT needs it: RFC 1813 5.2.1 requires AUTH_UNIX or better.
+        /// </summary>
+        internal async Task<HardeningReadResult> CallAuthSysAsync(uint xid, uint procedure, byte[] arguments, CancellationToken cancellationToken)
+        {
+            byte[] message = HardeningRpcWire.Call(
+                xid,
+                Program,
+                Version,
+                procedure,
+                credentialFlavor: HardeningRpcWire.AuthSys,
+                credentialBody: HardeningRpcWire.AuthSysBody("hardening-gss", 0U, 0U, Array.Empty<uint>()),
+                arguments: arguments);
+            return await SendAsync(message, ReplyTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Sends one creation request on NULLPROC with the NULL verifier and decodes rpc_gss_init_res.
         /// </summary>
         internal async Task<HardeningGssInitReply> InitAsync(uint gssProc, byte[] handle, byte[] token, CancellationToken cancellationToken)

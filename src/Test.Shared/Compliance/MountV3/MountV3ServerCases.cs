@@ -43,7 +43,10 @@ namespace Test.Shared.Compliance
                 ComplianceCases.Server(Protocol, "MntMissingExportIsNoEnt", "RFC 1813 5.2.1: MNT of a path that is not exported is MNT3ERR_NOENT", new[] { "MNT" }, MntNoEntAsync, new[] { "MNT:MNT3ERR_NOENT" }),
                 ComplianceCases.Server(Protocol, "MntDeniedExportIsAcces", "RFC 1813 5.2.1: MNT of an export the client may not mount is MNT3ERR_ACCES", new[] { "MNT" }, MntAccesAsync, new[] { "MNT:MNT3ERR_ACCES" }),
                 ComplianceCases.Server(Protocol, "MntGarbageIsGarbageArgs", "RFC 5531 Section 9 and RFC 1813 5.1: a truncated dirpath, or one longer than MNTPATHLEN (1024), is GARBAGE_ARGS", new[] { "MNT" }, MntGarbageAsync, new[] { "MNT:GARBAGE_ARGS" }),
-                ComplianceCases.Server(Protocol, "MntWithAuthNoneIsTooWeak", "RFC 1813 5.2.1: MNT requires AUTH_UNIX or better, so AUTH_NONE is AUTH_ERROR AUTH_TOOWEAK", new[] { "MNT" }, MntAuthNoneAsync, new[] { "MNT:AUTH_TOOWEAK" }, skipReason: "Known violation: MountV3Service accepts MNT with AUTH_NONE and records an anonymous host; refusing it would break MountV3Suites, which mount with AUTH_NONE, so the fix and those suites are left for a follow-up."),
+                ComplianceCases.Server(Protocol, "MntWithAuthNoneIsTooWeak", "RFC 1813 5.2.1: MNT requires AUTH_UNIX or better, so AUTH_NONE is AUTH_ERROR AUTH_TOOWEAK", new[] { "MNT" }, MntAuthNoneAsync, new[] { "MNT:AUTH_TOOWEAK" }),
+                ComplianceCases.Server(Protocol, "UmntAndUmntAllWithAuthNoneAreTooWeak", "RFC 1813 5.2.3 and 5.2.4: UMNT and UMNTALL require AUTH_UNIX or better, so AUTH_NONE is AUTH_ERROR AUTH_TOOWEAK and the mount list is unchanged", new[] { "UMNT", "UMNTALL" }, UmntAuthNoneAsync, new[] { "UMNT:AUTH_TOOWEAK", "UMNTALL:AUTH_TOOWEAK" }),
+                ComplianceCases.Server(Protocol, "NullDumpAndExportAcceptAuthNone", "RFC 1813 5.1.1, 5.2.2 and 5.2.5: NULL uses AUTH_NONE, and DUMP and EXPORT, which do not require AUTH_UNIX, answer AUTH_NONE callers", new[] { "NULL", "DUMP", "EXPORT" }, AuthNoneReadOnlyProceduresAsync),
+                ComplianceCases.Server(Protocol, "AuthNoneMountOnOptInExport", "RFC 1813 5.2.1, 5.2.3 and 5.2.4: an export with AllowAuthNoneMount admits AUTH_NONE MNT, UMNT and UMNTALL; other and missing exports stay AUTH_TOOWEAK", new[] { "MNT", "UMNT", "UMNTALL" }, AuthNoneOptInAsync, new[] { "MNT:AUTH_TOOWEAK", "UMNT:AUTH_TOOWEAK" }),
                 ComplianceCases.Server(Protocol, "DumpListsMountedDirectories", "RFC 1813 5.2.2: DUMP lists each mounted directory with the client host name", new[] { "DUMP" }, DumpAsync),
                 ComplianceCases.Server(Protocol, "UmntRemovesMountEntry", "RFC 1813 5.2.3: UMNT removes the client's entry for the directory, returns void, and a truncated dirpath is GARBAGE_ARGS", new[] { "UMNT" }, UmntAsync, new[] { "UMNT:GARBAGE_ARGS" }),
                 ComplianceCases.Server(Protocol, "UmntAllRemovesEveryEntry", "RFC 1813 5.2.4: UMNTALL removes every mount entry of the client and returns void", new[] { "UMNTALL" }, UmntAllAsync),
@@ -51,9 +54,9 @@ namespace Test.Shared.Compliance
             };
         }
 
-        private static async Task WithMountAsync(Func<V3ComplianceServer, V3ComplianceConnection, CancellationToken, Task> body, CancellationToken cancellationToken)
+        private static async Task WithMountAsync(Func<V3ComplianceServer, V3ComplianceConnection, CancellationToken, Task> body, CancellationToken cancellationToken, bool withAnonymousExport = false)
         {
-            await using V3ComplianceServer server = await V3ComplianceServer.StartAsync(withLocking: false, cancellationToken).ConfigureAwait(false);
+            await using V3ComplianceServer server = await V3ComplianceServer.StartAsync(withLocking: false, cancellationToken, withAnonymousExport).ConfigureAwait(false);
             await using V3ComplianceConnection mount = await ConnectAsync(server, cancellationToken).ConfigureAwait(false);
             await body(server, mount, cancellationToken).ConfigureAwait(false);
         }
@@ -170,10 +173,94 @@ namespace Test.Shared.Compliance
                 async (server, mount, ct) =>
                 {
                     mount.AuthSys = false;
-                    RpcMessageEnvelope reply = await mount.CallAsync(Mnt, V3ComplianceRpc.Encode(new dirpath { Value = V3ComplianceServer.ExportPath }, static (v, w) => v.WriteTo(w)), ct).ConfigureAwait(false);
+                    RpcMessageEnvelope reply = await mount.CallAsync(Mnt, EncodePath(V3ComplianceServer.ExportPath), ct).ConfigureAwait(false);
                     V3ComplianceRpc.ExpectAuthError(reply, auth_stat.AUTH_TOOWEAK, "MNT with AUTH_NONE");
+                    RpcMessageEnvelope missing = await mount.CallAsync(Mnt, EncodePath("/not-exported"), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(missing, auth_stat.AUTH_TOOWEAK, "MNT with AUTH_NONE of an unexported path");
+                    mount.AuthSys = true;
+                    V3Expect.True((await DumpAsync(mount, ct).ConfigureAwait(false)).Count == 0, "A refused AUTH_NONE MNT must not add a mount entry.");
                 },
                 cancellationToken);
+        }
+
+        private static Task UmntAuthNoneAsync(CancellationToken cancellationToken)
+        {
+            return WithMountAsync(
+                async (server, mount, ct) =>
+                {
+                    mountres3 mounted = await MountAsync(mount, V3ComplianceServer.ExportPath, ct).ConfigureAwait(false);
+                    V3Expect.True(mounted.fhs_status == mountstat3.MNT3_OK, "MNT with AUTH_SYS: expected MNT3_OK, got " + mounted.fhs_status + ".");
+                    List<string> before = await DumpAsync(mount, ct).ConfigureAwait(false);
+
+                    mount.AuthSys = false;
+                    RpcMessageEnvelope umnt = await mount.CallAsync(Umnt, EncodePath(V3ComplianceServer.ExportPath), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(umnt, auth_stat.AUTH_TOOWEAK, "UMNT with AUTH_NONE");
+                    RpcMessageEnvelope umntAll = await mount.CallAsync(UmntAll, Array.Empty<byte>(), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(umntAll, auth_stat.AUTH_TOOWEAK, "UMNTALL with AUTH_NONE");
+
+                    mount.AuthSys = true;
+                    List<string> after = await DumpAsync(mount, ct).ConfigureAwait(false);
+                    V3Expect.True(after.SequenceEqual(before) && before.Count == 1, "Refused AUTH_NONE UMNT and UMNTALL must leave the mount list as it was (" + string.Join(", ", before) + "), got " + string.Join(", ", after) + ".");
+                },
+                cancellationToken);
+        }
+
+        private static Task AuthNoneReadOnlyProceduresAsync(CancellationToken cancellationToken)
+        {
+            return WithMountAsync(
+                async (server, mount, ct) =>
+                {
+                    _ = await MountAsync(mount, V3ComplianceServer.ExportPath, ct).ConfigureAwait(false);
+                    mount.AuthSys = false;
+                    RpcMessageEnvelope nullReply = await mount.CallAsync(0, Array.Empty<byte>(), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAccepted(nullReply, accept_stat.SUCCESS, "MOUNT NULL with AUTH_NONE");
+                    List<string> dump = await DumpAsync(mount, ct).ConfigureAwait(false);
+                    V3Expect.True(dump.Contains(V3ComplianceRpc.MachineName + ":" + V3ComplianceServer.ExportPath), "DUMP with AUTH_NONE must list the AUTH_SYS mount, got " + string.Join(", ", dump) + ".");
+                    RpcMessageEnvelope exportReply = await mount.CallAsync(Export, Array.Empty<byte>(), ct).ConfigureAwait(false);
+                    exports list = V3ComplianceRpc.Decode(exportReply, exports.ReadFrom, "EXPORT with AUTH_NONE");
+                    V3Expect.True(list.Value?.ex_dir?.Value is not null, "EXPORT with AUTH_NONE must list the exports.");
+                },
+                cancellationToken);
+        }
+
+        private static Task AuthNoneOptInAsync(CancellationToken cancellationToken)
+        {
+            return WithMountAsync(
+                async (server, mount, ct) =>
+                {
+                    mount.AuthSys = false;
+                    mountres3 anonymous = await MountAsync(mount, V3ComplianceServer.AnonymousExportPath, ct).ConfigureAwait(false);
+                    V3Expect.True(anonymous.fhs_status == mountstat3.MNT3_OK, "AUTH_NONE MNT of an export with AllowAuthNoneMount: expected MNT3_OK, got " + anonymous.fhs_status + ".");
+                    RpcMessageEnvelope other = await mount.CallAsync(Mnt, EncodePath(V3ComplianceServer.ExportPath), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(other, auth_stat.AUTH_TOOWEAK, "AUTH_NONE MNT of an export without AllowAuthNoneMount");
+                    RpcMessageEnvelope missing = await mount.CallAsync(Mnt, EncodePath("/not-exported"), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(missing, auth_stat.AUTH_TOOWEAK, "AUTH_NONE MNT of an unexported path");
+
+                    List<string> dump = await DumpAsync(mount, ct).ConfigureAwait(false);
+                    V3Expect.True(dump.SequenceEqual(new[] { "anonymous:" + V3ComplianceServer.AnonymousExportPath }), "DUMP must list the AUTH_NONE mount under the host name anonymous, got " + string.Join(", ", dump) + ".");
+
+                    RpcMessageEnvelope umntOther = await mount.CallAsync(Umnt, EncodePath(V3ComplianceServer.ExportPath), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAuthError(umntOther, auth_stat.AUTH_TOOWEAK, "AUTH_NONE UMNT of an export without AllowAuthNoneMount");
+                    RpcMessageEnvelope umnt = await mount.CallAsync(Umnt, EncodePath(V3ComplianceServer.AnonymousExportPath), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAccepted(umnt, accept_stat.SUCCESS, "AUTH_NONE UMNT of an export with AllowAuthNoneMount");
+                    V3Expect.True((await DumpAsync(mount, ct).ConfigureAwait(false)).Count == 0, "AUTH_NONE UMNT must remove the anonymous mount entry.");
+
+                    _ = await MountAsync(mount, V3ComplianceServer.AnonymousExportPath, ct).ConfigureAwait(false);
+                    RpcMessageEnvelope umntAll = await mount.CallAsync(UmntAll, Array.Empty<byte>(), ct).ConfigureAwait(false);
+                    V3ComplianceRpc.ExpectAccepted(umntAll, accept_stat.SUCCESS, "AUTH_NONE UMNTALL on a server with an AllowAuthNoneMount export");
+                    V3Expect.True((await DumpAsync(mount, ct).ConfigureAwait(false)).Count == 0, "AUTH_NONE UMNTALL must remove the anonymous mount entries.");
+
+                    mount.AuthSys = true;
+                    mountres3 withAuthSys = await MountAsync(mount, V3ComplianceServer.AnonymousExportPath, ct).ConfigureAwait(false);
+                    V3Expect.True(withAuthSys.fhs_status == mountstat3.MNT3_OK, "AUTH_SYS MNT of an AllowAuthNoneMount export: expected MNT3_OK, got " + withAuthSys.fhs_status + ".");
+                },
+                cancellationToken,
+                withAnonymousExport: true);
+        }
+
+        private static byte[] EncodePath(string path)
+        {
+            return V3ComplianceRpc.Encode(new dirpath { Value = path }, static (v, w) => v.WriteTo(w));
         }
 
         private static Task DumpAsync(CancellationToken cancellationToken)

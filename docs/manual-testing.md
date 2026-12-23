@@ -81,4 +81,5 @@ Script rules:
 - The menu client drives the NFSv3 mounted session; NFSv4 is reached from code, not from the menu.
 - The sample and test servers serve NFSv4.1 and NFSv4.2 when enabled (`--enable-nfs41`, `--enable-nfs42` on the sample; `v41 on`, `v42 on` in the test server).
 - The menu client cannot set a Kerberos principal, so `auth rpcsecgss` is not usable from it; the client's RPCSEC_GSS support is reached through `WithRpcSecGssKerberos` in code (see [known-limitations.md](known-limitations.md)).
+- With `auth none` the mount fails with `AUTH_TOOWEAK`: MOUNT `MNT` needs AUTH_SYS or better (RFC 1813 5.2.1) unless the export sets `OpenNfsExportDefinition.AllowAuthNoneMount`, which the sample and test servers do not. Use `auth authsys`.
 - Automated conformance results live in [interop-matrix.md](interop-matrix.md); a manual session is a smoke check, not a substitute.

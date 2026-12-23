@@ -17,6 +17,7 @@ OpenNFS 0.3.0 is alpha. This page lists what it does not do, and what has not be
 - NFSv3 `READDIR` and `READDIRPLUS` do not return `.` and `..`. RFC 1813 3.2 permits this: clients that need `.` "should implement it for themselves and not depend upon the server". Connectathon `basic/test6`, which expects both, is the one listed NFSv3 failure.
 - The NFSv3 duplicate request cache keys on the credential and verifier, and a retransmitted RPCSEC_GSS request carries a new sequence number, so such a retransmission runs again instead of being answered from the cache.
 - A host that reports neither `NfsPathInfo.FileId` nor a stable identity (`INfsObjectIdentity`) gets fileids hashed from the source path, so a rename changes them, which RFC 1813 2.5 and RFC 7530 5.8.2.21 do not allow. With either one, the fileid survives renames and is the same over NFSv3, NFSv4.0, NFSv4.1 and NFSv4.2. `LocalNfsFileSystem` reports `FileId` on Linux, macOS and Windows.
+- MOUNT v3 `MNT`, `UMNT` and `UMNTALL` with AUTH_NONE get `AUTH_ERROR` `AUTH_TOOWEAK` (RFC 1813 5.1.1 and 5.2), so a client that mounts with AUTH_NONE fails unless the export sets `OpenNfsExportDefinition.AllowAuthNoneMount`. `NULL`, `DUMP` and `EXPORT` answer AUTH_NONE. NFSv3 calls with AUTH_NONE are still served on any filehandle, and the `MNT` reply lists AUTH_NONE among the flavors.
 - Calls on one TCP connection are processed one at a time, in order. Clients get concurrency from several connections.
 
 ## The client

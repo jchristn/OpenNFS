@@ -95,9 +95,9 @@ namespace OpenNFS.Protocol.V3.Mount
                 case (uint)MOUNT_PROGRAM_Program.Procedure_MOUNT_V3_MOUNTPROC3_DUMP:
                     return HandleDump(request);
                 case (uint)MOUNT_PROGRAM_Program.Procedure_MOUNT_V3_MOUNTPROC3_UMNT:
-                    return HandleUnmount(request);
+                    return await HandleUnmountAsync(request, cancellationToken).ConfigureAwait(false);
                 case (uint)MOUNT_PROGRAM_Program.Procedure_MOUNT_V3_MOUNTPROC3_UMNTALL:
-                    return HandleUnmountAll(request);
+                    return await HandleUnmountAllAsync(request, cancellationToken).ConfigureAwait(false);
                 case (uint)MOUNT_PROGRAM_Program.Procedure_MOUNT_V3_MOUNTPROC3_EXPORT:
                     return await HandleExportAsync(request, cancellationToken).ConfigureAwait(false);
                 default:
@@ -113,6 +113,24 @@ namespace OpenNFS.Protocol.V3.Mount
                 xid: xid,
                 status: reject_stat.AUTH_ERROR,
                 authenticationStatus: auth_stat.AUTH_BADCRED);
+        }
+
+        private static RpcMessageEnvelope CreateTooWeakReply(uint xid)
+        {
+            return RpcMessageFactory.CreateRejectedReply(
+                xid: xid,
+                status: reject_stat.AUTH_ERROR,
+                authenticationStatus: auth_stat.AUTH_TOOWEAK);
+        }
+
+        /// <summary>
+        /// Tells whether the call carries no identity: an AUTH_NONE credential, or none at all. RFC 1813 5.1.1 allows
+        /// AUTH_NONE on NULL only, and 5.2.1, 5.2.3 and 5.2.4 require AUTH_UNIX or better for MNT, UMNT and UMNTALL.
+        /// </summary>
+        private static bool IsAnonymous(RpcMessageEnvelope request)
+        {
+            opaque_auth? credential = request.Header.body?.cbody?.cred;
+            return credential?.flavor is null || credential.flavor == auth_flavor.AUTH_NONE;
         }
 
         private static RpcMessageEnvelope CreateGarbageArgumentsReply(uint xid)
@@ -416,6 +434,14 @@ namespace OpenNFS.Protocol.V3.Mount
                     }
                 }
 
+                // RFC 1813 5.2.1: "AUTH_UNIX authentication or better is required", so AUTH_NONE is AUTH_ERROR AUTH_TOOWEAK
+                // (RFC 5531 9) unless the export opts in. A missing export answers the same way, so an anonymous caller
+                // learns nothing about which paths exist.
+                if (IsAnonymous(request) && (matchingExport is null || !matchingExport.AllowAuthNoneMount))
+                {
+                    return CreateTooWeakReply(request.Header.xid);
+                }
+
                 if (matchingExport is null)
                 {
                     return CreateMountResponse(
@@ -505,7 +531,7 @@ namespace OpenNFS.Protocol.V3.Mount
             }
         }
 
-        private RpcMessageEnvelope HandleUnmount(RpcMessageEnvelope request)
+        private async Task<RpcMessageEnvelope> HandleUnmountAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
         {
             if (!TryReadPayload(request, dirpath.ReadFrom, out dirpath requestedPath, out RpcMessageEnvelope? payloadErrorReply))
             {
@@ -515,6 +541,19 @@ namespace OpenNFS.Protocol.V3.Mount
             if (!TryResolveHostName(request, out string hostName, out RpcMessageEnvelope? credentialErrorReply))
             {
                 return credentialErrorReply!;
+            }
+
+            // RFC 1813 5.2.3: AUTH_UNIX or better is required; AUTH_NONE may only remove a mount of an export that admits it.
+            if (IsAnonymous(request))
+            {
+                RpcMessageEnvelope? refusal = await RefuseAnonymousAsync(
+                    request.Header.xid,
+                    exportDefinition => string.Equals(exportDefinition.ExportPath, requestedPath.Value, StringComparison.Ordinal),
+                    cancellationToken).ConfigureAwait(false);
+                if (refusal is not null)
+                {
+                    return refusal;
+                }
             }
 
             lock (_syncRoot)
@@ -535,7 +574,7 @@ namespace OpenNFS.Protocol.V3.Mount
                 status: accept_stat.SUCCESS);
         }
 
-        private RpcMessageEnvelope HandleUnmountAll(RpcMessageEnvelope request)
+        private async Task<RpcMessageEnvelope> HandleUnmountAllAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
         {
             if (!TryReadVoidPayload(request, out RpcMessageEnvelope? payloadErrorReply))
             {
@@ -545,6 +584,19 @@ namespace OpenNFS.Protocol.V3.Mount
             if (!TryResolveHostName(request, out string hostName, out RpcMessageEnvelope? credentialErrorReply))
             {
                 return credentialErrorReply!;
+            }
+
+            // RFC 1813 5.2.4: AUTH_UNIX or better is required; AUTH_NONE is accepted only when some export admits it.
+            if (IsAnonymous(request))
+            {
+                RpcMessageEnvelope? refusal = await RefuseAnonymousAsync(
+                    request.Header.xid,
+                    static _ => true,
+                    cancellationToken).ConfigureAwait(false);
+                if (refusal is not null)
+                {
+                    return refusal;
+                }
             }
 
             lock (_syncRoot)
@@ -562,6 +614,43 @@ namespace OpenNFS.Protocol.V3.Mount
             return RpcMessageFactory.CreateAcceptedReply(
                 xid: request.Header.xid,
                 status: accept_stat.SUCCESS);
+        }
+
+        /// <summary>
+        /// Returns AUTH_ERROR AUTH_TOOWEAK unless an export the predicate selects has <see cref="OpenNfsExportDefinition.AllowAuthNoneMount"/>
+        /// set, in which case it returns null and the AUTH_NONE call goes on. SYSTEM_ERR when the exports cannot be read.
+        /// </summary>
+        private async Task<RpcMessageEnvelope?> RefuseAnonymousAsync(
+            uint xid,
+            Func<OpenNfsExportDefinition, bool> selects,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyList<OpenNfsExportDefinition> configuredExports;
+            try
+            {
+                configuredExports = await _server.GetExportsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return RpcMessageFactory.CreateAcceptedReply(
+                    xid: xid,
+                    status: accept_stat.SYSTEM_ERR);
+            }
+
+            for (int index = 0; index < configuredExports.Count; index++)
+            {
+                OpenNfsExportDefinition exportDefinition = configuredExports[index];
+                if (exportDefinition.AllowAuthNoneMount && selects(exportDefinition))
+                {
+                    return null;
+                }
+            }
+
+            return CreateTooWeakReply(xid);
         }
 
         private RpcMessageEnvelope CreateMountResponse(uint xid, mountres3 response)

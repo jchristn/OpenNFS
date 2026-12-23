@@ -132,8 +132,8 @@ namespace Test.Shared
 
             await using HardeningGssTestClient mount = await HardeningGssTestClient.ConnectAsync(server.Application.MountPort, 100005U, 3U, cancellationToken).ConfigureAwait(false);
             uint xid = HardeningGssTestClient.NewXid();
-            HardeningReadResult mnt = await mount.CallAuthNoneAsync(xid, HardeningGssNfs3Payloads.MountProcMnt, HardeningGssNfs3Payloads.Mount("/data"), cancellationToken).ConfigureAwait(false);
-            HardeningRpcWire.RequireAccepted(mnt.Reply, xid, accept_stat.SUCCESS, "MNT /data with AUTH_NONE");
+            HardeningReadResult mnt = await mount.CallAuthSysAsync(xid, HardeningGssNfs3Payloads.MountProcMnt, HardeningGssNfs3Payloads.Mount("/data"), cancellationToken).ConfigureAwait(false);
+            HardeningRpcWire.RequireAccepted(mnt.Reply, xid, accept_stat.SUCCESS, "MNT /data with AUTH_SYS");
             HardeningGssNfs3Payloads.ReadMount(mnt.Reply!.ProcedurePayload.ToArray(), out System.Collections.Generic.IReadOnlyList<int> flavors);
             Require(string.Join(",", flavors) == "0,1", "Without a mechanism MNT must offer AUTH_NONE and AUTH_SYS only; got " + string.Join(",", flavors) + ".");
 

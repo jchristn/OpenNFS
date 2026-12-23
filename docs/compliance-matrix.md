@@ -437,40 +437,40 @@ Suite `Compliance-MOUNTv3`.
 
 | Entry | No. | Kind | Level | Spec | Server | Client | Cases (S/C/X) | Errors tested | Existing wire cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `NULL` | 0 | procedure | REQ | RFC 1813 5.2.0 | yes | yes | 1/2/1 | 0/0 | `MountV3Suites.MountExportUnmountRoundTrip` |
-| `MNT` | 1 | procedure | REQ | RFC 1813 5.2.1 | yes | yes | 5/2/1 | 4/7 | `MountV3Suites.MountExportUnmountRoundTrip`, `MountV3Suites.ExportListsConfiguredRootsAndMissingMountReturnsNoEnt`, `MountV3Suites.MountAuthorizationFiltersVisibleExportsAndDeniesMounts`, `InteropSuites.LinuxKernelClientMountsOpenNfsServer` |
-| `DUMP` | 2 | procedure | REQ | RFC 1813 5.2.2 | yes | yes | 1/2/1 | 0/0 | `MountV3Suites.MountExportUnmountRoundTrip` |
-| `UMNT` | 3 | procedure | REQ | RFC 1813 5.2.3 | yes | yes | 1/2/1 | 1/2 | `MountV3Suites.MountExportUnmountRoundTrip` |
-| `UMNTALL` | 4 | procedure | REQ | RFC 1813 5.2.4 | yes | yes | 1/2/1 | 0/1 | `MountV3Suites.MountExportUnmountRoundTrip` |
-| `EXPORT` | 5 | procedure | REQ | RFC 1813 5.2.5 | yes | yes | 1/2/1 | 0/0 | `MountV3Suites.ExportListsConfiguredRootsAndMissingMountReturnsNoEnt`, `MountV3Suites.MountAuthorizationFiltersVisibleExportsAndDeniesMounts` |
+| `NULL` | 0 | procedure | REQ | RFC 1813 5.2.0 | yes | yes | 2/2/1 | 0/0 | `MountV3Suites.MountExportUnmountRoundTrip` |
+| `MNT` | 1 | procedure | REQ | RFC 1813 5.2.1 | yes | yes | 6/2/1 | 4/7 | `MountV3Suites.MountExportUnmountRoundTrip`, `MountV3Suites.ExportListsConfiguredRootsAndMissingMountReturnsNoEnt`, `MountV3Suites.MountAuthorizationFiltersVisibleExportsAndDeniesMounts`, `InteropSuites.LinuxKernelClientMountsOpenNfsServer` |
+| `DUMP` | 2 | procedure | REQ | RFC 1813 5.2.2 | yes | yes | 2/2/1 | 0/0 | `MountV3Suites.MountExportUnmountRoundTrip` |
+| `UMNT` | 3 | procedure | REQ | RFC 1813 5.2.3 | yes | yes | 3/2/1 | 2/2 | `MountV3Suites.MountExportUnmountRoundTrip` |
+| `UMNTALL` | 4 | procedure | REQ | RFC 1813 5.2.4 | yes | yes | 3/2/1 | 1/1 | `MountV3Suites.MountExportUnmountRoundTrip` |
+| `EXPORT` | 5 | procedure | REQ | RFC 1813 5.2.5 | yes | yes | 2/2/1 | 0/0 | `MountV3Suites.ExportListsConfiguredRootsAndMissingMountReturnsNoEnt`, `MountV3Suites.MountAuthorizationFiltersVisibleExportsAndDeniesMounts` |
 
 <details><summary>Cases and errors per entry</summary>
 
 - `MOUNTv3:NULL`
-  - server cases: `Compliance-MOUNTv3.NullReturnsEmptySuccess`
+  - server cases: `Compliance-MOUNTv3.NullReturnsEmptySuccess`, `Compliance-MOUNTv3.NullDumpAndExportAcceptAuthNone`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.NullRoundTrip`
 - `MOUNTv3:MNT`
-  - server cases: `Compliance-MOUNTv3.MntReturnsHandleAndFlavors`, `Compliance-MOUNTv3.MntMissingExportIsNoEnt`, `Compliance-MOUNTv3.MntDeniedExportIsAcces`, `Compliance-MOUNTv3.MntGarbageIsGarbageArgs`, `Compliance-MOUNTv3.MntWithAuthNoneIsTooWeak` (skipped)
+  - server cases: `Compliance-MOUNTv3.MntReturnsHandleAndFlavors`, `Compliance-MOUNTv3.MntMissingExportIsNoEnt`, `Compliance-MOUNTv3.MntDeniedExportIsAcces`, `Compliance-MOUNTv3.MntGarbageIsGarbageArgs`, `Compliance-MOUNTv3.MntWithAuthNoneIsTooWeak`, `Compliance-MOUNTv3.AuthNoneMountOnOptInExport`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.MntRoundTrip`
   - errors: `MNT3ERR_NOENT` (tested), `MNT3ERR_IO`, `MNT3ERR_ACCES` (tested), `MNT3ERR_NOTDIR`, `MNT3ERR_NAMETOOLONG`, `GARBAGE_ARGS` (tested), `AUTH_TOOWEAK` (tested)
 - `MOUNTv3:DUMP`
-  - server cases: `Compliance-MOUNTv3.DumpListsMountedDirectories`
+  - server cases: `Compliance-MOUNTv3.NullDumpAndExportAcceptAuthNone`, `Compliance-MOUNTv3.DumpListsMountedDirectories`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.DumpRoundTrip`
 - `MOUNTv3:UMNT`
-  - server cases: `Compliance-MOUNTv3.UmntRemovesMountEntry`
+  - server cases: `Compliance-MOUNTv3.UmntAndUmntAllWithAuthNoneAreTooWeak`, `Compliance-MOUNTv3.AuthNoneMountOnOptInExport`, `Compliance-MOUNTv3.UmntRemovesMountEntry`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.UmntRoundTrip`
-  - errors: `GARBAGE_ARGS` (tested), `AUTH_TOOWEAK`
+  - errors: `GARBAGE_ARGS` (tested), `AUTH_TOOWEAK` (tested)
 - `MOUNTv3:UMNTALL`
-  - server cases: `Compliance-MOUNTv3.UmntAllRemovesEveryEntry`
+  - server cases: `Compliance-MOUNTv3.UmntAndUmntAllWithAuthNoneAreTooWeak`, `Compliance-MOUNTv3.AuthNoneMountOnOptInExport`, `Compliance-MOUNTv3.UmntAllRemovesEveryEntry`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.UmntAllRoundTrip`
-  - errors: `AUTH_TOOWEAK`
+  - errors: `AUTH_TOOWEAK` (tested)
 - `MOUNTv3:EXPORT`
-  - server cases: `Compliance-MOUNTv3.ExportListsExportsWithGroups`
+  - server cases: `Compliance-MOUNTv3.NullDumpAndExportAcceptAuthNone`, `Compliance-MOUNTv3.ExportListsExportsWithGroups`
   - client cases: `Compliance-MOUNTv3.ClientMountProcedures`, `Compliance-MOUNTv3.ClientMountAgainstLinuxKnfsd`
   - XDR cases: `Compliance-MOUNTv3.ExportRoundTrip`
 

@@ -30,6 +30,9 @@ namespace Test.Shared.Compliance
         /// <summary>An export the mount authorization denies, so MNT of it is MNT3ERR_ACCES.</summary>
         internal const string DeniedExportPath = "/denied";
 
+        /// <summary>An export with <c>AllowAuthNoneMount</c>, present only on servers started with <c>withAnonymousExport</c>.</summary>
+        internal const string AnonymousExportPath = "/anon";
+
         private readonly OpenNfsServerApplication _Application;
 
         private V3ComplianceServer(OpenNfsServerApplication application, string rootDirectory)
@@ -67,8 +70,9 @@ namespace Test.Shared.Compliance
         /// </summary>
         /// <param name="withLocking">Whether the host provides byte-range locking (NLM answers NLM4_DENIED_NOLOCKS or similar without it).</param>
         /// <param name="cancellationToken">Cancellation token.</param>
+        /// <param name="withAnonymousExport">Whether to add <see cref="AnonymousExportPath"/>, which admits AUTH_NONE MNT.</param>
         /// <returns>The running server.</returns>
-        internal static async Task<V3ComplianceServer> StartAsync(bool withLocking, CancellationToken cancellationToken)
+        internal static async Task<V3ComplianceServer> StartAsync(bool withLocking, CancellationToken cancellationToken, bool withAnonymousExport = false)
         {
             string rootDirectory = Path.Combine(Path.GetTempPath(), "onfs-comp-v3", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(rootDirectory, "export"));
@@ -93,6 +97,12 @@ namespace Test.Shared.Compliance
             if (withLocking)
             {
                 builder.UseLocking(new V3ComplianceLocking());
+            }
+
+            if (withAnonymousExport)
+            {
+                Directory.CreateDirectory(Path.Combine(rootDirectory, "anon"));
+                builder.AddExport(new OpenNfsExportDefinition(AnonymousExportPath, Path.Combine(rootDirectory, "anon")) { AllowAuthNoneMount = true });
             }
 
             OpenNfsServerApplication application = builder.BuildApplication(new OpenNfsServerApplicationOptions
