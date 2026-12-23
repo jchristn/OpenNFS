@@ -345,7 +345,9 @@ namespace OpenNFS.Server.FileHandles
                 || handleBytes.Length > InlineHandleLimitBytes
                 || !handleBytes.Slice(0, _PrefixBytes.Length).SequenceEqual(_PrefixBytes))
             {
-                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false)));
+                // Bytes of a length or prefix this provider never writes fail its consistency checks: malformed, not stale
+                // (RFC 7530 4.2.3, RFC 8881 15.1.2.1 NFS4ERR_BADHANDLE).
+                return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false) { IsMalformed = true }));
             }
 
             ReadOnlySpan<byte> payloadBytes = handleBytes.Slice(0, handleBytes.Length - AuthenticatorLengthBytes);

@@ -44,7 +44,15 @@ namespace Test.Shared
             await ExpectRefusedAsync(() => fileSystem.DeletePathAsync(new NfsDeletePathRequest(up, "canary.txt", NfsPathKind.File, cancellationToken)), "DeletePathAsync under a symbolic link").ConfigureAwait(false);
             await ExpectRefusedAsync(() => fileSystem.RenamePathAsync(new NfsRenamePathRequest(up, "canary.txt", export, "stolen.txt", NfsPathKind.File, false, cancellationToken)), "RenamePathAsync from under a symbolic link").ConfigureAwait(false);
             await ExpectRefusedAsync(() => fileSystem.RenamePathAsync(new NfsRenamePathRequest(export, "hello.txt", up, "created.txt", NfsPathKind.File, false, cancellationToken)), "RenamePathAsync to under a symbolic link").ConfigureAwait(false);
-            await ExpectRefusedAsync(() => fileSystem.CreateHardLinkAsync(new NfsCreateHardLinkRequest(canaryLink, export, "hard", cancellationToken)), "CreateHardLinkAsync of a symbolic link").ConfigureAwait(false);
+            // RFC 7530 16.9 and RFC 1813 3.3.15: LINK of a symbolic link gives the link itself a second name, never its
+            // target; the new name must be a symbolic link, not a hard link to the canary outside the export.
+            NfsCreateHardLinkResponse hardLink = await fileSystem.CreateHardLinkAsync(new NfsCreateHardLinkRequest(canaryLink, export, "hard", cancellationToken)).ConfigureAwait(false);
+            FileSystemInfo hardLinkInfo = new FileInfo(Path.Combine(export, "hard"));
+            Expect(
+                hardLink.LinkPathInfo.Kind == NfsPathKind.SymbolicLink && hardLinkInfo.LinkTarget is not null,
+                "CreateHardLinkAsync of a symbolic link must link the symbolic link itself, not its target.");
+            File.Delete(Path.Combine(export, "hard"));
+            tree.ExpectCanariesUntouched("CreateHardLinkAsync of a symbolic link");
             await ExpectRefusedAsync(() => fileSystem.CreateHardLinkAsync(new NfsCreateHardLinkRequest(Path.Combine(export, "hello.txt"), up, "created.txt", cancellationToken)), "CreateHardLinkAsync to under a symbolic link").ConfigureAwait(false);
             await ExpectRefusedAsync(() => fileSystem.SetAttributesAsync(new NfsSetAttributesRequest(canaryLink, NfsPathKind.SymbolicLink, size: 0UL, cancellationToken: cancellationToken)), "SetAttributesAsync of a size on a symbolic link").ConfigureAwait(false);
             await fileSystem.SetAttributesAsync(new NfsSetAttributesRequest(canaryLink, NfsPathKind.SymbolicLink, mode: 0x1FFU, modificationTimeUtc: DateTimeOffset.UtcNow, accessTimeUtc: DateTimeOffset.UtcNow, cancellationToken: cancellationToken)).ConfigureAwait(false);

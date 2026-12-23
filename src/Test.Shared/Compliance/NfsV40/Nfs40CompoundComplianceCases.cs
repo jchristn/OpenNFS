@@ -146,7 +146,18 @@ namespace Test.Shared.Compliance
             longHandle.WriteUInt32(22U);
             longHandle.WriteVariableOpaque(new byte[129]);
             byte[] oversizedPutFh = RawCompound(1U, longHandle.ToArray());
-            await ExpectBadXdrAsync(client, oversizedPutFh, nfs_opnum4.OP_PUTFH, 0, cancellationToken).ConfigureAwait(false);
+            RpcMessageEnvelope oversizedReply = await client.SendRawAsync(oversizedPutFh, cancellationToken).ConfigureAwait(false);
+            if (oversizedReply.Header.body?.rbody?.areply?.reply_data?.stat != accept_stat.GARBAGE_ARGS)
+            {
+                // nfs_fh4 is opaque<NFS4_FHSIZE>, so the argument does not decode (NFS4ERR_BADXDR, 15.2.4); a handle the
+                // server could never have issued also fails its consistency checks (NFS4ERR_BADHANDLE, 13.1.2.1), and
+                // the server may report either.
+                COMPOUND4res oversized = Nfs40ComplianceClient.DecodeReply(oversizedReply);
+                nfsstat4? putFhStatus = oversized.resarray is { Length: 1 } && oversized.resarray[0].resop == nfs_opnum4.OP_PUTFH ? Nfs40Ops.StatusOf(oversized.resarray[0]) : null;
+                Nfs40Check.That(
+                    putFhStatus == nfsstat4.NFS4ERR_BADXDR || putFhStatus == nfsstat4.NFS4ERR_BADHANDLE,
+                    "PUTFH of a handle longer than NFS4_FHSIZE must end the COMPOUND with NFS4ERR_BADXDR or NFS4ERR_BADHANDLE" + Nfs40Check.Describe(oversized) + ".");
+            }
         }
 
         private static async Task ExpectBadXdrAsync(Nfs40ComplianceClient client, byte[] payload, nfs_opnum4 operation, int index, CancellationToken cancellationToken)

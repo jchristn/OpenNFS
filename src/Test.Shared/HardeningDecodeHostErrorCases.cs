@@ -135,7 +135,9 @@ namespace Test.Shared
                 Nfs4OpReadDir,
                 "NFSv4.0 READDIR asking for every attribute",
                 cancellationToken).ConfigureAwait(false);
-            ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp);
+            // Every bit includes time_access_set and time_modify_set, which are write-only: RFC 7530 5.5 and 16.24.4 make
+            // asking for them NFS4ERR_INVAL.
+            ExpectStatus(status, "NFSv4.0 READDIR asking for every attribute", 0, Nfs4ErrAttrNotSupp, Nfs4ErrInval);
         }
 
         internal static async Task HostPermissionErrorsAreAccesAsync(CancellationToken cancellationToken)

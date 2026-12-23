@@ -4,7 +4,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
-    using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Requests;
+    using OpenNFS.Server.Responses;
 
     /// <summary>
     /// Read-only export checks for NFSv3. RFC 1813 lists NFS3ERR_ROFS ("a modifying operation was attempted on a
@@ -25,9 +26,26 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             ArgumentNullException.ThrowIfNull(server);
             ArgumentNullException.ThrowIfNull(target);
 
-            OpenNfsExportDefinition? export =
-                await NfsNamespaceSupport.FindExportAsync(server, target.ExportPath, cancellationToken).ConfigureAwait(false);
-            return export?.ReadOnly == true;
+            // Only the configured read-only flag matters here, so the provider's definitions are read as they are: the
+            // source path checks of OpenNfsServer.GetExportsAsync belong to MOUNT and handle creation, not to every
+            // modifying call.
+            NfsGetExportsResponse? exports =
+                await server.Settings.ExportProvider.GetExportsAsync(new NfsGetExportsRequest(cancellationToken)).ConfigureAwait(false);
+            if (exports is null)
+            {
+                return false;
+            }
+
+            for (int index = 0; index < exports.Exports.Count; index++)
+            {
+                OpenNfsExportDefinition? export = exports.Exports[index];
+                if (export is not null && string.Equals(export.ExportPath, target.ExportPath, StringComparison.Ordinal))
+                {
+                    return export.ReadOnly;
+                }
+            }
+
+            return false;
         }
     }
 }
