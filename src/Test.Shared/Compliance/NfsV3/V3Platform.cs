@@ -31,6 +31,24 @@ namespace Test.Shared.Compliance
         }
 
         /// <summary>
+        /// Gets a skip reason for cases that set a mode with group or other bits through SETATTR and read it back: null on
+        /// Linux and macOS, otherwise the reason. On Windows <c>LocalNfsFileSystem</c> stores only the owner write bit (as
+        /// the read-only attribute), so a mode such as 0600 cannot be read back; see docs/known-limitations.md.
+        /// </summary>
+        internal static string? ModeBitsSkipReason
+        {
+            get
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    return "Windows has no Unix permission bits: LocalNfsFileSystem stores only the owner write bit, as the read-only attribute, so a SETATTR mode such as 0600 cannot be read back on this host (docs/known-limitations.md).";
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Sets Unix permission bits on a path; does nothing on Windows.
         /// </summary>
         /// <param name="path">Path.</param>

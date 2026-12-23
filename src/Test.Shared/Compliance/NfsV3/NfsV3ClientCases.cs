@@ -26,7 +26,7 @@ namespace Test.Shared.Compliance
             return new List<TestCaseDescriptor>
             {
                 ComplianceCases.Client(Protocol, "ClientNullPings", "RFC 1813 3.3.0: the client's NFSv3 ping (NULL) completes", new[] { "NULL" }, NullAsync),
-                ComplianceCases.Client(Protocol, "ClientAttributeProcedures", "RFC 1813 3.3.1, 3.3.2, 3.3.4: the client decodes GETATTR attributes, SETATTR wcc and ACCESS rights, and maps NFS3ERR_NOT_SYNC", new[] { "GETATTR", "SETATTR", "ACCESS" }, AttributesAsync, new[] { "SETATTR:NFS3ERR_NOT_SYNC" }),
+                ComplianceCases.Client(Protocol, "ClientAttributeProcedures", "RFC 1813 3.3.1, 3.3.2, 3.3.4: the client decodes GETATTR attributes, SETATTR wcc and ACCESS rights, and maps NFS3ERR_NOT_SYNC", new[] { "GETATTR", "SETATTR", "ACCESS" }, AttributesAsync, new[] { "SETATTR:NFS3ERR_NOT_SYNC" }, skipReason: V3Platform.ModeBitsSkipReason),
                 ComplianceCases.Client(Protocol, "ClientLookupReadLinkRead", "RFC 1813 3.3.3, 3.3.5, 3.3.6: the client decodes LOOKUP handles and attributes, READLINK text and READ data, count and eof, and maps NFS3ERR_NOENT", new[] { "LOOKUP", "READLINK", "READ" }, LookupReadAsync, new[] { "LOOKUP:NFS3ERR_NOENT" }),
                 ComplianceCases.Client(Protocol, "ClientWriteCommit", "RFC 1813 3.3.7, 3.3.21: the client decodes WRITE count, committed and verifier, and COMMIT's matching verifier", new[] { "WRITE", "COMMIT" }, WriteCommitAsync),
                 ComplianceCases.Client(Protocol, "ClientCreateMkdirSymlink", "RFC 1813 3.3.8 to 3.3.10: the client decodes the handles, attributes and dir_wcc of CREATE, MKDIR and SYMLINK, and maps NFS3ERR_EXIST", new[] { "CREATE", "MKDIR", "SYMLINK" }, CreateAsync, new[] { "CREATE:NFS3ERR_EXIST" }),

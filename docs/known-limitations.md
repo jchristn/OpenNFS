@@ -4,8 +4,8 @@ OpenNFS 0.3.0 is alpha. This page lists what it does not do, and what has not be
 
 ## Platforms
 
-- **Windows has not been tested.** The code builds for Windows and `LocalNfsFileSystem` has Windows paths (hard links through `CreateHardLinkW`, names Windows cannot store rejected with `NFS3ERR_INVAL`), but no suite has run on Windows. Development and verification have been on macOS (Apple silicon) and on Linux in Docker.
-- `.github/workflows/tests.yaml` describes runs on Ubuntu, Windows and macOS, but the workflow has not yet run on GitHub, so no hosted run backs any result.
+- **Windows is barely tested.** The first GitHub run of the suite on `windows-latest` (0.3.0, run 51374275428) found the Windows gaps fixed or listed on this page; the fixes have not yet run on Windows. Development and verification have been on macOS (Apple silicon) and on Linux in Docker.
+- `.github/workflows/tests.yaml` runs the suite on Ubuntu, Windows and macOS. The hosted macOS and Windows runners have no Linux Docker engine, so every Docker-backed case (kernel client, knfsd, nfs-ganesha, pynfs, Connectathon, the Kerberos KDC) reports Skipped there with the probe's reason; only `ubuntu-latest` runs them.
 - RPC-with-TLS needs TLS 1.3, which the .NET TLS stack on macOS lacks, so TLS handshakes need Linux. The Docker Desktop kernel has no kernel TLS, so the Linux kernel client's `xprtsec=tls` and `xprtsec=mtls` mounts have not been run; those cases skip. See [rpc-with-tls.md](rpc-with-tls.md).
 
 ## Protocol
@@ -31,7 +31,11 @@ The built-in file system is a reference host over local directories. It acts wit
 - It reports no owner of its own: NFSv3 attributes carry uid 0 for every object, and NFSv4 clients without an id mapper show the owner as `nobody`. Because uid 0 is the owner a client sees, an AUTH_SYS caller with uid 0 keeps reading and writing a file after its mode forbids it (the owner override of RFC 1813 4.4).
 - It implements neither `INfsSparse` nor `INfsCopyClone`, so `ALLOCATE`, `DEALLOCATE`, `READ_PLUS`, `SEEK`, `COPY` and `CLONE` are `NFS4ERR_NOTSUPP` on it. ALLOCATE is OPTIONAL (RFC 7862 13, 15.1); pynfs `ALLOC1` to `ALLOC3` are listed for that reason.
 - It cannot create block or character devices unless the server process may, so `CREATE` of those types is `NFS4ERR_BADTYPE` and the pynfs device variants are listed.
-- On Windows, fileids are derived from the path, so a renamed file gets a new fileid; files removed while open are retained only on Linux and macOS.
+- On Windows:
+  - Fileids are the NTFS file index mixed with the volume serial number, so hard links share one and a rename keeps it. ReFS reports a 64-bit approximation of its 128-bit file ids, which may not be unique.
+  - There are no Unix permission bits. Only the owner write bit of a mode is stored, as the read-only attribute; group, other, execute, setuid, setgid and sticky bits in a `SETATTR` are not stored, and the attributes returned after it show what was stored. The cases `Compliance-NFSv3.SetAttrChangesModeAndSizeWithWcc` and `Compliance-NFSv3.ClientAttributeProcedures`, which set mode 0600 and read it back, skip on Windows for that reason (`V3Platform.ModeBitsSkipReason`), as do the cases that need a mode 0000 file to be unreadable (`V3Platform.PermissionSkipReason`).
+  - The change attribute follows the last write time, which NTFS takes from the system clock tick. After a CREATE, LINK, REMOVE or RENAME that left a directory's last write time unchanged, the server moves it 100 ns past its old value so `change_info4` differs (RFC 7530 3.3.3). A `SETATTR` that changes only the mode, and two writes to one file within one clock tick that leave its size unchanged, do not change it.
+  - Files removed while open are not retained: they are retained only on Linux and macOS.
 
 ## Verification gaps
 

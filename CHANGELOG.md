@@ -5,6 +5,8 @@
 ### Fixed
 
 - `docs/compliance-matrix.md` no longer depends on the host that rendered it. `(skipped)` now marks only cases skipped on every host (a recorded known violation or gap); a case the host cannot run (no Docker, no TLS 1.3, no Unix permission bits, no Kerberos KDC) skips at run time with its reason and is not marked. `Compliance-Inventory.MatrixDocumentIsCurrent` failed on the GitHub Windows and macOS runners because the checked-in file had been rendered on a Mac with Docker.
+- `LocalNfsFileSystem` on Windows reports a real link count and fileid: `nlink` and `numlinks` come from `GetFileInformationByHandle`, and the fileid is the NTFS file index mixed with the volume serial number, so a hard link and its original share one fileid and a rename keeps it (RFC 1813 2.5, RFC 7530 5.8.2.6 and 5.8.2.21). The link count was always 1 and the fileid came from the path.
+- `LocalNfsFileSystem` on Windows: a CREATE, LINK, REMOVE or RENAME now always changes the directory's change attribute, so `change_info4` before and after differ (RFC 7530 3.3.3). NTFS takes the last write time from the clock tick, so two changes within one tick left it unchanged; the server now moves it 100 ns past its old value when it did not advance.
 - Client telemetry: a transport attempt that the response timeout abandons is recorded on `opennfs.client.rpc.attempt.duration` as `opennfs.outcome=exception` with `error.type=System.TimeoutException`. It was recorded as `cancelled` with `System.OperationCanceledException`, which means the caller cancelled. The refused-connect case also leaves room for Windows, which retries a connect to a closed loopback port for about two seconds before it reports the refusal.
 
 ## [0.3.0] - 2026-12-23

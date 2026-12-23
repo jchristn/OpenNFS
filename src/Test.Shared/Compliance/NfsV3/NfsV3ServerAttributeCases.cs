@@ -27,7 +27,7 @@ namespace Test.Shared.Compliance
             {
                 ComplianceCases.Server(Protocol, "NullReturnsEmptySuccess", "RFC 1813 3.3.0: NULL returns an accepted SUCCESS reply with no result", new[] { "NULL" }, NullAsync),
                 ComplianceCases.Server(Protocol, "GetAttrReturnsCompleteAttributes", "RFC 1813 3.3.1: GETATTR returns every fattr3 field with the object's type, size and link count", new[] { "GETATTR" }, GetAttrAsync),
-                ComplianceCases.Server(Protocol, "SetAttrChangesModeAndSizeWithWcc", "RFC 1813 3.3.2: SETATTR sets mode and size and returns obj_wcc with before and after attributes", new[] { "SETATTR" }, SetAttrAsync),
+                ComplianceCases.Server(Protocol, "SetAttrChangesModeAndSizeWithWcc", "RFC 1813 3.3.2: SETATTR sets mode and size and returns obj_wcc with before and after attributes", new[] { "SETATTR" }, SetAttrAsync, skipReason: V3Platform.ModeBitsSkipReason),
                 ComplianceCases.Server(Protocol, "SetAttrGuardMismatchIsNotSync", "RFC 1813 3.3.2: a sattrguard3 ctime that does not match is NFS3ERR_NOT_SYNC and changes nothing", new[] { "SETATTR" }, SetAttrGuardAsync, new[] { "SETATTR:NFS3ERR_NOT_SYNC" }),
                 ComplianceCases.Server(Protocol, "SetAttrOnReadOnlyExportIsRofs", "RFC 1813 3.3.2: SETATTR on a read-only export is NFS3ERR_ROFS", new[] { "SETATTR" }, SetAttrReadOnlyAsync, new[] { "SETATTR:NFS3ERR_ROFS" }),
                 ComplianceCases.Server(Protocol, "SetAttrSizeOfDirectoryIsInval", "RFC 1813 3.3.2: setting the size of a directory is refused with NFS3ERR_INVAL (or NFS3ERR_ISDIR)", new[] { "SETATTR" }, SetAttrDirectorySizeAsync, new[] { "SETATTR:NFS3ERR_INVAL" }),
