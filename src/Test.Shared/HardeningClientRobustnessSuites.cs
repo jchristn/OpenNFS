@@ -37,10 +37,10 @@ namespace Test.Shared
                 Case("NonRpcRecordFailsFast", "A well-framed record that is not an RPC message fails the call at once and closes the connection", ExecuteNonRpcRecordAsync),
                 Case("InvalidReplyStatFailsFast", "A REPLY with an undefined reply_stat discriminant fails the call at once with a client exception", ExecuteInvalidReplyStatAsync),
                 Case("CallInsteadOfReplyTimesOut", "A CALL message carrying the request xid is not taken as the reply; the call times out", ExecuteCallInsteadOfReplyAsync),
-                Case("HugeFragment7FFFFFFFFailsWithoutAllocating", "A last-fragment header of length 0x7FFFFFFF followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentMaxAsync),
-                Case("HugeFragment7FFFFF00FailsWithoutAllocating", "A last-fragment header of length 0x7FFFFF00 followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentNearMaxAsync),
-                Case("HugeFragmentUnderRaisedLimitGrowsOnlyAsDataArrives", "With the reply limit raised to int.MaxValue a 0x7FFFFF00 header followed by 1 MiB and a stall times out with a small allocation", ExecuteHugeFragmentRaisedLimitAsync),
-                Case("FragmentFloodOverReplyLimitFailsFast", "One-byte non-last fragments past MaximumReplyRecordLength fail the call at once with OpenNfsClientIoException (RpcRecordLimitException)", ExecuteFragmentFloodOverLimitAsync),
+                AllocationCase("HugeFragment7FFFFFFFFailsWithoutAllocating", "A last-fragment header of length 0x7FFFFFFF followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentMaxAsync),
+                AllocationCase("HugeFragment7FFFFF00FailsWithoutAllocating", "A last-fragment header of length 0x7FFFFF00 followed by nothing fails cleanly without allocating a buffer of that size", ExecuteHugeFragmentNearMaxAsync),
+                AllocationCase("HugeFragmentUnderRaisedLimitGrowsOnlyAsDataArrives", "With the reply limit raised to int.MaxValue a 0x7FFFFF00 header followed by 1 MiB and a stall times out with a small allocation", ExecuteHugeFragmentRaisedLimitAsync),
+                AllocationCase("FragmentFloodOverReplyLimitFailsFast", "One-byte non-last fragments past MaximumReplyRecordLength fail the call at once with OpenNfsClientIoException (RpcRecordLimitException)", ExecuteFragmentFloodOverLimitAsync),
                 Case("MaximumReplyRecordLengthSettingIsValidated", "MaximumReplyRecordLength defaults to 16842752, accepts 4096 through int.MaxValue, and rejects smaller values", ExecuteReplyLimitSettingAsync),
                 Case("ZeroLengthFragmentFloodTimesOut", "Many zero-length non-last fragments followed by nothing time out without unbounded memory", ExecuteZeroLengthFloodAsync),
                 Case("StallAfterAcceptTimesOut", "A server that accepts and never replies times out and the client closes the black-holed connection", ExecuteStallAfterAcceptAsync),
@@ -69,7 +69,18 @@ namespace Test.Shared
                 caseId: caseId,
                 displayName: displayName,
                 tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
-                executeAsync: execute);
+                executeAsync: cancellationToken => AllocationMeasurementGate.RunSharedAsync(execute, cancellationToken));
+        }
+
+        // A case that measures process-wide allocations runs with no other case of the suite in flight.
+        private static TestCaseDescriptor AllocationCase(string caseId, string displayName, Func<CancellationToken, Task> execute)
+        {
+            return new TestCaseDescriptor(
+                suiteId: SuiteId,
+                caseId: caseId,
+                displayName: displayName,
+                tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
+                executeAsync: cancellationToken => AllocationMeasurementGate.RunExclusiveAsync(execute, cancellationToken));
         }
 
         private static Func<MisbehavingRpcServerConnection, CancellationToken, Task> FirstCallMisbehaves(Func<MisbehavingRpcServerConnection, RpcMessageEnvelope, CancellationToken, Task> misbehavior)
@@ -350,8 +361,17 @@ namespace Test.Shared
                 1,
                 async (client, server, token) =>
                 {
-                    OpenNfsClientIoException failure = await ExpectFailureAsync<OpenNfsClientIoException>("FragmentFloodOverLimit", () => NullV3Async(client, token), FailFast).ConfigureAwait(false);
-                    if (!HasInner<OpenNFS.Rpc.Transport.RpcRecordLimitException>(failure))
+                    OpenNfsClientIoException? failure = null;
+                    long allocated = await MeasureAllocatedBytesAsync(async () =>
+                    {
+                        failure = await ExpectFailureAsync<OpenNfsClientIoException>("FragmentFloodOverLimit", () => NullV3Async(client, token), FailFast).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    if (allocated > FragmentFloodBudgetBytes)
+                    {
+                        throw new InvalidOperationException("FragmentFloodOverLimit: the client allocated " + allocated + " bytes reassembling 65536 one-byte fragments; the budget is " + FragmentFloodBudgetBytes + ".");
+                    }
+
+                    if (failure is null || !HasInner<OpenNFS.Rpc.Transport.RpcRecordLimitException>(failure))
                     {
                         throw new InvalidOperationException("FragmentFloodOverLimit: expected an RpcRecordLimitException inside the failure: " + failure);
                     }

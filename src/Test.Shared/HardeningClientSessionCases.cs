@@ -28,15 +28,16 @@ namespace Test.Shared
             {
                 Case("V41WrongXidThenRightEstablishes", "NFSv4.1 EXCHANGE_ID: a wrong-xid reply is discarded and the session is established from the right reply", ExecuteV41WrongXidThenRightAsync),
                 Case("V41WrongXidThenNothingTimesOut", "NFSv4.1 EXCHANGE_ID: a wrong-xid reply is not taken as the answer; establishment times out after one call", ExecuteV41WrongXidThenNothingAsync),
-                Case("V41HugeFragmentFailsWithoutAllocating", "NFSv4.1 EXCHANGE_ID: a 0x7FFFFF00 last-fragment header followed by nothing fails within the call timeout without a large allocation", ExecuteV41HugeFragmentAsync),
+                AllocationCase("V41HugeFragmentFailsWithoutAllocating", "NFSv4.1 EXCHANGE_ID: a 0x7FFFFF00 last-fragment header followed by nothing fails within the call timeout without a large allocation", ExecuteV41HugeFragmentAsync),
                 Case("V41MaximumReplyRecordLengthIsEnforced", "NFSv4.1 EXCHANGE_ID answered by a record one byte over the session's MaximumReplyRecordLength fails at once with RpcRecordLimitException", ExecuteV41ReplyLimitAsync),
+                AllocationCase("V41FragmentFloodOverReplyLimitFailsFast", "NFSv4.1 EXCHANGE_ID answered by one-byte non-last fragments past MaximumReplyRecordLength fails at once with RpcRecordLimitException and a small allocation", ExecuteV41FragmentFloodAsync),
                 Case("V41StallTimesOut", "NFSv4.1 EXCHANGE_ID to a server that never replies fails with TimeoutException within the call timeout", ExecuteV41StallAsync),
                 Case("V41StallHonoursCancellation", "NFSv4.1 EXCHANGE_ID to a server that never replies returns OperationCanceledException soon after the caller cancels", ExecuteV41StallCancellationAsync),
                 Case("V41ResetFailsFast", "NFSv4.1 EXCHANGE_ID answered by a connection reset fails at once with an IOException", ExecuteV41ResetAsync),
                 Case("V41GarbageRecordFailsFast", "NFSv4.1 EXCHANGE_ID answered by a record that is not an RPC message fails at once with an IOException", ExecuteV41GarbageAsync),
                 Case("V41CallTimeoutClosesConnectionAndReconnects", "An NFSv4.1 COMPOUND stalled mid-record fails with TimeoutException, the connection is closed, and the next call reconnects", ExecuteV41CallTimeoutAsync),
                 Case("V42ResetDuringSessionSetupIsClientIoException", "The grouped NFSv4.2 path reports a reset during EXCHANGE_ID as OpenNfsClientIoException", ExecuteV42ResetAsync),
-                Case("V42HugeFragmentFailsWithoutAllocating", "The grouped NFSv4.2 path facing a 0x7FFFFF00 fragment header fails with OpenNfsClientIoException without a large allocation", ExecuteV42HugeFragmentAsync),
+                AllocationCase("V42HugeFragmentFailsWithoutAllocating", "The grouped NFSv4.2 path facing a 0x7FFFFF00 fragment header fails with OpenNfsClientIoException without a large allocation", ExecuteV42HugeFragmentAsync),
                 Case("V42StallHonoursCancellation", "The grouped NFSv4.2 path returns OperationCanceledException soon after the caller cancels a stalled EXCHANGE_ID", ExecuteV42StallCancellationAsync),
                 Case("V42WrongXidDuringSessionSetupIsDiscarded", "The grouped NFSv4.2 path discards a wrong-xid EXCHANGE_ID reply and completes session setup from the right one", ExecuteV42WrongXidAsync),
             };
@@ -49,7 +50,18 @@ namespace Test.Shared
                 caseId: caseId,
                 displayName: displayName,
                 tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
-                executeAsync: execute);
+                executeAsync: cancellationToken => AllocationMeasurementGate.RunSharedAsync(execute, cancellationToken));
+        }
+
+        // A case that measures process-wide allocations runs with no other case of the suite in flight.
+        private static TestCaseDescriptor AllocationCase(string caseId, string displayName, Func<CancellationToken, Task> execute)
+        {
+            return new TestCaseDescriptor(
+                suiteId: HardeningClientRobustnessSuites.SuiteId,
+                caseId: caseId,
+                displayName: displayName,
+                tags: new List<string> { TestCategories.Integration, TestCategories.Automated },
+                executeAsync: cancellationToken => AllocationMeasurementGate.RunExclusiveAsync(execute, cancellationToken));
         }
 
         private static OpenNfsV41ClientSessionOptions CreateOptions(int port, TimeSpan callTimeout)
@@ -221,6 +233,40 @@ namespace Test.Shared
                     }
                     catch (ArgumentOutOfRangeException)
                     {
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task ExecuteV41FragmentFloodAsync(CancellationToken cancellationToken)
+        {
+            await RunV41Async(
+                "V41FragmentFlood",
+                async (connection, call, token) =>
+                {
+                    byte[] flood = new byte[5 * 70000];
+                    for (int offset = 0; offset < flood.Length; offset += 5)
+                    {
+                        flood[offset + 3] = 1;
+                    }
+
+                    await connection.SendRawAsync(flood, token).ConfigureAwait(false);
+                    return await SilenceAfterAsync(connection, token).ConfigureAwait(false);
+                },
+                async (server, token) =>
+                {
+                    OpenNfsV41ClientSessionOptions options = CreateOptions(server.Port, LongTimeout);
+                    options.MaximumReplyRecordLength = 65536;
+                    long allocated = await MeasureAllocatedBytesAsync(async () =>
+                    {
+                        await ExpectFailureAsync<OpenNFS.Rpc.Transport.RpcRecordLimitException>(
+                            "V41FragmentFlood",
+                            () => OpenNfsV41ClientSession.EstablishAsync(options, token),
+                            FailFast).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    if (allocated > FragmentFloodBudgetBytes)
+                    {
+                        throw new InvalidOperationException("V41FragmentFlood: the client allocated " + allocated + " bytes reassembling 65536 one-byte fragments; the budget is " + FragmentFloodBudgetBytes + ".");
                     }
                 },
                 cancellationToken).ConfigureAwait(false);

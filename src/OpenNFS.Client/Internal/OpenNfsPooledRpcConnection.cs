@@ -371,6 +371,8 @@ namespace OpenNFS.Client.Internal
 
                         // RFC 5531 Section 11: the fragment length comes from the peer, so the buffer grows only as bytes
                         // arrive (doubling, in chunks of at most ReadChunkLength) and a header alone never sizes an allocation.
+                        // Doubling is capped by the record limit, not by the end of the current fragment, so many tiny
+                        // fragments cost amortized linear copying.
                         int target = (int)declaredLength;
                         while (recordLength < target)
                         {
@@ -378,7 +380,7 @@ namespace OpenNFS.Client.Internal
                             int needed = recordLength + chunk;
                             if (record.Length < needed)
                             {
-                                int capacity = Math.Max(needed, (int)Math.Min(target, (long)record.Length * 2));
+                                int capacity = Math.Max(needed, (int)Math.Min(MaximumReplyRecordLength, (long)record.Length * 2));
                                 byte[] grown = new byte[capacity];
                                 Buffer.BlockCopy(record, 0, grown, 0, recordLength);
                                 record = grown;

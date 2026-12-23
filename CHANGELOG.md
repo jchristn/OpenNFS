@@ -67,6 +67,7 @@ Package version `0.3.0` for `OpenNFS.Server` and `OpenNFS.Client`. The version c
 - RPCSEC_GSS calls on the NFSv4.0 and NFSv4.2 listeners ran without authentication.
 - `ALLOCATE`, `DEALLOCATE`, `READ_PLUS`, `SEEK`, `COPY`, `CLONE` and `IO_ADVISE` did not validate stateids; they now check stateid, open mode, grace and lock conflicts like READ and WRITE (RFC 8881 8.2.3).
 - A record-marking fragment header sized the receive buffer, so a peer declaring a 1 GiB fragment made the server allocate 1 GiB per connection; data is now buffered as it arrives within the record limit. The client had the same flaw.
+- The client's record readers (pooled connections and `RpcTcpTransport`, used by the NFSv4.1 session client) grew the buffer only to the end of the current fragment, so a reply of 64 KiB one-byte fragments was copied once per fragment and allocated about 2 GiB. The buffer now doubles up to the record limit and still grows only as bytes arrive.
 - `XdrReader.ReadVariableArray` allocated the declared count before reading; a count the remaining data cannot hold is refused first (RFC 4506 4). READ counts from the wire no longer size the read buffer.
 - A slow peer could hold a connection forever by sending one byte at a time; records now have a whole-record deadline.
 - A malformed AUTH_SYS body (machine name over 255 bytes, more than 16 gids, cut short) was accepted; it is now `AUTH_BADCRED` (RFC 5531 Appendix A).

@@ -50,6 +50,13 @@ namespace Test.Shared
         /// </summary>
         internal const long AllocationBudgetBytes = 64L * 1024L * 1024L;
 
+        /// <summary>
+        /// Largest managed allocation tolerated while the client reassembles a 64 KiB record sent as one-byte fragments. A
+        /// buffer that grows by one fragment at a time copies the record once per fragment (about 2 GiB here); amortized
+        /// doubling stays far below this.
+        /// </summary>
+        internal const long FragmentFloodBudgetBytes = 256L * 1024L * 1024L;
+
         internal static async Task<OpenNfsClient> CreateClientAsync(
             int port,
             TimeSpan responseTimeout,

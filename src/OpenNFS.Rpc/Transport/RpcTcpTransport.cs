@@ -84,12 +84,13 @@ namespace OpenNFS.Rpc.Transport
                     while (recordLength < target)
                     {
                         // Grow the buffer only as data arrives (at most doubling, in chunks of at most ChunkLength), so a
-                        // declared fragment length alone never sizes an allocation.
+                        // declared fragment length alone never sizes an allocation. Doubling is capped by the record limit,
+                        // not by the end of the current fragment, so many tiny fragments cost amortized linear copying.
                         int chunk = Math.Min(ChunkLength, target - recordLength);
                         int needed = recordLength + chunk;
                         if (record is null || record.Length < needed)
                         {
-                            int capacity = record is null ? needed : Math.Max(needed, (int)Math.Min(target, (long)record.Length * 2));
+                            int capacity = record is null ? needed : Math.Max(needed, (int)Math.Min(options.MaximumRecordLength, (long)record.Length * 2));
                             byte[] grown = new byte[capacity];
                             if (record is not null)
                             {
