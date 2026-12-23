@@ -283,6 +283,7 @@ namespace OpenNFS.Server.FileSystems
                 return Task.FromResult(new NfsCreatePathResponse(GetPathInfo(resolvedSourcePath), createdNew: false));
             }
 
+            DateTime? parentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.ParentDirectorySourcePath);
             switch (request.PathKind)
             {
                 case NfsPathKind.File:
@@ -312,6 +313,7 @@ namespace OpenNFS.Server.FileSystems
                     throw new NotSupportedException("The local filesystem does not support creating path kind '" + request.PathKind.ToString() + "'.");
             }
 
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.ParentDirectorySourcePath, parentBefore);
             return Task.FromResult(new NfsCreatePathResponse(GetPathInfo(resolvedSourcePath), createdNew: true));
         }
 
@@ -333,6 +335,7 @@ namespace OpenNFS.Server.FileSystems
                 return Task.FromResult(new NfsCreateSymbolicLinkResponse(GetPathInfo(resolvedSourcePath), createdNew: false));
             }
 
+            DateTime? parentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.ParentDirectorySourcePath);
             if (Directory.Exists(request.TargetPath))
             {
                 Directory.CreateSymbolicLink(resolvedSourcePath, request.TargetPath);
@@ -342,6 +345,7 @@ namespace OpenNFS.Server.FileSystems
                 File.CreateSymbolicLink(resolvedSourcePath, request.TargetPath);
             }
 
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.ParentDirectorySourcePath, parentBefore);
             return Task.FromResult(new NfsCreateSymbolicLinkResponse(GetPathInfo(resolvedSourcePath), createdNew: true));
         }
 
@@ -400,7 +404,9 @@ namespace OpenNFS.Server.FileSystems
                 throw new FileNotFoundException("The hard-link source does not exist or is a directory.", request.SourcePath);
             }
 
+            DateTime? parentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.DestinationParentDirectorySourcePath);
             LocalNfsFileSystemHardLinks.Create(request.SourcePath, linkPath);
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.DestinationParentDirectorySourcePath, parentBefore);
             return Task.FromResult(new NfsCreateHardLinkResponse(GetPathInfo(request.SourcePath), GetPathInfo(linkPath)));
         }
 
@@ -421,6 +427,7 @@ namespace OpenNFS.Server.FileSystems
             }
 
             LocalNfsFileSystemNoFollow.RequireRealDirectory(request.ParentDirectorySourcePath);
+            DateTime? parentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.ParentDirectorySourcePath);
             switch (request.PathKind)
             {
                 case NfsPathKind.File:
@@ -447,6 +454,7 @@ namespace OpenNFS.Server.FileSystems
                     throw new NotSupportedException("The local filesystem does not support deleting path kind '" + request.PathKind.ToString() + "'.");
             }
 
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.ParentDirectorySourcePath, parentBefore);
             return Task.FromResult(new NfsDeletePathResponse(GetPathInfo(resolvedSourcePath)));
         }
 
@@ -488,6 +496,8 @@ namespace OpenNFS.Server.FileSystems
 
             NfsPathInfo destinationPathInfo = GetPathInfo(destinationSourcePath);
             bool replacedExistingDestination = destinationPathInfo.Exists;
+            DateTime? sourceParentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.SourceParentDirectorySourcePath);
+            DateTime? destinationParentBefore = LocalNfsFileSystemDirectoryChanges.Capture(request.DestinationParentDirectorySourcePath);
 
             switch (request.SourcePathKind)
             {
@@ -530,6 +540,8 @@ namespace OpenNFS.Server.FileSystems
                     throw new NotSupportedException("The local filesystem does not support renaming path kind '" + request.SourcePathKind.ToString() + "'.");
             }
 
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.SourceParentDirectorySourcePath, sourceParentBefore);
+            LocalNfsFileSystemDirectoryChanges.EnsureAdvanced(request.DestinationParentDirectorySourcePath, destinationParentBefore);
             return Task.FromResult(
                 new NfsRenamePathResponse(
                     GetPathInfo(sourceSourcePath),
