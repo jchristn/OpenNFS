@@ -129,8 +129,17 @@ namespace OpenNFS.Server
         /// <see cref="INfsLocking"/>, otherwise locks the server arbitrates itself (through the state store when state settings are configured).
         /// </summary>
         internal INfsLocking? ProtocolLocking => TrackedLocking ?? (_ServerArbitratedLocking ??= StateSettings is null
-            ? new ServerArbitratedNfsLocking()
-            : new StateStoreNfsLocking(new ServerArbitratedNfsLocking(), StateSettings, UsesOpaqueIdentity));
+            ? CreateServerArbitratedLocking()
+            : new StateStoreNfsLocking(CreateServerArbitratedLocking(), StateSettings, UsesOpaqueIdentity));
+
+        private ServerArbitratedNfsLocking CreateServerArbitratedLocking()
+        {
+            // The lock table is keyed by source path; the removed-file coordinator moves it when a locked file is renamed
+            // or kept at a retained path, and keeps a removed file while it is locked.
+            ServerArbitratedNfsLocking locking = new ServerArbitratedNfsLocking();
+            RemovedFiles?.Register(locking);
+            return locking;
+        }
 
         internal INfsAcls? TrackedAcls => _TrackedAcls ??= Acls is null ? null : new TelemetryNfsAcls(Acls);
 

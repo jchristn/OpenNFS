@@ -2,10 +2,12 @@ namespace OpenNFS.Server.Internal.State
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.State;
 
     /// <summary>
     /// Byte-range locks kept by the server for a host that does not implement <see cref="INfsLocking"/>, with POSIX
@@ -13,8 +15,10 @@ namespace OpenNFS.Server.Internal.State
     /// the owner's own locks in its range, and an unlock splits them. NFSv4.0 uses it because LOCK, LOCKT and LOCKU are
     /// REQUIRED (RFC 7530 16.10 to 16.12) and NFS4ERR_NOTSUPP is not among their errors.
     /// </summary>
-    internal sealed class ServerArbitratedNfsLocking : INfsLocking
+    internal sealed class ServerArbitratedNfsLocking : INfsLocking, INfsFileStateParticipant
     {
+        private const char KeySeparator = '\u0000';
+
         private readonly object _Sync = new object();
         private readonly Dictionary<string, List<ServerArbitratedHeldLock>> _LocksByFile = new Dictionary<string, List<ServerArbitratedHeldLock>>(StringComparer.Ordinal);
 
@@ -22,7 +26,7 @@ namespace OpenNFS.Server.Internal.State
         {
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
-            string fileKey = request.Target.ExportPath + "\u0000" + request.Target.SourcePath;
+            string fileKey = request.Target.ExportPath + KeySeparator + request.Target.SourcePath;
             string ownerKey = request.Owner.CallerName + "\u0000" + Convert.ToHexString(request.Owner.ToArray()) + "\u0000" + request.Owner.ProcessId;
             ulong start = request.Range.Offset;
             ulong end = End(request.Range);
@@ -67,6 +71,67 @@ namespace OpenNFS.Server.Internal.State
             }
 
             return Task.FromResult(new NfsLockResponse(NfsLockDisposition.Granted));
+        }
+
+        /// <summary>
+        /// Returns true when a byte-range lock is held on the file at <paramref name="sourcePath"/> in any export, so the
+        /// removed-file coordinator keeps a locked file that a client removes.
+        /// </summary>
+        /// <param name="sourcePath">The source path.</param>
+        /// <returns>True when a lock is held on it.</returns>
+        public bool HoldsStateForSourcePath(string sourcePath)
+        {
+            lock (_Sync)
+            {
+                foreach (string fileKey in _LocksByFile.Keys)
+                {
+                    if (NfsStateSourcePaths.KeyNames(fileKey, KeySeparator, sourcePath))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Moves the locks of a source path, and of every path below it, to another source path when the object is
+        /// renamed or kept at a retained path, so a later LOCKU through the object's handle releases them and a new file
+        /// created at the old name does not inherit them (RFC 7530 9.1.4.4, 16.12).
+        /// </summary>
+        /// <param name="fromSourcePath">The source path the locks are held under.</param>
+        /// <param name="toSourcePath">The source path to hold them under.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A completed task.</returns>
+        public Task MoveSourcePathStateAsync(string fromSourcePath, string toSourcePath, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_Sync)
+            {
+                List<string> keys = new List<string>(_LocksByFile.Keys);
+                for (int index = 0; index < keys.Count; index++)
+                {
+                    string? moved = NfsStateSourcePaths.RebaseKey(keys[index], KeySeparator, fromSourcePath, toSourcePath, normalizeResult: false);
+                    if (moved is null || string.Equals(moved, keys[index], StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    List<ServerArbitratedHeldLock> locks = _LocksByFile[keys[index]];
+                    _LocksByFile.Remove(keys[index]);
+                    if (_LocksByFile.TryGetValue(moved, out List<ServerArbitratedHeldLock>? existing))
+                    {
+                        existing.AddRange(locks);
+                    }
+                    else
+                    {
+                        _LocksByFile[moved] = locks;
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
         }
 
         private static ulong End(NfsLockRange range)
