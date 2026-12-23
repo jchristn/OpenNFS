@@ -280,9 +280,7 @@ namespace OpenNFS.Client.Sessions
             CB_COMPOUND4args arguments;
             try
             {
-                XdrReader reader = new XdrReader(request.ProcedurePayload);
-                arguments = CB_COMPOUND4args.ReadFrom(reader);
-                reader.EnsureFullyConsumed();
+                arguments = ReadCompound(request.ProcedurePayload);
             }
             catch (XdrDataException)
             {
@@ -299,6 +297,52 @@ namespace OpenNFS.Client.Sessions
                 xid: request.Header.xid,
                 status: accept_stat.SUCCESS,
                 procedurePayload: writer.ToArray());
+        }
+
+        /// <summary>
+        /// Decodes CB_COMPOUND4args one operation at a time. An operation number that RFC 8881 Section 20 does not define
+        /// gets a CB_ILLEGAL result that ends the CB_COMPOUND (RFC 8881 15.2, 20.13), so decoding stops there: its
+        /// arguments, and those of any later operation, are never needed. Every defined operation is decoded strictly
+        /// and the payload must end after the last one.
+        /// </summary>
+        private static CB_COMPOUND4args ReadCompound(ReadOnlyMemory<byte> payload)
+        {
+            XdrReader reader = new XdrReader(payload);
+            CB_COMPOUND4args arguments = new CB_COMPOUND4args
+            {
+                tag = utf8str_cs.ReadFrom(reader),
+                minorversion = reader.ReadUInt32(),
+                callback_ident = reader.ReadUInt32(),
+            };
+            uint count = reader.ReadUInt32();
+            List<nfs_cb_argop4> operations = new List<nfs_cb_argop4>();
+            for (uint index = 0U; index < count; index++)
+            {
+                int position = reader.Position;
+                if (payload.Length - position >= 4 && !IsDefinedCallbackOperation(ReadWord(payload.Span, position)))
+                {
+                    operations.Add(new nfs_cb_argop4 { argop = reader.ReadUInt32() });
+                    arguments.argarray = operations.ToArray();
+                    return arguments;
+                }
+
+                operations.Add(nfs_cb_argop4.ReadFrom(reader));
+            }
+
+            reader.EnsureFullyConsumed();
+            arguments.argarray = operations.ToArray();
+            return arguments;
+        }
+
+        private static bool IsDefinedCallbackOperation(uint number)
+        {
+            return (number >= (uint)nfs_cb_opnum4.OP_CB_GETATTR && number <= (uint)nfs_cb_opnum4.OP_CB_NOTIFY_DEVICEID)
+                || number == (uint)nfs_cb_opnum4.OP_CB_ILLEGAL;
+        }
+
+        private static uint ReadWord(ReadOnlySpan<byte> payload, int position)
+        {
+            return ((uint)payload[position] << 24) | ((uint)payload[position + 1] << 16) | ((uint)payload[position + 2] << 8) | payload[position + 3];
         }
     }
 }
