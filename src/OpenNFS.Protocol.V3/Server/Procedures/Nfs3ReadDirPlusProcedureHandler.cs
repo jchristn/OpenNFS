@@ -86,7 +86,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
 
             uint directoryInformationBudget = arguments.dircount?.Value?.Value ?? 0U;
-            uint maximumCount = arguments.maxcount?.Value?.Value ?? 0U;
+            // RFC 1813 3.3.17: maxcount bounds the READDIRPLUS3resok; the server may return less, so it is also held to
+            // the server's own transfer maximum.
+            uint maximumCount = Math.Min(arguments.maxcount?.Value?.Value ?? 0U, (uint)_server.Settings.MaximumIoSize);
             READDIRPLUS3res emptyResult = CreateSuccessResult(
                 directoryResolution.PostOperationAttributes,
                 currentVerifier,
@@ -111,10 +113,17 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
+            // Each entry is measured once and added to running totals for dircount (directory information only) and
+            // maxcount (the whole READDIRPLUS3resok), so the cost is linear in the entries returned.
             List<entryplus3> selectedEntries = new List<entryplus3>();
-            List<entry3> selectedDirectoryInfoEntries = new List<entry3>();
+            long directoryInformationLength = Nfs3DirectoryListingSupport.MeasureDirectoryInformationLength(
+                new dirlist3
+                {
+                    entries = new entry3list(),
+                    eof = requestedCookie >= (ulong)directoryEntries.Count,
+                });
+            long encodedLength = Nfs3DirectoryListingSupport.MeasureReadDirectoryPlusLength(emptyResult);
             bool eof = true;
-            bool appendedEntry = false;
             int startIndex = checked((int)requestedCookie);
 
             for (int index = startIndex; index < directoryEntries.Count; index++)
@@ -137,7 +146,17 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     },
                 };
 
-                selectedDirectoryInfoEntries.Add(directoryInformationEntry);
+                long directoryInformationEntryLength = Nfs3DirectoryListingSupport.MeasureEntryLength(directoryInformationEntry);
+                if (directoryInformationLength + directoryInformationEntryLength > directoryInformationBudget)
+                {
+                    eof = false;
+                    if (selectedEntries.Count == 0)
+                    {
+                        return CreateFailure(nfsstat3.NFS3ERR_TOOSMALL, directoryResolution);
+                    }
+
+                    break;
+                }
 
                 post_op_attr nameAttributes = new post_op_attr
                 {
@@ -178,42 +197,22 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     name_handle = nameHandle,
                 };
 
-                selectedEntries.Add(entry);
-
-                dirlist3 directoryInformationListing = new dirlist3
+                long entryLength = Nfs3DirectoryListingSupport.MeasureEntryPlusLength(entry);
+                if (encodedLength + entryLength > maximumCount)
                 {
-                    entries = Nfs3DirectoryListingSupport.BuildEntryList(selectedDirectoryInfoEntries),
-                    eof = index + 1 >= directoryEntries.Count,
-                };
-                READDIRPLUS3res candidateResult = CreateSuccessResult(
-                    directoryResolution.PostOperationAttributes,
-                    currentVerifier,
-                    selectedEntries,
-                    eof: index + 1 >= directoryEntries.Count);
-
-                if (Nfs3DirectoryListingSupport.MeasureDirectoryInformationLength(directoryInformationListing) > directoryInformationBudget
-                    || Nfs3DirectoryListingSupport.MeasureReadDirectoryPlusLength(candidateResult) > maximumCount)
-                {
-                    selectedEntries.RemoveAt(selectedEntries.Count - 1);
-                    selectedDirectoryInfoEntries.RemoveAt(selectedDirectoryInfoEntries.Count - 1);
                     eof = false;
-
-                    if (!appendedEntry)
+                    if (selectedEntries.Count == 0)
                     {
-                        return new READDIRPLUS3res
-                        {
-                            status = nfsstat3.NFS3ERR_TOOSMALL,
-                            resfail = new READDIRPLUS3resfail
-                            {
-                                dir_attributes = directoryResolution.PostOperationAttributes,
-                            },
-                        };
+                        // RFC 1813 3.3.17: NFS3ERR_TOOSMALL when not even one entry fits.
+                        return CreateFailure(nfsstat3.NFS3ERR_TOOSMALL, directoryResolution);
                     }
 
                     break;
                 }
 
-                appendedEntry = true;
+                directoryInformationLength += directoryInformationEntryLength;
+                encodedLength += entryLength;
+                selectedEntries.Add(entry);
             }
 
             if (requestedCookie >= (ulong)directoryEntries.Count)
@@ -231,7 +230,9 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
         {
             // RFC 1813 3.3.17: dircount bounds the directory information (entry3 portion), maxcount the whole reply.
             uint directoryInformationBudget = arguments.dircount?.Value?.Value ?? 0U;
-            uint maximumCount = arguments.maxcount?.Value?.Value ?? 0U;
+            // RFC 1813 3.3.17: maxcount bounds the READDIRPLUS3resok; the server may return less, so it is also held to
+            // the server's own transfer maximum.
+            uint maximumCount = Math.Min(arguments.maxcount?.Value?.Value ?? 0U, (uint)_server.Settings.MaximumIoSize);
             ulong requestedCookie = Nfs3DirectoryListingSupport.ReadCookie(arguments.cookie);
             ulong suppliedVerifier = NfsDirectoryPagingSupport.ReadVerifier(
                 Nfs3DirectoryListingSupport.ReadCookieVerifier(arguments.cookieverf));

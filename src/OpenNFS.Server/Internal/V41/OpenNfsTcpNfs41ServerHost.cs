@@ -195,13 +195,27 @@ namespace OpenNFS.Server.Internal.V41
             int maximumWriteSize)
         {
             ArgumentNullException.ThrowIfNull(configuration);
+            // RFC 8881 18.36.3: the server may lower the fore channel's ca_maxrequestsize and ca_maxresponsesize. They are
+            // held to the listener's record limit (the larger of maxread and maxwrite plus
+            // RpcServerLimits.RecordOverheadAllowance), so a request the session admits is never cut off by the transport.
+            long recordLimit = Math.Min(
+                RpcServerLimits.MaximumMaximumRecordLength,
+                (long)Math.Max(maximumReadSize, maximumWriteSize) + RpcServerLimits.RecordOverheadAllowance);
+            Nfs41ChannelAttributes configuredFore = configuration.ForeChannelMaximums;
+            Nfs41ChannelAttributes foreChannelMaximums = new Nfs41ChannelAttributes(
+                configuredFore.HeaderPadSize,
+                (uint)Math.Min(configuredFore.MaximumRequestSize, recordLimit),
+                (uint)Math.Min(configuredFore.MaximumResponseSize, recordLimit),
+                (uint)Math.Min(configuredFore.MaximumCachedResponseSize, recordLimit),
+                configuredFore.MaximumOperations,
+                configuredFore.MaximumRequests);
             Nfs41StateOptions stateOptions = new Nfs41StateOptions(
                 leaseTime,
                 gracePeriod,
                 configuration.ServerOwner.GetMajorId(),
                 configuration.ServerOwner.MinorId,
                 configuration.ServerScope.ToArray(),
-                configuration.ForeChannelMaximums,
+                foreChannelMaximums,
                 configuration.BackChannelMaximums,
                 implementationDomain,
                 implementationName);

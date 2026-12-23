@@ -14,6 +14,7 @@ namespace OpenNFS.Server
     using OpenNFS.Protocol.V41.State;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Rpc.Transport;
     using OpenNFS.Server.Internal.SinglePort;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
@@ -692,10 +693,16 @@ namespace OpenNFS.Server
             // RFC 8881 Section 2.10.4 and Section 2.10.5: the host decides which nodes share a scope and an owner.
             OpenNfsServerIdentity serverIdentity = _server.Settings.ServerIdentity;
 
+            // RFC 8881 18.36.3 and 2.10.6.4: ca_maxrequestsize and ca_maxresponsesize must carry a WRITE of maxwrite and
+            // a READ of maxread with their COMPOUND and RPC headers, and must not exceed the listener's record limit
+            // (Nfs41MaximumIoSize plus RpcServerLimits.RecordOverheadAllowance), so both are that same size.
+            uint channelMessageMaximum = (uint)Math.Min(
+                RpcServerLimits.MaximumMaximumRecordLength,
+                (long)_options.Nfs41MaximumIoSize + RpcServerLimits.RecordOverheadAllowance);
             Nfs41ChannelAttributes channelMaximums = new Nfs41ChannelAttributes(
                 headerPadSize: 0,
-                maximumRequestSize: 1024 * 1024,
-                maximumResponseSize: 1024 * 1024,
+                maximumRequestSize: channelMessageMaximum,
+                maximumResponseSize: channelMessageMaximum,
                 maximumCachedResponseSize: 64 * 1024,
                 maximumOperations: 64,
                 maximumRequests: 64);

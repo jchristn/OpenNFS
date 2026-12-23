@@ -47,6 +47,7 @@ namespace OpenNFS.Server
         private string _ListenerAddress = "0.0.0.0";
         private int _ListenerPort = 2049;
         private int _MaximumConnections = 256;
+        private int _MaximumIoSize = OpenNfsServerSettings.DefaultMaximumIoSize;
         private string _ServerName = "OpenNFS";
 
         /// <summary>
@@ -125,6 +126,31 @@ namespace OpenNFS.Server
             }
 
             _MaximumConnections = maximumConnections;
+            return this;
+        }
+
+        /// <summary>
+        /// Sets the largest READ, WRITE, READDIR and READDIRPLUS transfer of the NFSv3 and NFSv4.0 servers; see
+        /// <see cref="OpenNfsServerSettings.MaximumIoSize"/>.
+        /// </summary>
+        /// <param name="maximumIoSize">
+        /// Size in bytes. Default value: <see cref="OpenNfsServerSettings.DefaultMaximumIoSize"/>.
+        /// Minimum value: <see cref="OpenNfsServerSettings.MinimumMaximumIoSize"/>.
+        /// Maximum value: <see cref="OpenNfsServerSettings.MaximumMaximumIoSize"/>.
+        /// </param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maximumIoSize"/> is outside the supported range.</exception>
+        public OpenNfsServerBuilder WithMaximumIoSize(int maximumIoSize)
+        {
+            if (maximumIoSize < OpenNfsServerSettings.MinimumMaximumIoSize || maximumIoSize > OpenNfsServerSettings.MaximumMaximumIoSize)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(maximumIoSize),
+                    maximumIoSize,
+                    "The maximum I/O size must be between " + OpenNfsServerSettings.MinimumMaximumIoSize + " and " + OpenNfsServerSettings.MaximumMaximumIoSize + " bytes.");
+            }
+
+            _MaximumIoSize = maximumIoSize;
             return this;
         }
 
@@ -546,6 +572,7 @@ namespace OpenNFS.Server
                 attributeMutation: ResolveAttributeMutation())
             {
                 State = _StateSettings ?? new NfsStateSettings(),
+                MaximumIoSize = _MaximumIoSize,
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
                 RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),
             }
