@@ -2,6 +2,7 @@ namespace Test.Shared.Compliance
 {
     using System;
     using System.Collections;
+    using System.Diagnostics.CodeAnalysis;
     using System.Reflection;
     using OpenNFS.Rpc.Xdr;
 
@@ -88,6 +89,10 @@ namespace Test.Shared.Compliance
             }
         }
 
+        [UnconditionalSuppressMessage(
+            "Trimming",
+            "IL2075",
+            Justification = "Test-only population of generated XDR values: under Native AOT, properties whose metadata was trimmed are simply not mutated, and every value is still checked by the encode, decode, encode round trip.")]
         private static void Mutate<T>(object node, T root, Func<XdrReader, T> read, Action<T, XdrWriter> write, string what, int depth)
             where T : class
         {

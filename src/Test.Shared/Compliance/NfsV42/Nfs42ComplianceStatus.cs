@@ -1,8 +1,10 @@
 namespace Test.Shared.Compliance
 {
     using System;
+    using System.Buffers.Binary;
     using System.Reflection;
     using OpenNFS.Protocol.V42.Generated;
+    using OpenNFS.Rpc.Xdr;
 
     /// <summary>
     /// Reads the status of any <see cref="nfs_resop4"/> arm from the generated RFC 7863 types, independently of the
@@ -18,7 +20,7 @@ namespace Test.Shared.Compliance
         {
             ArgumentNullException.ThrowIfNull(result);
             object arm = ArmOf(result) ?? throw new InvalidOperationException("The " + result.resop + " result has no arm set.");
-            return StatusOf(arm) ?? throw new InvalidOperationException("The " + result.resop + " result has no status.");
+            return StatusOf(result) ?? throw new InvalidOperationException("The " + result.resop + " result has no status.");
         }
 
         /// <summary>Gets the value of the set result arm, or null.</summary>
@@ -45,31 +47,19 @@ namespace Test.Shared.Compliance
             return null;
         }
 
-        private static nfsstat4? StatusOf(object arm)
+        private static nfsstat4? StatusOf(nfs_resop4 result)
         {
-            PropertyInfo[] properties = arm.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
-            for (int index = 0; index < properties.Length; index++)
+            // Every RFC 7863 result arm starts with its nfsstat4, so the status is the word after the operation number in
+            // the encoded result. Encoding avoids reflection over the arm types, which Native AOT cannot analyze.
+            XdrWriter writer = new XdrWriter();
+            result.WriteTo(writer);
+            byte[] encoded = writer.ToArray();
+            if (encoded.Length < 8)
             {
-                if (properties[index].PropertyType == typeof(nfsstat4?) || properties[index].PropertyType == typeof(nfsstat4))
-                {
-                    return (nfsstat4?)properties[index].GetValue(arm);
-                }
+                return null;
             }
 
-            for (int index = 0; index < properties.Length; index++)
-            {
-                object? inner = properties[index].GetValue(arm);
-                if (inner is not null && !properties[index].PropertyType.IsPrimitive && properties[index].PropertyType != typeof(byte[]))
-                {
-                    nfsstat4? status = StatusOf(inner);
-                    if (status is not null)
-                    {
-                        return status;
-                    }
-                }
-            }
-
-            return null;
+            return (nfsstat4)BinaryPrimitives.ReadInt32BigEndian(encoded.AsSpan(4, 4));
         }
     }
 }
