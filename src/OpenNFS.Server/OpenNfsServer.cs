@@ -5,7 +5,9 @@ namespace OpenNFS.Server
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Telemetry;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.Delegations;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using OpenNFS.Telemetry;
@@ -16,6 +18,7 @@ namespace OpenNFS.Server
     public sealed class OpenNfsServer
     {
         private readonly NfsExportConfinement _Confinement;
+        private readonly NfsDelegationListenerRegistry _DelegationListeners = new NfsDelegationListenerRegistry();
 
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServer"/> class.
@@ -42,6 +45,79 @@ namespace OpenNFS.Server
             get
             {
                 return Settings.Capabilities;
+            }
+        }
+
+        /// <summary>
+        /// Gets the protocol listeners that hold delegations for this server.
+        /// </summary>
+        internal NfsDelegationListenerRegistry DelegationListeners => _DelegationListeners;
+
+        /// <summary>
+        /// Recalls the delegations held on a file before the host changes it outside this server: through another
+        /// protocol (SMB, S3, local access) or on another node (RFC 8881 Section 10.2: such an operation must not proceed
+        /// until every conflicting delegation is returned or revoked). Every NFSv4 listener of this server marks its
+        /// conflicting delegations for recall and sends CB_RECALL; the state store records a recall request for the
+        /// delegations of other instances (<see cref="State.INfsStateStore.RequestDelegationRecallAsync"/>).
+        /// </summary>
+        /// <remarks>
+        /// The call does not wait for the delegations to be returned. Call it again until <see cref="NfsDelegationRecallResult.IsClear"/>
+        /// is true (each call keeps the same recalls going and starts none twice), or proceed once the recall timeout has
+        /// passed: a delegation that is not returned is revoked one <see cref="NfsDelegationSettings.GetEffectiveRecallTimeout"/>
+        /// after its recall. A <see cref="NfsDelegationRecallReason.Read"/> change recalls write delegations only; every
+        /// other reason recalls read and write delegations. Thread safe. Returns a clear result when delegations are disabled.
+        /// </remarks>
+        /// <param name="target">The file about to change.</param>
+        /// <param name="reason">Why; recorded in the host notification (<see cref="Abstractions.Capabilities.INfsDelegations.RecallDelegationAsync"/>).</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The number of conflicting delegations still outstanding here and on other instances.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="target"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the target has no source path.</exception>
+        public async Task<NfsDelegationRecallResult> RecallDelegationsAsync(
+            NfsFileHandleTarget target,
+            NfsDelegationRecallReason reason,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(target);
+            ArgumentException.ThrowIfNullOrEmpty(target.SourcePath, nameof(target));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Settings.DelegationsEnabled)
+            {
+                return new NfsDelegationRecallResult(0, 0);
+            }
+
+            int local = 0;
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                local += await listeners[index].RecallForExternalChangeAsync(target, reason, cancellationToken).ConfigureAwait(false);
+            }
+
+            string fileKey = State.NfsStateFileKeys.Create(target, Settings.UsesOpaqueIdentity);
+            IReadOnlyList<State.NfsStateDelegation> remote = await Settings.State.ResolvedStore.RequestDelegationRecallAsync(
+                fileKey,
+                Settings.State.InstanceId,
+                reason == NfsDelegationRecallReason.Read ? State.NfsStateIoKind.Read : State.NfsStateIoKind.Write,
+                DateTimeOffset.UtcNow,
+                cancellationToken).ConfigureAwait(false);
+            return new NfsDelegationRecallResult(local, remote.Count);
+        }
+
+        /// <summary>
+        /// Processes the recall requests that other instances sharing the state store recorded for delegations granted
+        /// here, sending CB_RECALL for each. The NFSv4 listeners already poll the store every
+        /// <see cref="NfsDelegationSettings.RemoteRecallPollInterval"/>; a host that learns of a request sooner (a store
+        /// notification) can call this to recall at once. Thread safe.
+        /// </summary>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when every listener has read the requests.</returns>
+        public async Task ProcessDelegationRecallRequestsAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IReadOnlyList<INfsDelegationListener> listeners = _DelegationListeners.Snapshot();
+            for (int index = 0; index < listeners.Count; index++)
+            {
+                await listeners[index].ProcessRemoteRecallRequestsAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 

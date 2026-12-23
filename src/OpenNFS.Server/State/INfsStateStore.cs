@@ -336,5 +336,27 @@ namespace OpenNFS.Server.State
         {
             return Task.FromResult<IReadOnlyList<NfsStateSourcePathMove>>(Array.Empty<NfsStateSourcePathMove>());
         }
+
+        /// <summary>
+        /// Records a recall request for every delegation that another server instance granted on the file and that
+        /// conflicts with a change about to be made through <paramref name="instanceId"/> or outside NFS (RFC 8881 Section
+        /// 10.2: operations done outside the NFSv4 protocol must wait until conflicting delegations are returned or
+        /// revoked). The granting instances find the requests with <see cref="GetRecallRequestsAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// A <see cref="NfsStateIoKind.Read"/> change conflicts only with write delegations; a write conflicts with every
+        /// delegation. Delegations of expired clients are ignored. The default implementation records nothing and returns
+        /// an empty list, so a store that does not override it leaves remote delegations in force.
+        /// </remarks>
+        /// <param name="fileKey">The file key, as <see cref="NfsStateFileKeys"/> builds it.</param>
+        /// <param name="instanceId">The instance making the change; its own delegations are not included.</param>
+        /// <param name="kind">Whether the change reads or writes the file.</param>
+        /// <param name="now">The current time, used to ignore expired clients.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The conflicting delegations of other instances, each now with a recall request.</returns>
+        Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(Array.Empty<NfsStateDelegation>());
+        }
     }
 }

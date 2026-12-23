@@ -516,6 +516,33 @@ namespace OpenNFS.Server.State
         }
 
         /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(fileKey, nameof(fileKey));
+            NfsStateGuard.RequireText(instanceId, nameof(instanceId));
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateDelegation> conflicting = new List<NfsStateDelegation>();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateDelegation delegation in _Delegations.Values)
+                {
+                    if (string.Equals(delegation.InstanceId, instanceId, StringComparison.Ordinal)
+                        || !NfsStateFileKeys.AreSame(delegation.FileKey, fileKey)
+                        || !IsLiveUnlocked(delegation.ClientKey, now)
+                        || (kind == NfsStateIoKind.Read && delegation.Kind != NfsDelegationKind.Write))
+                    {
+                        continue;
+                    }
+
+                    _RecallRequested.Add(delegation.DelegationKey);
+                    conflicting.Add(delegation);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(conflicting);
+        }
+
+        /// <inheritdoc />
         public Task<NfsGracePeriod?> GetGracePeriodAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();

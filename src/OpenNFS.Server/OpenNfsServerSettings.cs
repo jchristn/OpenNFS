@@ -7,6 +7,7 @@ namespace OpenNFS.Server
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Internal.Telemetry;
@@ -34,6 +35,7 @@ namespace OpenNFS.Server
         public const int MaximumMaximumIoSize = 16 * 1024 * 1024;
 
         private NfsStateSettings _State = new NfsStateSettings();
+        private NfsDelegationSettings _Delegations = new NfsDelegationSettings();
         private int _MaximumIoSize = DefaultMaximumIoSize;
         private RpcServerLimits _TransportLimits = new RpcServerLimits();
         private RpcSecGssAuthenticator _RpcSecGssAuthenticator = null!;
@@ -258,6 +260,29 @@ namespace OpenNFS.Server
                 Capabilities.StateSettings = value;
             }
         }
+
+        /// <summary>
+        /// Gets the open delegation settings (RFC 7530 Section 10 and RFC 8881 Section 10): whether the NFSv4 servers grant
+        /// read and write delegations, the callback and recall timeouts, and the limits. See <c>docs/delegations.md</c>.
+        /// Default value: a new <see cref="NfsDelegationSettings"/>, which grants no delegations. A host that registers an
+        /// <see cref="NfsServerCapabilities.Delegations"/> capability enables delegations as well, with these settings.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public NfsDelegationSettings Delegations
+        {
+            get => _Delegations;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _Delegations = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the NFSv4 servers may grant delegations: <see cref="NfsDelegationSettings.Enabled"/>
+        /// is set or the host registered an <see cref="INfsDelegations"/> capability.
+        /// </summary>
+        internal bool DelegationsEnabled => _Delegations.Enabled || Capabilities.Delegations is not null;
 
         /// <summary>
         /// Gets the largest READ, WRITE, READDIR and READDIRPLUS transfer the NFSv3 and NFSv4.0 servers accept, in bytes.

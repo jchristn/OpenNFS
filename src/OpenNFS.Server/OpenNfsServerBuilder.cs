@@ -9,6 +9,7 @@ namespace OpenNFS.Server
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.FileHandles;
     using OpenNFS.Server.FileSystems;
     using OpenNFS.Server.Internal;
@@ -38,6 +39,7 @@ namespace OpenNFS.Server
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
         private RpcSecGssServerOptions? _RpcSecGssOptions;
         private NfsStateSettings? _StateSettings;
+        private NfsDelegationSettings? _DelegationSettings;
         private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
         private RpcTlsServerOptions? _Tls;
@@ -293,6 +295,20 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(stateSettings);
             _StateSettings = stateSettings;
+            return this;
+        }
+
+        /// <summary>
+        /// Assigns the open delegation settings of the NFSv4 servers (RFC 7530 Section 10 and RFC 8881 Section 10). Set
+        /// <see cref="NfsDelegationSettings.Enabled"/> to grant delegations. See <c>docs/delegations.md</c>.
+        /// </summary>
+        /// <param name="delegationSettings">Delegation settings for the server instance.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="delegationSettings"/> is null.</exception>
+        public OpenNfsServerBuilder UseDelegationSettings(NfsDelegationSettings delegationSettings)
+        {
+            ArgumentNullException.ThrowIfNull(delegationSettings);
+            _DelegationSettings = delegationSettings;
             return this;
         }
 
@@ -572,6 +588,7 @@ namespace OpenNFS.Server
                 attributeMutation: ResolveAttributeMutation())
             {
                 State = _StateSettings ?? new NfsStateSettings(),
+                Delegations = _DelegationSettings ?? new NfsDelegationSettings(),
                 MaximumIoSize = _MaximumIoSize,
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
                 RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),

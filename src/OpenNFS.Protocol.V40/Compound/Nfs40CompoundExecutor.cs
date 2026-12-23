@@ -20,13 +20,14 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Server.Responses;
     using OpenNFS.Server.State;
 
-    internal sealed class Nfs40CompoundExecutor
+    internal sealed partial class Nfs40CompoundExecutor
     {
         private const string MinorVersionName = "0";
         private const int MaximumOpenNameLockAttempts = 3;
 
         private readonly OpenNfsServer _server;
         private readonly Nfs40StateManager _stateManager;
+        private readonly OpenNFS.Protocol.V40.Callbacks.Nfs40DelegationService _delegations;
         private readonly Nfs40CompoundSeqidReplay _seqidReplay;
         private readonly Nfs40WriteStateTracker _writeState;
         private readonly Dictionary<string, Nfs40RetainedObject> _retainedObjects = new Dictionary<string, Nfs40RetainedObject>(StringComparer.Ordinal);
@@ -48,6 +49,7 @@ namespace OpenNFS.Protocol.V40.Compound
             _server = server;
             _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
             server.Settings.RemovedFiles?.Register(_stateManager);
+            _delegations = new OpenNFS.Protocol.V40.Callbacks.Nfs40DelegationService(server, _stateManager);
             _seqidReplay = new Nfs40CompoundSeqidReplay(_stateManager);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
@@ -96,44 +98,11 @@ namespace OpenNFS.Protocol.V40.Compound
             _stateManager.SimulateRecovery();
         }
 
-        private bool TryGetRecallTarget(string fileKey, out string exportPath, out string sourcePath)
-        {
-            if (_server.Settings.UsesOpaqueIdentity)
-            {
-                _retainedObjectsGate.Wait();
-                try
-                {
-                    if (_retainedObjects.TryGetValue(fileKey, out Nfs40RetainedObject? retained))
-                    {
-                        exportPath = retained.ExportPath;
-                        sourcePath = retained.SourcePath;
-                        return true;
-                    }
-                }
-                finally
-                {
-                    _retainedObjectsGate.Release();
-                }
-
-                exportPath = string.Empty;
-                sourcePath = string.Empty;
-                return false;
-            }
-
-            return Nfs40CompoundFileKeySupport.TrySplitOpenFileKey(fileKey, out exportPath, out sourcePath);
-        }
-
         private async Task ReleaseExpiredLocksAsync(CancellationToken cancellationToken)
         {
             IReadOnlyList<Nfs40DelegationRecallInfo> remoteRecalls =
                 await _stateManager.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
-            for (int index = 0; index < remoteRecalls.Count; index++)
-            {
-                if (TryGetRecallTarget(remoteRecalls[index].FileKey, out string recallExportPath, out string recallSourcePath))
-                {
-                    await NotifyDelegationRecallsAsync(new[] { remoteRecalls[index] }, recallExportPath, recallSourcePath, cancellationToken).ConfigureAwait(false);
-                }
-            }
+            await _delegations.StartRecallsAsync(remoteRecalls, NfsDelegationRecallReason.RemoteConflict, cancellationToken).ConfigureAwait(false);
 
             IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups =
                 _stateManager.DrainExpiredLockCleanups();
@@ -1499,6 +1468,19 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateGetAttrResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
+            // RFC 7530 10.4.3 and 18.7.4 of RFC 8881: size and change of a file another client holds a write delegation for
+            // come from that client (CB_GETATTR), or GETATTR waits for the delegation to be returned.
+            NfsPathInfo? delegatedPathInfo = await ApplyWriteDelegationAttributesAsync(refreshedHandle, arguments.attr_request, state, cancellationToken).ConfigureAwait(false);
+            if (delegatedPathInfo is null)
+            {
+                return CreateGetAttrResult(nfsstat4.NFS4ERR_DELAY);
+            }
+
+            if (!ReferenceEquals(delegatedPathInfo, refreshedHandle.PathInfo))
+            {
+                refreshedHandle = new Nfs40CompoundResolvedHandle(refreshedHandle.FileHandle, refreshedHandle.Target, delegatedPathInfo);
+            }
+
             TryCreateAttributesResult attributeResult =
                 await Nfs40AttributeEncoder.TryCreateAttributesAsync(
                     _server,
@@ -1642,6 +1624,18 @@ namespace OpenNFS.Protocol.V40.Compound
                     refreshedHandle.PathInfo.Kind == NfsPathKind.Directory
                         ? nfsstat4.NFS4ERR_ISDIR
                         : nfsstat4.NFS4ERR_INVAL);
+            }
+
+            // RFC 7530 10.4.4 and 16.32.4: a SETATTR by a client other than the holder recalls the delegation and does not
+            // change an attribute until it is returned or revoked. The stateid names the requesting client when it is not
+            // a special stateid.
+            if (refreshedHandle.PathInfo.Kind == NfsPathKind.File)
+            {
+                state.LastClientId = _stateManager.GetStateIdClient(arguments.stateid);
+                if (await RecallConflictingDelegationsAsync(BuildOpenFileKey(refreshedHandle), arguments.stateid, false, NfsDelegationRecallReason.SetAttributes, cancellationToken).ConfigureAwait(false))
+                {
+                    return CreateSetAttrResult(nfsstat4.NFS4ERR_DELAY);
+                }
             }
 
             if (update.Size.HasValue)
@@ -1841,6 +1835,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     IsUnsupportedObject(existingChildPathInfo)
                         ? nfsstat4.NFS4ERR_NOTSUPP
                         : nfsstat4.NFS4ERR_EXIST);
+            }
+
+            // The numlinks attribute of the file changes, which a delegation holder may have cached (RFC 8881 18.9.4).
+            if (refreshedSource.PathInfo.Kind == NfsPathKind.File
+                && await RecallConflictingDelegationsAsync(BuildOpenFileKey(refreshedSource), null, false, NfsDelegationRecallReason.Link, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateLinkResult(nfsstat4.NFS4ERR_DELAY);
             }
 
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
@@ -2503,7 +2504,23 @@ namespace OpenNFS.Protocol.V40.Compound
                     break;
 
                 case open_claim_type4.CLAIM_DELEGATE_CUR:
+                    // RFC 7530 10.4.4 and 16.16.5: an open the client did locally under its delegation, named by the
+                    // delegation stateid and the file's name in the current directory.
+                    if (arguments.claim?.delegate_cur_info?.delegate_stateid is null)
+                    {
+                        return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
+                    }
+
+                    if (!Nfs40MutationSupport.TryReadComponent(arguments.claim.delegate_cur_info.file, out entryName, out nfsstat4 delegateClaimStatus))
+                    {
+                        return CreateOpenResult(delegateClaimStatus);
+                    }
+
+                    break;
+
                 case open_claim_type4.CLAIM_DELEGATE_PREV:
+                    // RFC 7530 16.16.5: CLAIM_DELEGATE_PREV is optional; a server that does not support it returns
+                    // NFS4ERR_NOTSUPP (and NFS4ERR_NOTSUPP for DELEGPURGE).
                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
 
                 default:
@@ -2523,9 +2540,11 @@ namespace OpenNFS.Protocol.V40.Compound
             string fileKey;
             int[] appliedCreateAttributeIds = Array.Empty<int>();
 
+            bool delegateCurrent = claimType.Value == open_claim_type4.CLAIM_DELEGATE_CUR;
             switch (claimType.Value)
             {
                 case open_claim_type4.CLAIM_NULL:
+                case open_claim_type4.CLAIM_DELEGATE_CUR:
                 {
                     if (refreshedHandle.PathInfo.Kind != NfsPathKind.Directory)
                     {
@@ -2560,6 +2579,18 @@ namespace OpenNFS.Protocol.V40.Compound
                         fileKey = Nfs40CompoundFileKeySupport.BuildOpenFileKey(refreshedHandle.Target.ExportPath, targetSourcePath);
                     }
 
+                    if (delegateCurrent)
+                    {
+                        nfsstat4 claimStatus = _stateManager.ValidateDelegateCurrentClaim(
+                            arguments.claim!.delegate_cur_info!.delegate_stateid,
+                            arguments.owner?.clientid?.Value ?? 0UL,
+                            fileKey);
+                        if (claimStatus != nfsstat4.NFS4_OK)
+                        {
+                            return CreateOpenResult(claimStatus);
+                        }
+                    }
+
                     nfsstat4 validationStatus = await _stateManager.ValidateOpenAsync(
                         arguments.owner?.clientid,
                         arguments.owner?.owner ?? Array.Empty<byte>(),
@@ -2567,29 +2598,20 @@ namespace OpenNFS.Protocol.V40.Compound
                         fileKey,
                         arguments.share_access,
                         arguments.share_deny,
+                        delegateCurrent,
                         cancellationToken).ConfigureAwait(false);
                     if (validationStatus != nfsstat4.NFS4_OK)
                     {
-                        if (validationStatus == nfsstat4.NFS4ERR_DELAY
-                            && _server.Capabilities.Delegations is not null)
+                        if (validationStatus == nfsstat4.NFS4ERR_DELAY)
                         {
-                            IReadOnlyList<Nfs40DelegationRecallInfo> recallRequests =
-                                _stateManager.GetConflictingDelegationRecalls(
+                            // RFC 7530 10.4 and 16.16.5: the conflicting delegations are recalled while the OPEN waits.
+                            await _delegations.StartRecallsAsync(
+                                _stateManager.CollectOpenConflicts(
                                     fileKey,
                                     arguments.owner?.clientid?.Value ?? 0UL,
                                     arguments.share_access,
-                                    arguments.share_deny);
-                            if (recallRequests.Count == 0)
-                            {
-                                recallRequests = _stateManager.GetDelegationsForFile(
-                                    fileKey,
-                                    arguments.owner?.clientid?.Value ?? 0UL);
-                            }
-
-                            await NotifyDelegationRecallsAsync(
-                                recallRequests,
-                                refreshedHandle.Target.ExportPath,
-                                targetSourcePath,
+                                    arguments.share_deny),
+                                NfsDelegationRecallReason.OpenConflict,
                                 cancellationToken).ConfigureAwait(false);
                         }
 
@@ -2834,32 +2856,21 @@ namespace OpenNFS.Protocol.V40.Compound
                         fileKey,
                         arguments.share_access,
                         arguments.share_deny,
+                        delegateCurrent,
                         cancellationToken).ConfigureAwait(false);
                     if (transition.Status != nfsstat4.NFS4_OK)
                     {
-                        if (transition.Status == nfsstat4.NFS4ERR_DELAY
-                            && openedHandle is not null
-                            && _server.Capabilities.Delegations is not null)
+                        if (transition.Status == nfsstat4.NFS4ERR_DELAY)
                         {
-                            IReadOnlyList<Nfs40DelegationRecallInfo> recallRequests =
+                            await _delegations.StartRecallsAsync(
                                 transition.RecallRequests.Count > 0
                                     ? transition.RecallRequests
-                                    : _stateManager.GetConflictingDelegationRecalls(
+                                    : _stateManager.CollectOpenConflicts(
                                         fileKey,
                                         arguments.owner?.clientid?.Value ?? 0UL,
                                         arguments.share_access,
-                                        arguments.share_deny);
-                            if (recallRequests.Count == 0)
-                            {
-                                recallRequests = _stateManager.GetDelegationsForFile(
-                                    fileKey,
-                                    arguments.owner?.clientid?.Value ?? 0UL);
-                            }
-
-                            await NotifyDelegationRecallsAsync(
-                                recallRequests,
-                                openedHandle.Target.ExportPath,
-                                openedHandle.Target.SourcePath,
+                                        arguments.share_deny),
+                                NfsDelegationRecallReason.OpenConflict,
                                 cancellationToken).ConfigureAwait(false);
                         }
 
@@ -2871,9 +2882,13 @@ namespace OpenNFS.Protocol.V40.Compound
 
                 case open_claim_type4.CLAIM_PREVIOUS:
                 {
-                    if (arguments.claim?.delegate_type is not open_delegation_type4.OPEN_DELEGATE_NONE)
+                    // RFC 7530 10.2.1 and 16.16.5: a reclaim may claim a delegation (delegate_type READ or WRITE), which is
+                    // then always granted, recalled at once while the callback path is unproven.
+                    if (arguments.claim?.delegate_type is not (open_delegation_type4.OPEN_DELEGATE_NONE
+                        or open_delegation_type4.OPEN_DELEGATE_READ
+                        or open_delegation_type4.OPEN_DELEGATE_WRITE))
                     {
-                        return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
+                        return CreateOpenResult(nfsstat4.NFS4ERR_INVAL);
                     }
 
                     if (openType.Value != opentype4.OPEN4_NOCREATE)
@@ -2914,7 +2929,6 @@ namespace OpenNFS.Protocol.V40.Compound
                     break;
                 }
 
-                case open_claim_type4.CLAIM_DELEGATE_CUR:
                 case open_claim_type4.CLAIM_DELEGATE_PREV:
                     return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
 
@@ -2927,36 +2941,18 @@ namespace OpenNFS.Protocol.V40.Compound
                 await RetainOpenedObjectAsync(fileKey, openedHandle, cancellationToken).ConfigureAwait(false);
             }
 
+            state.LastClientId = arguments.owner?.clientid?.Value ?? 0UL;
             open_delegation4 delegation = CreateNoDelegation();
-            if (claimType.Value != open_claim_type4.CLAIM_PREVIOUS
-                && _server.Capabilities.Delegations is not null
-                && openedHandle is not null)
+            if (openedHandle is not null && !delegateCurrent)
             {
-                NfsAcquireDelegationResponse delegationDecision =
-                    await _server.Capabilities.TrackedDelegations!.AcquireDelegationAsync(
-                        new NfsAcquireDelegationRequest(
-                            openedHandle.Target.ExportPath,
-                            openedHandle.Target.SourcePath,
-                            openedHandle.PathInfo.Kind,
-                            arguments.owner?.clientid?.Value ?? 0UL,
-                            arguments.share_access,
-                            arguments.share_deny,
-                            cancellationToken)).ConfigureAwait(false);
-
-                if (delegationDecision.DelegationKind != NfsDelegationKind.None)
-                {
-                    Nfs40DelegationTransitionResult delegationTransition =
-                        await _stateManager.TryGrantDelegationAsync(transition.StateId, delegationDecision.DelegationKind, cancellationToken).ConfigureAwait(false);
-                    if (delegationTransition.Status != nfsstat4.NFS4_OK)
-                    {
-                        return CreateOpenResult(delegationTransition.Status);
-                    }
-
-                    if (delegationTransition.DelegationState is not null)
-                    {
-                        delegation = CreateDelegation(delegationTransition.DelegationState);
-                    }
-                }
+                delegation = await TryGrantOpenDelegationAsync(
+                    arguments,
+                    transition.StateId,
+                    openedHandle,
+                    claimType.Value == open_claim_type4.CLAIM_PREVIOUS
+                        ? arguments.claim!.delegate_type!.Value
+                        : open_delegation_type4.OPEN_DELEGATE_NONE,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             state.SetCurrentHandle(openedHandle!);
@@ -3154,8 +3150,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSetClientIdConfirmResult(nfsstat4.NFS4ERR_BADXDR);
             }
 
-            return CreateSetClientIdConfirmResult(
-                _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm, GetCallerPrincipal()));
+            nfsstat4 status = _stateManager.ConfirmClient(arguments.clientid, arguments.setclientid_confirm, GetCallerPrincipal());
+            if (status == nfsstat4.NFS4_OK)
+            {
+                // RFC 7530 10.2 and 16.33.5: the callback path is probed with CB_NULL once confirmed, before any delegation.
+                _delegations.RequestRun();
+            }
+
+            return CreateSetClientIdConfirmResult(status);
         }
 
         /// <summary>
@@ -3311,6 +3313,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateWriteResult(stateStatus);
             }
 
+            // RFC 7530 10.4.1 and 16.36: a WRITE that conflicts with another client's delegation (a special stateid, or
+            // the stateid of another client) waits for the recall.
+            state.LastClientId = _stateManager.GetStateIdClient(arguments.stateid);
+            if (await RecallConflictingDelegationsAsync(fileKey, arguments.stateid, false, NfsDelegationRecallReason.Write, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateWriteResult(nfsstat4.NFS4ERR_DELAY);
+            }
+
             if (!TryMapWriteStability(arguments.stable, out NfsWriteStability requestedStability))
             {
                 return CreateWriteResult(nfsstat4.NFS4ERR_INVAL);
@@ -3428,6 +3438,13 @@ namespace OpenNFS.Protocol.V40.Compound
             if (graceStatus != nfsstat4.NFS4_OK || readStateStatus != nfsstat4.NFS4_OK)
             {
                 return CreateReadResult(graceStatus != nfsstat4.NFS4_OK ? graceStatus : readStateStatus);
+            }
+
+            // RFC 7530 10.4.1: a READ by another client (a special stateid) conflicts with a write delegation only.
+            state.LastClientId = _stateManager.GetStateIdClient(arguments.stateid);
+            if (await RecallConflictingDelegationsAsync(readFileKey, arguments.stateid, true, NfsDelegationRecallReason.Read, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateReadResult(nfsstat4.NFS4ERR_DELAY);
             }
 
             // RFC 7530 16.23.4: the server may return fewer bytes than count. A count above maxread is clamped before the
@@ -3840,6 +3857,12 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateRemoveResult(nfsstat4.NFS4ERR_NOTEMPTY);
             }
 
+            // RFC 7530 10.4.4 and 16.25.4: removing a delegated file recalls its delegations first.
+            if (await RecallForEntryAsync(refreshedDirectory.Target.ExportPath, childPathInfo, NfsDelegationRecallReason.Remove, cancellationToken).ConfigureAwait(false))
+            {
+                return CreateRemoveResult(nfsstat4.NFS4ERR_DELAY);
+            }
+
             NfsPathInfo beforeDirectoryPathInfo = refreshedDirectory.PathInfo;
 
             try
@@ -4045,6 +4068,14 @@ namespace OpenNFS.Protocol.V40.Compound
                         return CreateRenameResult(nfsstat4.NFS4ERR_EXIST);
                     }
                 }
+            }
+
+            // RFC 7530 10.4.4 and 16.26.4: renaming a delegated file, or renaming over one, recalls its delegations first.
+            bool renameSourceDelayed = await RecallForEntryAsync(refreshedSourceDirectory.Target.ExportPath, sourceChildPathInfo, NfsDelegationRecallReason.Rename, cancellationToken).ConfigureAwait(false);
+            bool renameTargetDelayed = await RecallForEntryAsync(refreshedTargetDirectory.Target.ExportPath, destinationChildPathInfo, NfsDelegationRecallReason.Rename, cancellationToken).ConfigureAwait(false);
+            if (renameSourceDelayed || renameTargetDelayed)
+            {
+                return CreateRenameResult(nfsstat4.NFS4ERR_DELAY);
             }
 
             NfsPathInfo beforeSourceDirectoryPathInfo = refreshedSourceDirectory.PathInfo;
@@ -4793,32 +4824,6 @@ namespace OpenNFS.Protocol.V40.Compound
             }
 
             return lookupResponse.PathInfo;
-        }
-
-        private async Task NotifyDelegationRecallsAsync(
-            IReadOnlyList<Nfs40DelegationRecallInfo> recallRequests,
-            string exportPath,
-            string sourcePath,
-            CancellationToken cancellationToken)
-        {
-            if (_server.Capabilities.Delegations is null || recallRequests.Count == 0)
-            {
-                return;
-            }
-
-            for (int index = 0; index < recallRequests.Count; index++)
-            {
-                Nfs40DelegationRecallInfo recall = recallRequests[index];
-                await _server.Capabilities.TrackedDelegations!.RecallDelegationAsync(
-                    new NfsRecallDelegationRequest(
-                        exportPath,
-                        sourcePath,
-                        recall.ClientId,
-                        recall.DelegationKind,
-                        recall.StateId.other ?? Array.Empty<byte>(),
-                        NfsDelegationRecallReason.OpenConflict,
-                        cancellationToken)).ConfigureAwait(false);
-            }
         }
 
         private async Task<Nfs40CompoundResolvedHandle> RefreshResolvedHandleAsync(

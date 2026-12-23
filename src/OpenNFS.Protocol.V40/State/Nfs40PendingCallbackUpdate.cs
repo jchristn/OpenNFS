@@ -1,6 +1,7 @@
 namespace OpenNFS.Protocol.V40.State
 {
     using System;
+    using OpenNFS.Server;
 
     /// <summary>
     /// The unconfirmed { v, x, c, k, t } record of RFC 7530 16.33.5 that SETCLIENTID leaves beside a confirmed record
@@ -35,5 +36,11 @@ namespace OpenNFS.Protocol.V40.State
         internal byte[] ConfirmVerifier { get; }
 
         internal string Principal { get; }
+
+        /// <summary>Gets or sets the AUTH_SYS credential of the SETCLIENTID, used on the callback path; null for AUTH_NONE.</summary>
+        internal NfsAuthSysCredential? CallbackCredential { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether the SETCLIENTID used RPCSEC_GSS.</summary>
+        internal bool CallbackRequiresGss { get; set; }
     }
 }
