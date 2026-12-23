@@ -75,13 +75,11 @@ if ($violations.Count -gt 0) {
 
 $readme = Get-Content -Path $readmePath -Raw
 $requiredReadmeTokens = @(
-    "OpenNFS is an ALPHA repository.",
-    "subject to change without notice.",
-    "Only very limited compatibility testing has been done relative to the eventual support bar.",
-    "No protocol version is yet claimed as supported on a release branch.",
-    "Out of scope:",
-    "OpenNFS does not implement pNFS. There is no plan to add it; this is an explicit non-goal, not a deferral.",
-    "RDMA transport"
+    "**Status:** alpha.",
+    "The 0.x API can still change between releases; breaking changes are listed in [CHANGELOG.md](CHANGELOG.md).",
+    "pNFS and RDMA are not implemented. pNFS is a permanent non-goal",
+    "Windows has not been tested.",
+    "[Known limitations](docs/known-limitations.md)"
 )
 
 $missingReadmeTokens = New-Object System.Collections.Generic.List[string]
@@ -94,6 +92,41 @@ foreach ($token in $requiredReadmeTokens) {
 if ($missingReadmeTokens.Count -gt 0) {
     Write-Host "README honesty validation is missing required disclaimers:" -ForegroundColor Red
     foreach ($token in $missingReadmeTokens) {
+        Write-Host " - $token"
+    }
+
+    throw "Repository honesty validation failed."
+}
+
+# The README links the known-limitations page instead of listing caveats itself, so the page has to exist and
+# keep naming the limitations that are not visible from the API.
+$knownLimitationsPath = Join-Path $RepositoryRoot "docs\known-limitations.md"
+if (-not (Test-Path $knownLimitationsPath -PathType Leaf)) {
+    Write-Host "Known-limitations page '$knownLimitationsPath' does not exist." -ForegroundColor Red
+    throw "Repository honesty validation failed."
+}
+
+$knownLimitations = Get-Content -Path $knownLimitationsPath -Raw
+$requiredLimitationTokens = @(
+    "Windows",
+    "RPCSEC_GSS",
+    "SP4_MACH_CRED",
+    "LocalNfsFileSystem",
+    "ALLOCATE",
+    "RFC 1813 3.2",
+    "pNFS"
+)
+
+$missingLimitationTokens = New-Object System.Collections.Generic.List[string]
+foreach ($token in $requiredLimitationTokens) {
+    if ($knownLimitations.IndexOf($token, [System.StringComparison]::Ordinal) -lt 0) {
+        $missingLimitationTokens.Add($token)
+    }
+}
+
+if ($missingLimitationTokens.Count -gt 0) {
+    Write-Host "Known-limitations page is missing required entries:" -ForegroundColor Red
+    foreach ($token in $missingLimitationTokens) {
         Write-Host " - $token"
     }
 

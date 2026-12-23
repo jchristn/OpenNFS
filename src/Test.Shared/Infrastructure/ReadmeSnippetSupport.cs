@@ -7,12 +7,12 @@ namespace Test.Shared.Infrastructure
     {
         public static string ExtractClientExampleSnippet()
         {
-            return ExtractFirstCSharpBlockAfterHeading("### Client example");
+            return ExtractFirstCSharpBlockAfterHeading("### A client");
         }
 
         public static string ExtractServerExampleSnippet()
         {
-            return ExtractFirstCSharpBlockAfterHeading("### Server example");
+            return ExtractFirstCSharpBlockAfterHeading("### A server on your own storage");
         }
 
         private static string ExtractFirstCSharpBlockAfterHeading(string heading)

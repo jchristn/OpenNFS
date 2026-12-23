@@ -10,7 +10,7 @@ namespace Test.Shared.Infrastructure
 
     /// <summary>
     /// In-process OpenNFS server serving a temporary directory over MOUNT v3 and NFSv3 on loopback ephemeral ports.
-    /// Built exclusively from the public OpenNFS.Server surface, exactly as documented in README.md for downstream test harnesses.
+    /// Built exclusively from the public OpenNFS.Server surface, the way a downstream test harness would host one.
     /// </summary>
     internal sealed class EphemeralOpenNfsServer : IAsyncDisposable
     {
