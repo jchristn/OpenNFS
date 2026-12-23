@@ -59,6 +59,12 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_BADHANDLE);
             }
 
+            if (resolution.IsMalformed && !resolution.Found)
+            {
+                // RFC 8881 15.1.2.1: bytes that fail the server's handle format checks are NFS4ERR_BADHANDLE.
+                return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_BADHANDLE);
+            }
+
             if (!resolution.Found || resolution.Target is null)
             {
                 return Nfs41HandleResolution.Failure(nfsstat4.NFS4ERR_STALE);
