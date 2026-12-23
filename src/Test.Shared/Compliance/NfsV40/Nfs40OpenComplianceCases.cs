@@ -96,13 +96,11 @@ namespace Test.Shared.Compliance
             openflag4 exclusive = new openflag4 { opentype = opentype4.OPEN4_CREATE, how = new createhow4 { mode = createmode4.EXCLUSIVE4, createverf = new verifier4 { Value = Encoding.ASCII.GetBytes("exclusiv") } } };
             open_claim4 exclusiveClaim = new open_claim4 { claim = open_claim_type4.CLAIM_NULL, file = Nfs40Ops.Name("exclusive.txt") };
             COMPOUND4res first = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.OpenWith(client.ClientId, "existing-owner", seqid++, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, exclusive, exclusiveClaim)).ConfigureAwait(false);
-            if (first.status == nfsstat4.NFS4ERR_NOTSUPP)
-            {
-                // NFS4ERR_NOTSUPP is an OPEN error; the server declines EXCLUSIVE4 (see the slice report).
-                return;
-            }
-
             Nfs40Check.Ok(first, "EXCLUSIVE4 create");
+            uint[] attrset = Nfs40Check.Last(first).opopen!.resok4!.attrset!.Value!;
+            Nfs40Check.That(
+                attrset.Length > 1 && (attrset[1] & (1U << (int)(Nfs40Constants.FATTR4_TIME_ACCESS_SET - 32))) != 0 && (attrset[1] & (1U << (int)(Nfs40Constants.FATTR4_TIME_MODIFY_SET - 32))) != 0,
+                "RFC 7530 16.16.5: the EXCLUSIVE4 attrset names the attributes that hold the verifier (time_access_set and time_modify_set).");
             COMPOUND4res retry = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.OpenWith(client.ClientId, "existing-owner", seqid++, Nfs40Ops.AccessBoth, Nfs40Ops.DenyNone, exclusive, exclusiveClaim)).ConfigureAwait(false);
             Nfs40Check.Ok(retry, "EXCLUSIVE4 retry with the same verifier succeeds (RFC 7530 16.16.5)");
             openflag4 otherVerifier = new openflag4 { opentype = opentype4.OPEN4_CREATE, how = new createhow4 { mode = createmode4.EXCLUSIVE4, createverf = new verifier4 { Value = Encoding.ASCII.GetBytes("another!") } } };

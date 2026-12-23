@@ -2601,18 +2601,30 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
                             }
 
-                            if (createMode.Value == createmode4.EXCLUSIVE4)
+                            // RFC 7530 16.16.5: EXCLUSIVE4 carries a verifier instead of attributes; the server keeps it
+                            // in time_access and time_modify of the new file, so a retransmission finds the same verifier.
+                            bool exclusive = createMode.Value == createmode4.EXCLUSIVE4;
+                            byte[]? exclusiveVerifier = null;
+                            if (exclusive)
                             {
-                                return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
+                                exclusiveVerifier = createHow!.createverf?.Value;
+                                if (exclusiveVerifier is null || exclusiveVerifier.Length != 8)
+                                {
+                                    return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
+                                }
                             }
-
-                            if (createHow?.createattrs is null)
+                            else if (createHow?.createattrs is null)
                             {
                                 return CreateOpenResult(nfsstat4.NFS4ERR_BADXDR);
                             }
 
                             Nfs40SetAttributeUpdate? createAttributes = null;
-                            if (HasRequestedAttributes(createHow.createattrs)
+                            if (exclusive)
+                            {
+                                Nfs40ExclusiveCreateVerifier.ToTimes(exclusiveVerifier!, out DateTimeOffset verifierAccessTime, out DateTimeOffset verifierModifyTime);
+                                createAttributes = new Nfs40SetAttributeUpdate(null, null, null, accessTimeUtc: verifierAccessTime, modificationTimeUtc: verifierModifyTime);
+                            }
+                            else if (HasRequestedAttributes(createHow!.createattrs!)
                                 && !Nfs40AttributeEncoder.TryReadSettableAttributes(
                                     createHow.createattrs,
                                     includeIdentityAttributes: _server.Capabilities.IdMapper is not null,
@@ -2638,6 +2650,22 @@ namespace OpenNFS.Protocol.V40.Compound
                                 if (createMode.Value == createmode4.GUARDED4)
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
+                                }
+
+                                if (exclusive)
+                                {
+                                    // RFC 7530 16.16.5: an existing file with the same verifier is a retransmitted
+                                    // exclusive create and is opened; anything else is NFS4ERR_EXIST.
+                                    if (childPathInfo.Kind != NfsPathKind.File || !Nfs40ExclusiveCreateVerifier.Matches(childPathInfo, exclusiveVerifier!))
+                                    {
+                                        return CreateOpenResult(nfsstat4.NFS4ERR_EXIST);
+                                    }
+
+                                    openedHandle = await CreateResolvedHandleAsync(
+                                        new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path, childPathInfo.Identity),
+                                        cancellationToken).ConfigureAwait(false);
+                                    appliedCreateAttributeIds = Nfs40ExclusiveCreateVerifier.AttributeIds;
+                                    break;
                                 }
 
                                 if (childPathInfo.Kind == NfsPathKind.Directory)
