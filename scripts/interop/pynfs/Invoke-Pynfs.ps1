@@ -242,10 +242,10 @@ try {
 
     $stdoutLogPath = Join-Path $ResultsDirectory "stdout.log"
     $stderrLogPath = Join-Path $ResultsDirectory "stderr.log"
-    $stdout = if (Test-Path $stdoutLogPath) { Get-Content -Raw -Path $stdoutLogPath } else { "" }
-    $stderr = if (Test-Path $stderrLogPath) { Get-Content -Raw -Path $stderrLogPath } else { "" }
-    $bootstrapStdout = if (Test-Path $bootstrapStdoutLogPath) { Get-Content -Raw -Path $bootstrapStdoutLogPath } else { "" }
-    $bootstrapStderr = if (Test-Path $bootstrapStderrLogPath) { Get-Content -Raw -Path $bootstrapStderrLogPath } else { "" }
+    $stdout = if (Test-Path $stdoutLogPath) { [string](Get-Content -Raw -Path $stdoutLogPath) } else { "" }
+    $stderr = if (Test-Path $stderrLogPath) { [string](Get-Content -Raw -Path $stderrLogPath) } else { "" }
+    $bootstrapStdout = if (Test-Path $bootstrapStdoutLogPath) { [string](Get-Content -Raw -Path $bootstrapStdoutLogPath) } else { "" }
+    $bootstrapStderr = if (Test-Path $bootstrapStderrLogPath) { [string](Get-Content -Raw -Path $bootstrapStderrLogPath) } else { "" }
     $serverLogPath = Join-Path $ResultsDirectory "server.log"
     $failureCount = $null
     $skippedCount = $null
@@ -314,7 +314,7 @@ try {
     }
 
     if ($effectiveExitCode -ne 0) {
-        $serverLogs = if (Test-Path $serverLogPath) { Get-Content -Raw -Path $serverLogPath } else { "" }
+        $serverLogs = if (Test-Path $serverLogPath) { [string](Get-Content -Raw -Path $serverLogPath) } else { "" }
         throw "pynfs execution failed.$([Environment]::NewLine)bootstrap stdout:$([Environment]::NewLine)$bootstrapStdout$([Environment]::NewLine)bootstrap stderr:$([Environment]::NewLine)$bootstrapStderr$([Environment]::NewLine)stdout:$([Environment]::NewLine)$stdout$([Environment]::NewLine)stderr:$([Environment]::NewLine)$stderr$([Environment]::NewLine)server:$([Environment]::NewLine)$serverLogs"
     }
 }

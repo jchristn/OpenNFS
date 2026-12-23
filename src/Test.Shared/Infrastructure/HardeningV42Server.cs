@@ -68,7 +68,7 @@ namespace Test.Shared.Infrastructure
                 EnableNfs40 = false,
                 EnableNfs41 = enable41,
                 EnableNfs42 = true,
-                ListenerAddress = "127.0.0.1",
+                ListenerAddress = DockerHostListener.Address,
                 Nfs41Port = 0,
                 Nfs42Port = target == HardeningV42Target.SinglePort ? 0 : nfs42Port,
                 UseSingleNfsPort = target == HardeningV42Target.SinglePort,

@@ -193,7 +193,7 @@ namespace Test.Shared
                     .AddExport("/export", exportRoot)
                     .BuildApplication(new OpenNfsServerApplicationOptions
                     {
-                        ListenerAddress = "127.0.0.1",
+                        ListenerAddress = DockerHostListener.Address,
                         EnableNfsV3 = false,
                         EnableNfs40 = false,
                         EnableNfs41 = true,

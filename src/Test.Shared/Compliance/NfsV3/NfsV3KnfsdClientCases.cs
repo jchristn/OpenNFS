@@ -38,7 +38,7 @@ namespace Test.Shared.Compliance
         private static async Task KnfsdAsync(CancellationToken cancellationToken)
         {
             await using V3KnfsdContainer container = await V3KnfsdContainer.StartAsync(cancellationToken).ConfigureAwait(false);
-            await using OpenNfsClient client = V3KnfsdContainer.CreateClient();
+            await using OpenNfsClient client = container.CreateClient();
             await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
             await client.Administration.PingNfsV3Async(cancellationToken).ConfigureAwait(false);
             OpenNfsMountV3Result mount = await client.Exports.MountV3Async(V3KnfsdContainer.ExportPath, cancellationToken).ConfigureAwait(false);

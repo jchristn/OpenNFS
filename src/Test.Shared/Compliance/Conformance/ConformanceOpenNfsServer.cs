@@ -6,6 +6,7 @@ namespace Test.Shared.Compliance
     using System.Threading.Tasks;
     using OpenNFS.Server;
     using OpenNFS.Server.FileHandles;
+    using Test.Shared.Infrastructure;
 
     /// <summary>
     /// An OpenNFS server for one conformance run: a <see cref="OpenNFS.Server.FileSystems.LocalNfsFileSystem"/> over a
@@ -73,7 +74,7 @@ namespace Test.Shared.Compliance
 
             OpenNfsServerApplicationOptions options = new OpenNfsServerApplicationOptions
             {
-                ListenerAddress = "127.0.0.1",
+                ListenerAddress = DockerHostListener.Address,
                 EnableNfsV3 = protocol == ComplianceProtocol.NfsV3,
                 EnableNfs40 = protocol == ComplianceProtocol.NfsV40,
                 EnableNfs41 = protocol == ComplianceProtocol.NfsV41,

@@ -81,8 +81,8 @@ try {
 
     $stdoutLogPath = Join-Path $ResultsDirectory "stdout.log"
     $stderrLogPath = Join-Path $ResultsDirectory "stderr.log"
-    $stdout = if (Test-Path $stdoutLogPath) { Get-Content -Raw -Path $stdoutLogPath } else { "" }
-    $stderr = if (Test-Path $stderrLogPath) { Get-Content -Raw -Path $stderrLogPath } else { "" }
+    $stdout = if (Test-Path $stdoutLogPath) { [string](Get-Content -Raw -Path $stdoutLogPath) } else { "" }
+    $stderr = if (Test-Path $stderrLogPath) { [string](Get-Content -Raw -Path $stderrLogPath) } else { "" }
 
     Write-InteropManifest -Path $manifestPath -ManifestObject @{
         suite = "pjdfstest"

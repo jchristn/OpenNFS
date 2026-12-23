@@ -120,8 +120,8 @@ function Invoke-InteropProcess {
 
         return [pscustomobject]@{
             ExitCode       = $exitCode
-            StandardOutput = if (Test-Path $stdoutPath) { Get-Content -Raw -Path $stdoutPath } else { "" }
-            StandardError  = if (Test-Path $stderrPath) { Get-Content -Raw -Path $stderrPath } else { "" }
+            StandardOutput = if (Test-Path $stdoutPath) { [string](Get-Content -Raw -Path $stdoutPath) } else { "" }
+            StandardError  = if (Test-Path $stderrPath) { [string](Get-Content -Raw -Path $stderrPath) } else { "" }
             CommandLine    = "$FilePath $($Arguments -join ' ')"
         }
     }
@@ -254,6 +254,11 @@ function Start-LinuxNfs41InteropServer {
     $image = Ensure-LinuxNfs41InteropImage -RepositoryRoot $RepositoryRoot
     $containerName = "opennfs-interop-linux-nfs41-" + [Guid]::NewGuid().ToString("N")
 
+    # The peer container reaches this server as host.docker.internal. Docker Desktop forwards that name to the host's
+    # loopback interface; the Linux Docker engine maps it to the bridge gateway, which a port published on 127.0.0.1
+    # does not serve, so on Linux the port is published on every interface.
+    $publishAddress = if ($IsLinux) { "0.0.0.0" } else { "127.0.0.1" }
+
     try {
         $run = Invoke-InteropProcess -FilePath "docker" -Arguments @(
             "run",
@@ -261,7 +266,7 @@ function Start-LinuxNfs41InteropServer {
             "--name",
             $containerName,
             "--publish",
-            "127.0.0.1::2049",
+            "$($publishAddress)::2049",
             "--cap-add",
             "DAC_READ_SEARCH",
             "--tmpfs",
@@ -516,13 +521,13 @@ function Start-SampleInteropServer {
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(45)
     while ([DateTimeOffset]::UtcNow -lt $deadline) {
         if ($process.HasExited) {
-            $stdout = if (Test-Path $stdoutPath) { Get-Content -Raw -Path $stdoutPath } else { "" }
-            $stderr = if (Test-Path $stderrPath) { Get-Content -Raw -Path $stderrPath } else { "" }
+            $stdout = if (Test-Path $stdoutPath) { [string](Get-Content -Raw -Path $stdoutPath) } else { "" }
+            $stderr = if (Test-Path $stderrPath) { [string](Get-Content -Raw -Path $stderrPath) } else { "" }
             throw "Sample.OpenNfsServer exited before announcing readiness.$([Environment]::NewLine)stdout:$([Environment]::NewLine)$stdout$([Environment]::NewLine)stderr:$([Environment]::NewLine)$stderr"
         }
 
         if (Test-Path $stdoutPath) {
-            $stdout = Get-Content -Raw -Path $stdoutPath
+            $stdout = [string](Get-Content -Raw -Path $stdoutPath)
             if ($stdout -and $stdout.IndexOf("READY ", [System.StringComparison]::Ordinal) -ge 0) {
                 $readyValues = Read-SampleReadyValues -ReadyText $stdout
                 return [pscustomobject]@{
@@ -550,8 +555,8 @@ function Start-SampleInteropServer {
     catch {
     }
 
-    $stdout = if (Test-Path $stdoutPath) { Get-Content -Raw -Path $stdoutPath } else { "" }
-    $stderr = if (Test-Path $stderrPath) { Get-Content -Raw -Path $stderrPath } else { "" }
+    $stdout = if (Test-Path $stdoutPath) { [string](Get-Content -Raw -Path $stdoutPath) } else { "" }
+    $stderr = if (Test-Path $stderrPath) { [string](Get-Content -Raw -Path $stderrPath) } else { "" }
     throw "Timed out waiting for Sample.OpenNfsServer readiness.$([Environment]::NewLine)stdout:$([Environment]::NewLine)$stdout$([Environment]::NewLine)stderr:$([Environment]::NewLine)$stderr"
 }
 

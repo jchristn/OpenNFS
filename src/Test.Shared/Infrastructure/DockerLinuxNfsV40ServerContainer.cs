@@ -9,6 +9,26 @@ namespace Test.Shared.Infrastructure
 
     internal sealed class DockerLinuxNfsV40ServerContainer : IAsyncDisposable
     {
+        // Smallest accepted RPC reply: xid, mtype, reply_stat, verifier flavor and length, accept_stat.
+        private const int MinimumReplyLength = 24;
+
+        // Record mark (last fragment, 40 bytes), then xid, CALL, rpcvers 2, program 100003, version 4, NULL, AUTH_NONE
+        // credential and verifier.
+        private static readonly byte[] NullCallRecord = new byte[]
+        {
+            0x80, 0x00, 0x00, 0x28,
+            0x4F, 0x4E, 0x46, 0x53,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x02,
+            0x00, 0x01, 0x86, 0xA3,
+            0x00, 0x00, 0x00, 0x04,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        };
+
         private DockerLinuxNfsV40ServerContainer(string containerName, int nfsPort)
         {
             ContainerName = containerName;
@@ -149,7 +169,9 @@ namespace Test.Shared.Infrastructure
 
         private static async Task WaitForTcpAsync(string host, int port, CancellationToken cancellationToken)
         {
-            DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(20);
+            // A TCP connect is not enough: the Linux Docker engine's proxy accepts on the published port before the server
+            // in the container listens, then closes the connection. Wait for a reply to an NFSv4 NULL call instead.
+            DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(60);
             Exception? lastException = null;
 
             while (DateTimeOffset.UtcNow < deadline)
@@ -161,19 +183,30 @@ namespace Test.Shared.Infrastructure
                 try
                 {
                     using CancellationTokenSource timeoutTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeoutTokenSource.CancelAfter(TimeSpan.FromSeconds(2));
+                    timeoutTokenSource.CancelAfter(TimeSpan.FromSeconds(5));
                     await client.ConnectAsync(host, port, timeoutTokenSource.Token).ConfigureAwait(false);
-                    return;
+                    NetworkStream stream = client.GetStream();
+                    await stream.WriteAsync(NullCallRecord, timeoutTokenSource.Token).ConfigureAwait(false);
+                    byte[] header = new byte[4];
+                    await stream.ReadExactlyAsync(header, timeoutTokenSource.Token).ConfigureAwait(false);
+                    int length = ((header[0] & 0x7F) << 24) | (header[1] << 16) | (header[2] << 8) | header[3];
+                    if (length >= MinimumReplyLength)
+                    {
+                        return;
+                    }
+
+                    lastException = new IOException("The NULL reply record is " + length + " bytes, shorter than an RPC reply.");
                 }
-                catch (Exception exception) when (exception is SocketException or TimeoutException or OperationCanceledException)
+                catch (Exception exception) when (exception is SocketException or IOException or TimeoutException or OperationCanceledException)
                 {
                     lastException = exception;
-                    await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
                 }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
             }
 
             throw new TimeoutException(
-                "Timed out waiting for the Linux NFSv4.0 server container to accept TCP connections on " + host + ":" + port + ".",
+                "Timed out waiting for the Linux NFSv4.0 server container to answer an NFSv4 NULL call on " + host + ":" + port + ".",
                 lastException);
         }
 
