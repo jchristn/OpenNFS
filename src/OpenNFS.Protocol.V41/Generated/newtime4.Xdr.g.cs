@@ -41,6 +41,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case true:
                     value.nt_time = nfstime4.ReadFrom(reader);
                     break;
+                case false:
+                    break;
+                default:
+                    throw new XdrDataException("The union newtime4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

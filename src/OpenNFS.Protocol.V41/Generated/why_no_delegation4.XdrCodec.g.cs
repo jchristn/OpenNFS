@@ -17,7 +17,23 @@ namespace OpenNFS.Protocol.V41.Generated
         public static why_no_delegation4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (why_no_delegation4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                case 7:
+                case 8:
+                    return (why_no_delegation4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum why_no_delegation4.", position);
+            }
         }
     }
 }

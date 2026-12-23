@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V3.Generated
         public static time_how Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (time_how)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 0:
+                case 1:
+                case 2:
+                    return (time_how)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum time_how.", position);
+            }
         }
     }
 }

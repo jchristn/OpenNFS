@@ -190,7 +190,8 @@ namespace OpenNFS.Protocol.V40.Compound
                     identityResponse,
                     aclResponse,
                     server.Settings.UsesOpaqueIdentity,
-                    server.Settings.FileHandlesArePersistent);
+                    server.Settings.FileHandlesArePersistent,
+                    (uint)server.Settings.MaximumIoSize);
             }
 
             return new TryCreateAttributesResult(
@@ -935,7 +936,8 @@ namespace OpenNFS.Protocol.V40.Compound
             NfsGetIdentityResponse? identityResponse,
             NfsGetAclResponse? aclResponse,
             bool opaqueIdentity,
-            bool persistentHandles)
+            bool persistentHandles,
+            uint maximumIoSize)
         {
             ulong fileId = CreateFileId(resolvedHandle);
             Nfs40SpaceInfo spaceInfo = opaqueIdentity ? default : CreateSpaceInfo(resolvedHandle);
@@ -1124,14 +1126,14 @@ namespace OpenNFS.Protocol.V40.Compound
                 case (int)Nfs40Constants.FATTR4_MAXREAD:
                     new fattr4_maxread
                     {
-                        Value = 1048576U,
+                        Value = maximumIoSize,
                     }.WriteTo(writer);
                     break;
 
                 case (int)Nfs40Constants.FATTR4_MAXWRITE:
                     new fattr4_maxwrite
                     {
-                        Value = 1048576U,
+                        Value = maximumIoSize,
                     }.WriteTo(writer);
                     break;
 

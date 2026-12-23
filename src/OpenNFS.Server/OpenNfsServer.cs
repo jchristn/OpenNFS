@@ -15,6 +15,8 @@ namespace OpenNFS.Server
     /// </summary>
     public sealed class OpenNfsServer
     {
+        private readonly NfsExportConfinement _Confinement;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="OpenNfsServer"/> class.
         /// </summary>
@@ -24,6 +26,7 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(settings);
             Settings = settings;
+            _Confinement = new NfsExportConfinement(settings);
         }
 
         /// <summary>
@@ -96,7 +99,11 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
-        /// Resolves a previously created server-side filehandle using an explicit request context.
+        /// Resolves a previously created server-side filehandle using an explicit request context. A handle whose target
+        /// lies outside every configured export resolves as not found, whatever the provider answered: its source path
+        /// must be inside a configured export (for <c>INfsObjectIdentity</c>
+        /// hosts as the host's <c>CheckExportMembershipAsync</c> says; for <c>LocalNfsFileSystem</c> by canonical real
+        /// path; otherwise by path components). Every protocol answers such a handle as stale.
         /// </summary>
         /// <param name="request">Request context for the filehandle-resolution operation.</param>
         /// <returns>The response context containing the filehandle resolution result.</returns>
@@ -117,6 +124,14 @@ namespace OpenNFS.Server
             if (response is null)
             {
                 throw new InvalidOperationException("The configured filehandle provider returned null instead of a filehandle-resolution response.");
+            }
+
+            NfsFileHandleResolution resolution = response.Resolution;
+            if (resolution.Found
+                && (resolution.Target is null
+                    || !await _Confinement.IsConfinedAsync(resolution.Target, request.CancellationToken).ConfigureAwait(false)))
+            {
+                return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(found: false));
             }
 
             return response;

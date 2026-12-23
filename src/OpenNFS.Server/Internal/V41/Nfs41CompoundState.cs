@@ -20,6 +20,9 @@ namespace OpenNFS.Server.Internal.V41
 
         internal stateid4? CurrentStateId => _CurrentStateId;
 
+        /// <summary>The stateid saved with the saved filehandle by SAVEFH (RFC 8881 16.2.3.1.2).</summary>
+        internal stateid4? SavedStateId => _SavedStateId;
+
         internal void SetCurrentHandle(Nfs41ResolvedHandle handle)
         {
             ArgumentNullException.ThrowIfNull(handle);

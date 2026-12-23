@@ -17,7 +17,18 @@ namespace OpenNFS.Protocol.V41.Generated
         public static channel_dir_from_client4 Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (channel_dir_from_client4)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                case 7:
+                    return (channel_dir_from_client4)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum channel_dir_from_client4.", position);
+            }
         }
     }
 }

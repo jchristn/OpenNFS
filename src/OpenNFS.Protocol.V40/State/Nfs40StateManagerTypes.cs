@@ -336,6 +336,17 @@ namespace OpenNFS.Protocol.V40.State
         internal byte[] OwnerBytes { get; }
 
         internal string OwnerKey { get; }
+
+        /// <summary>
+        /// Gets or sets the number of open stateids this open-owner holds.
+        /// </summary>
+        internal int OpenStateCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets when the open-owner last opened or closed a file; an owner with no open stateid may be released
+        /// once this is a lease period old (RFC 7530 Section 9.1.10).
+        /// </summary>
+        internal DateTimeOffset LastUsedUtc { get; set; }
     }
 
     internal sealed class OpenStateRecord
@@ -455,7 +466,16 @@ namespace OpenNFS.Protocol.V40.State
 
         internal string FileKey { get; set; }
 
-        internal bool HasActiveLocks { get; set; } = true;
+        /// <summary>
+        /// Gets a value indicating whether the lock stateid still holds a byte range. A partial LOCKU leaves the rest
+        /// held, so this follows <see cref="Ranges"/> rather than the last operation.
+        /// </summary>
+        internal bool HasActiveLocks => Ranges.Count > 0;
+
+        /// <summary>
+        /// Gets the byte ranges the lock stateid holds, merged and in ascending order.
+        /// </summary>
+        internal List<Nfs40HeldLockRange> Ranges { get; } = new List<Nfs40HeldLockRange>();
 
         internal ulong Length { get; }
 

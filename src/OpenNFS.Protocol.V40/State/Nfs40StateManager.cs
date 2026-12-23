@@ -29,6 +29,7 @@ namespace OpenNFS.Protocol.V40.State
         private readonly TimeSpan _storeLeaseMargin;
         private readonly TimeSpan _storeRenewScanInterval;
         private readonly INfsStateStore _store;
+        private readonly NfsStateLimits _limits;
         private readonly string _instanceId;
         private readonly object _syncRoot = new object();
         private readonly SemaphoreSlim _flushGate = new SemaphoreSlim(1, 1);
@@ -86,6 +87,7 @@ namespace OpenNFS.Protocol.V40.State
             _storeRenewScanInterval = TimeSpan.FromTicks(resolvedLeaseWindow.Ticks / 8L);
             _gracePeriodDuration = resolvedGracePeriodDuration;
             _store = resolvedStateSettings.ResolvedStore;
+            _limits = resolvedStateSettings.Limits;
             _instanceId = resolvedStateSettings.InstanceId;
             uint epoch = 0U;
             while (epoch == 0U)
@@ -172,6 +174,13 @@ namespace OpenNFS.Protocol.V40.State
 
                 // RFC 7530 16.33.5: no confirmed record, or a confirmed one with another verifier: an unconfirmed
                 // { v, x, d, k, t } with a new client ID d and a new confirm verifier t.
+                if (!MakeRoomForClientUnlocked())
+                {
+                    // NfsStateLimits.MaximumClients with every record confirmed: RFC 7530 Section 16.33 lists
+                    // NFS4ERR_RESOURCE for SETCLIENTID (Section 13.1.10.1: the server is out of a resource).
+                    return new Nfs40ClientRegistrationResult(nfsstat4.NFS4ERR_RESOURCE);
+                }
+
                 ClientRecord record = new ClientRecord(_nextClientId++, identityKey, client.id, now);
                 record.StoreKey = StateStoreNfsLocking.CreateClientKey(
                     _instanceId,
@@ -515,6 +524,48 @@ namespace OpenNFS.Protocol.V40.State
                 {
                     counts.Nfs4GracePeriodsActive += 1;
                 }
+            }
+        }
+
+        internal TimeSpan LeaseWindow => _leaseWindow;
+
+        /// <summary>
+        /// Reaps every client whose lease ran out (RFC 7530 Section 9.6.3) without waiting for a request to arrive; the
+        /// host locks the reaped clients held are queued for DrainExpiredLockCleanups.
+        /// </summary>
+        internal void ExpireLeases()
+        {
+            DateTimeOffset now = GetUtcNow();
+            lock (_syncRoot)
+            {
+                CleanupExpiredClientsUnlocked(now);
+            }
+        }
+
+        /// <summary>Gets the number of client records, open-owners, lock-owners, and stateids held, for tests and diagnostics.</summary>
+        internal int TotalRecordCount
+        {
+            get
+            {
+                lock (_syncRoot)
+                {
+                    int count = _clientsById.Count + _statesByToken.Count + _lockStatesByToken.Count + _delegationStatesByToken.Count;
+                    foreach (ClientRecord client in _clientsById.Values)
+                    {
+                        count += client.OpenOwners.Count + client.LockOwners.Count;
+                    }
+
+                    return count;
+                }
+            }
+        }
+
+        /// <summary>Returns the client record for the client ID, or null; used by tests to observe reclamation.</summary>
+        internal object? FindClientRecord(ulong clientId)
+        {
+            lock (_syncRoot)
+            {
+                return _clientsById.TryGetValue(clientId, out ClientRecord? record) ? record : null;
             }
         }
 
@@ -967,9 +1018,16 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40OpenStateTransitionResult(clientStatus);
                 }
 
+                nfsstat4 capacityStatus = CheckOpenCapacityUnlocked(clientRecord, ownerKey, now);
+                if (capacityStatus != nfsstat4.NFS4_OK)
+                {
+                    return new Nfs40OpenStateTransitionResult(capacityStatus);
+                }
+
                 if (!clientRecord.OpenOwners.TryGetValue(ownerKey, out OpenOwnerRecord? ownerRecord))
                 {
                     ownerRecord = new OpenOwnerRecord(clientRecord, ownerKey, ownerBytes, sequenceId.Value);
+                    ownerRecord.LastUsedUtc = now;
                     clientRecord.OpenOwners.Add(ownerKey, ownerRecord);
                 }
 
@@ -1613,6 +1671,13 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_BAD_SEQID);
                 }
 
+                if (clientRecord.LockOwners.Count >= _limits.MaximumLockOwnersPerClient)
+                {
+                    // NfsStateLimits.MaximumLockOwnersPerClient, checked before the host lock is taken. RFC 7530
+                    // Section 16.10 lists NFS4ERR_RESOURCE for LOCK; Section 9.1.7 has it leave the seqids unchanged.
+                    return new Nfs40LockPreparationResult(nfsstat4.NFS4ERR_RESOURCE);
+                }
+
                 return new Nfs40LockPreparationResult(
                     nfsstat4.NFS4_OK,
                     new Nfs40PendingLockOperation(
@@ -1758,7 +1823,11 @@ namespace OpenNFS.Protocol.V40.State
 
                 if (pendingOperation.ExistingLockState is not null && pendingOperation.ExistingLockOwner is not null)
                 {
-                    pendingOperation.ExistingLockState.HasActiveLocks = true;
+                    ApplyHeldRange(
+                        pendingOperation.ExistingLockState.Ranges,
+                        pendingOperation.Offset,
+                        pendingOperation.Length,
+                        pendingOperation.Exclusive);
                     pendingOperation.ExistingLockState.StateSequenceId++;
                     pendingOperation.ExistingLockOwner.NextExpectedSequenceId++;
                     pendingOperation.Client.LastRenewUtc = now;
@@ -1806,6 +1875,7 @@ namespace OpenNFS.Protocol.V40.State
                     pendingOperation.Exclusive,
                     pendingOperation.OpenState,
                     lockOwner);
+                ApplyHeldRange(lockState.Ranges, pendingOperation.Offset, pendingOperation.Length, pendingOperation.Exclusive);
                 _lockStatesByToken.Add(lockState.TokenKey, lockState);
                 pendingOperation.Client.LockStateKeys.Add(lockState.TokenKey);
                 pendingOperation.OpenState.LockStateKeys.Add(lockState.TokenKey);
@@ -1858,11 +1928,19 @@ namespace OpenNFS.Protocol.V40.State
                     return new Nfs40LockTransitionResult(nfsstat4.NFS4ERR_BAD_STATEID);
                 }
 
-                pendingOperation.ExistingLockState.HasActiveLocks = false;
+                // A partial LOCKU leaves the rest of the stateid's ranges held (RFC 7530 Section 16.12.4).
+                RemoveHeldRange(pendingOperation.ExistingLockState.Ranges, pendingOperation.Offset, pendingOperation.Length);
                 pendingOperation.ExistingLockState.StateSequenceId++;
                 pendingOperation.ExistingLockOwner.NextExpectedSequenceId++;
                 pendingOperation.Client.LastRenewUtc = now;
-                EnqueueLockOwnerRemovalUnlocked(pendingOperation.ExistingLockState);
+                if (pendingOperation.ExistingLockState.HasActiveLocks)
+                {
+                    EnqueueLockOwnerUpsertUnlocked(pendingOperation.ExistingLockState);
+                }
+                else
+                {
+                    EnqueueLockOwnerRemovalUnlocked(pendingOperation.ExistingLockState);
+                }
                 return new Nfs40LockTransitionResult(
                     nfsstat4.NFS4_OK,
                     pendingOperation.ExistingLockState.CreateStateId());
@@ -2279,6 +2357,8 @@ namespace OpenNFS.Protocol.V40.State
                 requiresConfirmation: requiresConfirmation);
             _statesByToken.Add(stateRecord.TokenKey, stateRecord);
             clientRecord.StateKeys.Add(stateRecord.TokenKey);
+            ownerRecord.OpenStateCount++;
+            ownerRecord.LastUsedUtc = now;
             ownerRecord.NextExpectedSequenceId++;
             clientRecord.LastRenewUtc = now;
             return stateRecord;
@@ -2341,6 +2421,7 @@ namespace OpenNFS.Protocol.V40.State
                     _statesByToken.Remove(stateRecord.TokenKey);
                     _openStateRemovalGeneration++;
                     stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
+                    stateRecord.Owner.OpenStateCount--;
                 }
             }
         }
@@ -2534,6 +2615,137 @@ namespace OpenNFS.Protocol.V40.State
             return true;
         }
 
+        /// <summary>
+        /// Keeps the client table within NfsStateLimits.MaximumClients: the caller has reaped expired clients, so the
+        /// oldest unconfirmed record that holds no state (RFC 7530 Section 16.33.5) gives way. Returns false when no
+        /// such record is left.
+        /// </summary>
+        private bool MakeRoomForClientUnlocked()
+        {
+            while (_clientsById.Count >= _limits.MaximumClients)
+            {
+                ClientRecord? oldest = null;
+                foreach (ClientRecord candidate in _clientsById.Values)
+                {
+                    bool holdsState = candidate.StateKeys.Count > 0
+                        || candidate.LockStateKeys.Count > 0
+                        || candidate.DelegationStateKeys.Count > 0;
+                    if (!candidate.IsConfirmed
+                        && !holdsState
+                        && (oldest is null || candidate.LastRenewUtc < oldest.LastRenewUtc))
+                    {
+                        oldest = candidate;
+                    }
+                }
+
+                if (oldest is null)
+                {
+                    return false;
+                }
+
+                RemoveClientUnlocked(oldest);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// NfsStateLimits.MaximumOpensPerClient and MaximumOpenOwnersPerClient for an OPEN by the given owner. An
+        /// open-owner with no open stateid whose last use is a lease period old is released to make room (RFC 7530
+        /// Section 9.1.10); a new OPEN by it later starts a fresh owner that needs OPEN_CONFIRM. RFC 7530 Section 16.16
+        /// lists NFS4ERR_RESOURCE for OPEN, and Section 9.1.7 has it leave the open-owner seqid unchanged.
+        /// </summary>
+        private nfsstat4 CheckOpenCapacityUnlocked(ClientRecord clientRecord, string ownerKey, DateTimeOffset now)
+        {
+            if (clientRecord.StateKeys.Count >= _limits.MaximumOpensPerClient)
+            {
+                return nfsstat4.NFS4ERR_RESOURCE;
+            }
+
+            if (clientRecord.OpenOwners.ContainsKey(ownerKey) || clientRecord.OpenOwners.Count < _limits.MaximumOpenOwnersPerClient)
+            {
+                return nfsstat4.NFS4_OK;
+            }
+
+            List<string> idle = new List<string>();
+            foreach (OpenOwnerRecord owner in clientRecord.OpenOwners.Values)
+            {
+                if (owner.OpenStateCount <= 0 && now - owner.LastUsedUtc >= _leaseWindow)
+                {
+                    idle.Add(owner.OwnerKey);
+                }
+            }
+
+            for (int index = 0; index < idle.Count; index++)
+            {
+                clientRecord.OpenOwners.Remove(idle[index]);
+            }
+
+            return clientRecord.OpenOwners.Count < _limits.MaximumOpenOwnersPerClient
+                ? nfsstat4.NFS4_OK
+                : nfsstat4.NFS4ERR_RESOURCE;
+        }
+
+        private static ulong LastByteOf(ulong offset, ulong length)
+        {
+            // RFC 7530 Section 9.2: a length of all ones (and, for host requests, zero) runs to the end of the file.
+            if (length == 0UL || length == ulong.MaxValue || offset > ulong.MaxValue - (length - 1UL))
+            {
+                return ulong.MaxValue;
+            }
+
+            return offset + length - 1UL;
+        }
+
+        private static void ApplyHeldRange(List<Nfs40HeldLockRange> ranges, ulong offset, ulong length, bool exclusive)
+        {
+            ulong first = offset;
+            ulong last = LastByteOf(offset, length);
+            RemoveHeldRange(ranges, offset, length);
+            for (int index = ranges.Count - 1; index >= 0; index--)
+            {
+                Nfs40HeldLockRange held = ranges[index];
+                bool touchesBelow = held.LastByte != ulong.MaxValue && held.LastByte + 1UL == first;
+                bool touchesAbove = last != ulong.MaxValue && last + 1UL == held.FirstByte;
+                if (held.Exclusive == exclusive && (touchesBelow || touchesAbove))
+                {
+                    first = Math.Min(first, held.FirstByte);
+                    last = Math.Max(last, held.LastByte);
+                    ranges.RemoveAt(index);
+                }
+            }
+
+            ranges.Add(new Nfs40HeldLockRange(first, last, exclusive));
+            ranges.Sort(static (left, right) => left.FirstByte.CompareTo(right.FirstByte));
+        }
+
+        private static void RemoveHeldRange(List<Nfs40HeldLockRange> ranges, ulong offset, ulong length)
+        {
+            ulong first = offset;
+            ulong last = LastByteOf(offset, length);
+            for (int index = ranges.Count - 1; index >= 0; index--)
+            {
+                Nfs40HeldLockRange held = ranges[index];
+                if (held.LastByte < first || held.FirstByte > last)
+                {
+                    continue;
+                }
+
+                ranges.RemoveAt(index);
+                if (held.FirstByte < first)
+                {
+                    ranges.Add(new Nfs40HeldLockRange(held.FirstByte, first - 1UL, held.Exclusive));
+                }
+
+                if (held.LastByte > last)
+                {
+                    ranges.Add(new Nfs40HeldLockRange(last + 1UL, held.LastByte, held.Exclusive));
+                }
+            }
+
+            ranges.Sort(static (left, right) => left.FirstByte.CompareTo(right.FirstByte));
+        }
+
         private void CleanupExpiredClientsUnlocked(DateTimeOffset now)
         {
             if (_clientsById.Count == 0)
@@ -2642,9 +2854,16 @@ namespace OpenNFS.Protocol.V40.State
             }
 
             string ownerKey = Convert.ToHexString(ownerBytes);
+            nfsstat4 capacityStatus = CheckOpenCapacityUnlocked(clientRecord, ownerKey, now);
+            if (capacityStatus != nfsstat4.NFS4_OK)
+            {
+                return capacityStatus;
+            }
+
             if (!clientRecord.OpenOwners.TryGetValue(ownerKey, out ownerRecord))
             {
                 ownerRecord = new OpenOwnerRecord(clientRecord, ownerKey, ownerBytes, sequenceId);
+                ownerRecord.LastUsedUtc = now;
                 clientRecord.OpenOwners.Add(ownerKey, ownerRecord);
             }
 
@@ -2940,16 +3159,23 @@ namespace OpenNFS.Protocol.V40.State
             {
                 if (_lockStatesByToken.TryGetValue(stateKey, out LockStateRecord? lockState))
                 {
-                    if (lockState.HasActiveLocks)
+                    // Release every range the stateid still holds, not only the first one it locked: none of them may
+                    // outlive the lease (RFC 7530 Section 9.6.3). A range that runs to the end of the file is released
+                    // with the all-ones length the client used (RFC 7530 Section 9.2).
+                    for (int rangeIndex = 0; rangeIndex < lockState.Ranges.Count; rangeIndex++)
                     {
+                        Nfs40HeldLockRange range = lockState.Ranges[rangeIndex];
+                        ulong length = range.LastByte == ulong.MaxValue
+                            ? ulong.MaxValue
+                            : range.LastByte - range.FirstByte + 1UL;
                         _pendingExpiredLockCleanups.Add(
                             new Nfs40ExpiredLockCleanup(
                                 lockState.Target,
                                 client.ClientId,
                                 lockState.Owner.OwnerBytes,
-                                lockState.Offset,
-                                lockState.Length,
-                                lockState.Exclusive));
+                                range.FirstByte,
+                                length,
+                                range.Exclusive));
                     }
 
                     _lockStatesByToken.Remove(stateKey);
@@ -2982,7 +3208,12 @@ namespace OpenNFS.Protocol.V40.State
 
         private void RemoveOpenStateUnlocked(OpenStateRecord stateRecord)
         {
-            _statesByToken.Remove(stateRecord.TokenKey);
+            if (_statesByToken.Remove(stateRecord.TokenKey))
+            {
+                stateRecord.Owner.OpenStateCount--;
+                stateRecord.Owner.LastUsedUtc = GetUtcNow();
+            }
+
             _openStateRemovalGeneration++;
             stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
             string openKey = CreateOpenStoreKey(stateRecord.TokenKey);

@@ -12,6 +12,7 @@ namespace OpenNFS.Rpc.Transport
     /// </summary>
     public sealed class RpcTcpTransport : IRpcTransport
     {
+        private const int ChunkLength = 64 * 1024;
         private readonly RpcTransportOptions options;
         private readonly Stream stream;
 
@@ -42,35 +43,65 @@ namespace OpenNFS.Rpc.Transport
         public RpcTransportProtocol Protocol => RpcTransportProtocol.Tcp;
 
         /// <inheritdoc/>
+        /// <exception cref="RpcRecordLimitException">Thrown when the record exceeds <see cref="RpcTransportOptions.MaximumRecordLength"/>.</exception>
+        /// <exception cref="TimeoutException">Thrown when a read exceeds the read timeout or the record exceeds <see cref="RpcTransportOptions.RecordTimeout"/>.</exception>
         public async Task<RpcMessageEnvelope> ReceiveAsync(CancellationToken cancellationToken)
         {
             byte[] record = await ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
             return RpcMessageCodec.Decode(record);
         }
 
-        /// <summary>
-        /// Reads the next complete record-marked record (RFC 5531 Section 11) without decoding it, so a caller can answer
-        /// a message whose header it cannot decode (for example a call with an RPC version other than 2).
-        /// </summary>
-        /// <param name="cancellationToken">A token used to cancel the read.</param>
-        /// <returns>The reassembled record bytes, possibly empty.</returns>
-        /// <exception cref="EndOfStreamException">The stream ended before the record was complete.</exception>
-        /// <exception cref="TimeoutException">The read timed out.</exception>
-        public async Task<byte[]> ReceiveRecordAsync(CancellationToken cancellationToken)
+        internal async Task<byte[]> ReceiveRecordAsync(CancellationToken cancellationToken)
         {
             byte[] headerBytes = new byte[RecordMarkingCodec.HeaderLength];
-            MemoryStream recordBuffer = new MemoryStream();
+            byte[]? record = null;
+            int recordLength = 0;
+            long deadline = 0;
+            bool first = true;
 
             while (true)
             {
-                await ReadExactlyAsync(headerBytes, "record-marking fragment header", cancellationToken).ConfigureAwait(false);
-                RecordMarkingFragmentHeader header = RecordMarkingCodec.ReadHeader(headerBytes);
-
-                byte[] fragmentBytes = new byte[header.FragmentLength];
-                if (fragmentBytes.Length != 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                await ReadExactlyAsync(headerBytes, 0, headerBytes.Length, "record-marking fragment header", first ? 0 : deadline, cancellationToken).ConfigureAwait(false);
+                if (first)
                 {
-                    await ReadExactlyAsync(fragmentBytes, "record-marking fragment payload", cancellationToken).ConfigureAwait(false);
-                    await recordBuffer.WriteAsync(fragmentBytes, cancellationToken).ConfigureAwait(false);
+                    first = false;
+                    deadline = options.RecordTimeout.HasValue
+                        ? Environment.TickCount64 + (long)Math.Ceiling(options.RecordTimeout.Value.TotalMilliseconds)
+                        : 0;
+                }
+
+                RecordMarkingFragmentHeader header = RecordMarkingCodec.ReadHeader(headerBytes);
+                long declaredLength = (long)recordLength + header.FragmentLength;
+                if (declaredLength > options.MaximumRecordLength)
+                {
+                    throw new RpcRecordLimitException(declaredLength, options.MaximumRecordLength);
+                }
+
+                if (header.FragmentLength != 0)
+                {
+                    int target = (int)declaredLength;
+                    while (recordLength < target)
+                    {
+                        // Grow the buffer only as data arrives (at most doubling, in chunks of at most ChunkLength), so a
+                        // declared fragment length alone never sizes an allocation.
+                        int chunk = Math.Min(ChunkLength, target - recordLength);
+                        int needed = recordLength + chunk;
+                        if (record is null || record.Length < needed)
+                        {
+                            int capacity = record is null ? needed : Math.Max(needed, (int)Math.Min(target, (long)record.Length * 2));
+                            byte[] grown = new byte[capacity];
+                            if (record is not null)
+                            {
+                                Buffer.BlockCopy(record, 0, grown, 0, recordLength);
+                            }
+
+                            record = grown;
+                        }
+
+                        await ReadExactlyAsync(record, recordLength, chunk, "record-marking fragment payload", deadline, cancellationToken).ConfigureAwait(false);
+                        recordLength += chunk;
+                    }
                 }
 
                 if (header.IsLastFragment)
@@ -79,7 +110,17 @@ namespace OpenNFS.Rpc.Transport
                 }
             }
 
-            return recordBuffer.ToArray();
+            if (record is null)
+            {
+                return Array.Empty<byte>();
+            }
+
+            if (record.Length != recordLength)
+            {
+                Array.Resize(ref record, recordLength);
+            }
+
+            return record;
         }
 
         /// <inheritdoc/>
@@ -103,16 +144,42 @@ namespace OpenNFS.Rpc.Transport
                 "TCP RPC flush").ConfigureAwait(false);
         }
 
-        private async Task ReadExactlyAsync(byte[] buffer, string subject, CancellationToken cancellationToken)
+        private async Task ReadExactlyAsync(byte[] buffer, int start, int count, string subject, long deadline, CancellationToken cancellationToken)
         {
-            int offset = 0;
-            while (offset < buffer.Length)
+            int offset = start;
+            int end = start + count;
+            while (offset < end)
             {
-                int bytesRead = await RpcTransportTimeout.ExecuteAsync(
-                    token => stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), token),
-                    options.Timeouts.ReadTimeout,
-                    cancellationToken,
-                    "TCP RPC " + subject + " read").ConfigureAwait(false);
+                TimeSpan timeout = options.Timeouts.ReadTimeout;
+                bool recordDeadline = false;
+                if (deadline != 0)
+                {
+                    long remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0)
+                    {
+                        throw new TimeoutException("The TCP RPC record was not complete within the record timeout of " + options.RecordTimeout + ".");
+                    }
+
+                    if (remaining < timeout.TotalMilliseconds)
+                    {
+                        timeout = TimeSpan.FromMilliseconds(remaining);
+                        recordDeadline = true;
+                    }
+                }
+
+                int bytesRead;
+                try
+                {
+                    bytesRead = await RpcTransportTimeout.ExecuteAsync(
+                        token => stream.ReadAsync(buffer.AsMemory(offset, end - offset), token),
+                        timeout,
+                        cancellationToken,
+                        "TCP RPC " + subject + " read").ConfigureAwait(false);
+                }
+                catch (TimeoutException exception) when (recordDeadline)
+                {
+                    throw new TimeoutException("The TCP RPC record was not complete within the record timeout of " + options.RecordTimeout + ".", exception);
+                }
 
                 if (bytesRead == 0)
                 {

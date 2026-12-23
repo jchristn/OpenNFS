@@ -12,6 +12,7 @@ namespace Test.Shared.Infrastructure
     internal sealed class SampleOpenNfsServerProcess : IAsyncDisposable
     {
         private readonly Process _process;
+        private readonly int _processId;
         private readonly StringBuilder _standardError;
         private readonly Task _standardErrorTask;
         private readonly StringBuilder _standardOutput;
@@ -29,6 +30,7 @@ namespace Test.Shared.Infrastructure
             string kerberosTargetSpn)
         {
             _process = process;
+            _processId = process.Id;
             _standardOutput = standardOutput;
             _standardError = standardError;
             _standardOutputTask = standardOutputTask;
@@ -46,6 +48,32 @@ namespace Test.Shared.Infrastructure
         internal int Nfs40Port { get; }
 
         internal string KerberosTargetSpn { get; }
+
+        /// <summary>Gets the operating system id of the server process.</summary>
+        internal int ProcessId => _processId;
+
+        /// <summary>Gets the output the server has written so far, including its READY line.</summary>
+        internal string StandardOutput => _standardOutput.ToString();
+
+        /// <summary>
+        /// Starts the sample with exactly <paramref name="sampleArguments"/> (for cases that pin ports or enable NFSv4.1 and
+        /// NFSv4.2). Cancelling <paramref name="cancellationToken"/> before the READY line kills the process.
+        /// </summary>
+        internal static Task<SampleOpenNfsServerProcess> StartWithArgumentsAsync(
+            IReadOnlyList<string> sampleArguments,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(sampleArguments);
+            return StartCoreAsync(sampleArguments, cancellationToken);
+        }
+
+        /// <summary>
+        /// Kills the server process at once (SIGKILL on Linux and macOS), as a crash would, and waits for it to exit.
+        /// </summary>
+        internal async Task KillAsync()
+        {
+            await TestProcessRegistry.KillTreeAndWaitAsync(_process, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        }
 
         internal static async Task<SampleOpenNfsServerProcess> StartAsync(
             string sourcePath,
@@ -133,6 +161,12 @@ namespace Test.Shared.Infrastructure
             string repositoryRoot = FindRepositoryRoot();
             string sampleProjectPath = Path.Combine(repositoryRoot, "src", "Sample.OpenNfsServer", "Sample.OpenNfsServer.csproj");
 
+            // Run the built assembly directly instead of through "dotnet run": "dotnet run" starts the server as a child
+            // process, and killing only the "dotnet run" parent (as an interrupted runner or a script's Process.Kill() did)
+            // left the server running with no parent. One process is also one PID to track and kill.
+            string sampleAssemblyPath = Path.Combine(
+                repositoryRoot, "src", "Sample.OpenNfsServer", "bin", "Release", InteropTargetFramework.Current, "Sample.OpenNfsServer.dll");
+
             Process process = new Process
             {
                 StartInfo = new ProcessStartInfo
@@ -147,15 +181,22 @@ namespace Test.Shared.Infrastructure
                 EnableRaisingEvents = true,
             };
 
-            process.StartInfo.ArgumentList.Add("run");
-            process.StartInfo.ArgumentList.Add("--no-build");
-            process.StartInfo.ArgumentList.Add("-c");
-            process.StartInfo.ArgumentList.Add("Release");
-            process.StartInfo.ArgumentList.Add("--framework");
-            process.StartInfo.ArgumentList.Add(InteropTargetFramework.Current);
-            process.StartInfo.ArgumentList.Add("--project");
-            process.StartInfo.ArgumentList.Add(sampleProjectPath);
-            process.StartInfo.ArgumentList.Add("--");
+            if (File.Exists(sampleAssemblyPath))
+            {
+                process.StartInfo.ArgumentList.Add(sampleAssemblyPath);
+            }
+            else
+            {
+                process.StartInfo.ArgumentList.Add("run");
+                process.StartInfo.ArgumentList.Add("--no-build");
+                process.StartInfo.ArgumentList.Add("-c");
+                process.StartInfo.ArgumentList.Add("Release");
+                process.StartInfo.ArgumentList.Add("--framework");
+                process.StartInfo.ArgumentList.Add(InteropTargetFramework.Current);
+                process.StartInfo.ArgumentList.Add("--project");
+                process.StartInfo.ArgumentList.Add(sampleProjectPath);
+                process.StartInfo.ArgumentList.Add("--");
+            }
 
             for (int index = 0; index < sampleArguments.Count; index++)
             {
@@ -173,6 +214,8 @@ namespace Test.Shared.Infrastructure
             {
                 throw new InvalidOperationException("The dotnet CLI could not be started for Sample.OpenNfsServer.", exception);
             }
+
+            TestProcessRegistry.Register(process);
 
             TaskCompletionSource<(int MountPort, int NfsPort, int Nfs40Port, string Kerberos)> readyTcs =
                 new TaskCompletionSource<(int MountPort, int NfsPort, int Nfs40Port, string Kerberos)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -257,28 +300,8 @@ namespace Test.Shared.Infrastructure
 
         private static async Task DisposeProcessAsync(Process process)
         {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException)
-            {
-            }
-
-            try
-            {
-                await process.WaitForExitAsync().ConfigureAwait(false);
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            finally
-            {
-                process.Dispose();
-            }
+            await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            process.Dispose();
         }
 
         private static string FindRepositoryRoot()

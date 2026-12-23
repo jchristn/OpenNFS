@@ -14,6 +14,9 @@ namespace OpenNFS.Server.Internal.V41
     /// Evaluates NFSv4.1 COMPOUND requests (RFC 8881 Sections 2.10.6 and 16.2): SEQUENCE placement and the
     /// session reply cache, sessionless operations, per-operation dispatch, and the reply size limits of the
     /// session's fore channel. The result is the encoded COMPOUND4res, so a replay returns the cached bytes.
+    /// With a minor version extension it also evaluates minor version 2 COMPOUNDs: RFC 7862 Sections 1.2 and 13 define
+    /// NFSv4.2 as NFSv4.1 plus OPTIONAL operations, so the same sessions, state and operations serve both, and only the
+    /// operations NFSv4.2 adds go to the extension.
     /// </summary>
     internal sealed class Nfs41CompoundExecutor
     {
@@ -22,7 +25,6 @@ namespace OpenNFS.Server.Internal.V41
         /// <summary>Bytes of an accepted RPC reply header ahead of the COMPOUND4res (xid through accept_stat, AUTH_NONE verifier).</summary>
         internal const uint RpcReplyHeaderSize = 24U;
 
-        private const string MinorVersionName = "1";
         private const uint MaximumDecodedOperations = 1024U;
 
         private readonly Nfs41OperationServices _Services;
@@ -34,11 +36,25 @@ namespace OpenNFS.Server.Internal.V41
         private readonly Nfs41OpenOperations _Opens;
         private readonly Nfs41LockOperations _Locks;
         private readonly Nfs41SessionOperations _Sessions;
+        private readonly INfs41MinorVersionExtension? _Extension;
+        private readonly bool _ServesMinorVersion1;
 
         internal Nfs41CompoundExecutor(Nfs41OperationServices services)
+            : this(services, null, true)
+        {
+        }
+
+        /// <summary>
+        /// Creates an executor over shared services. Minor version 1 is served when <paramref name="servesMinorVersion1"/> is
+        /// true; the extension's minor version is served when an extension is given. Any other minor version is answered with
+        /// NFS4ERR_MINOR_VERS_MISMATCH (RFC 8881 16.2.3).
+        /// </summary>
+        internal Nfs41CompoundExecutor(Nfs41OperationServices services, INfs41MinorVersionExtension? extension, bool servesMinorVersion1)
         {
             ArgumentNullException.ThrowIfNull(services);
             _Services = services;
+            _Extension = extension;
+            _ServesMinorVersion1 = servesMinorVersion1;
             _FileHandles = new Nfs41FileHandleOperations(services);
             _Attributes = new Nfs41AttributeOperations(services);
             _Namespace = new Nfs41NamespaceOperations(services);
@@ -62,14 +78,14 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(request);
             cancellationToken.ThrowIfCancellationRequested();
 
-            Nfs41DecodedCompound? compound = Nfs41CompoundDecoder.Decode(payload, MaximumDecodedOperations);
+            Nfs41DecodedCompound? compound = Nfs41CompoundDecoder.Decode(payload, MaximumDecodedOperations, _Extension);
             if (compound is null)
             {
                 return null;
             }
 
             Nfs41ReplyBuilder reply = new Nfs41ReplyBuilder(compound.Tag);
-            if (compound.MinorVersion != SupportedMinorVersion)
+            if (!ServesMinorVersion(compound.MinorVersion))
             {
                 // RFC 8881 16.2.3: an unsupported minor version gets NFS4ERR_MINOR_VERS_MISMATCH and no results.
                 return reply.Build(nfsstat4.NFS4ERR_MINOR_VERS_MISMATCH);
@@ -81,12 +97,15 @@ namespace OpenNFS.Server.Internal.V41
                 return reply.Build(nfsstat4.NFS4_OK);
             }
 
-            Nfs41CompoundEnvironment environment = new Nfs41CompoundEnvironment(request, cancellationToken);
+            Nfs41CompoundEnvironment environment = new Nfs41CompoundEnvironment(
+                request,
+                compound.MinorVersion,
+                _Services.GetAttributeOptions(compound.MinorVersion),
+                cancellationToken);
             Nfs41DecodedOperation first = operations[0];
             if (first.DecodeStatus != nfsstat4.NFS4_OK)
             {
-                nfs_resop4 failed = CreateDecodeFailure(first);
-                reply.Add(failed);
+                reply.AddEncoded(CreateDecodeFailure(first).Encoded);
                 return reply.Build(first.DecodeStatus);
             }
 
@@ -105,16 +124,26 @@ namespace OpenNFS.Server.Internal.V41
                 }
 
                 environment.IsLastOperation = true;
-                nfs_resop4 single = await ExecuteInstrumentedAsync(first, environment).ConfigureAwait(false);
-                reply.Add(single);
-                return reply.Build(Nfs41ResultFactory.GetStatus(single));
+                Nfs41OperationOutcome single = await ExecuteInstrumentedAsync(first, environment).ConfigureAwait(false);
+                reply.AddEncoded(single.Encoded);
+                return reply.Build(single.Status);
             }
 
             // RFC 8881 2.10.6 and 15.2: any other first operation must be preceded by SEQUENCE; operations a
             // minor version 1 server MUST NOT implement are answered with NFS4ERR_NOTSUPP instead.
             nfsstat4 status = IsMustNotImplementOperation(first.Operation) ? nfsstat4.NFS4ERR_NOTSUPP : nfsstat4.NFS4ERR_OP_NOT_IN_SESSION;
-            reply.Add(Nfs41ResultFactory.CreateStatus(first.Operation, status));
+            reply.AddEncoded(Nfs41OperationOutcome.ForStatus((uint)first.Operation, status).Encoded);
             return reply.Build(status);
+        }
+
+        private bool ServesMinorVersion(uint minorVersion)
+        {
+            if (minorVersion == SupportedMinorVersion)
+            {
+                return _ServesMinorVersion1;
+            }
+
+            return _Extension is not null && minorVersion == _Extension.MinorVersion;
         }
 
         internal static bool IsSessionlessOperation(nfs_opnum4 operation)
@@ -136,14 +165,14 @@ namespace OpenNFS.Server.Internal.V41
                 || operation == nfs_opnum4.OP_SETCLIENTID_CONFIRM;
         }
 
-        private static nfs_resop4 CreateDecodeFailure(Nfs41DecodedOperation operation)
+        private static Nfs41OperationOutcome CreateDecodeFailure(Nfs41DecodedOperation operation)
         {
             if (operation.DecodeStatus == nfsstat4.NFS4ERR_OP_ILLEGAL)
             {
-                return Nfs41ResultFactory.CreateIllegal();
+                return Nfs41OperationOutcome.From(Nfs41ResultFactory.CreateIllegal());
             }
 
-            return Nfs41ResultFactory.CreateStatus(operation.Operation, operation.DecodeStatus);
+            return Nfs41OperationOutcome.ForStatus((uint)operation.Operation, operation.DecodeStatus);
         }
 
         private static string DescribeSequence(Nfs41SequenceDecision decision)
@@ -177,7 +206,8 @@ namespace OpenNFS.Server.Internal.V41
             IReadOnlyList<Nfs41DecodedOperation> operations = compound.Operations;
             SEQUENCE4args arguments = operations[0].Arguments?.opsequence ?? new SEQUENCE4args();
             long startTimestamp = Stopwatch.GetTimestamp();
-            Activity? activity = OpenNfsServerInstrumentation.StartCompoundOperation(MinorVersionName, (int)nfs_opnum4.OP_SEQUENCE);
+            string minorVersionName = environment.MinorVersionName;
+            Activity? activity = OpenNfsServerInstrumentation.StartCompoundOperation(minorVersionName, (int)nfs_opnum4.OP_SEQUENCE);
             Nfs41SequenceDecision decision = _Services.State.BeginSequence(
                 arguments,
                 environment.Request.ConnectionId,
@@ -186,7 +216,7 @@ namespace OpenNFS.Server.Internal.V41
                 environment.Request.RequestSize);
             OpenNfsServerInstrumentation.RecordSequenceResult(DescribeSequence(decision));
             nfsstat4 sequenceStatus = decision.Result.sr_status ?? nfsstat4.NFS4ERR_SERVERFAULT;
-            OpenNfsServerInstrumentation.EndCompoundOperation(activity, startTimestamp, MinorVersionName, (int)nfs_opnum4.OP_SEQUENCE, (int)sequenceStatus);
+            OpenNfsServerInstrumentation.EndCompoundOperation(activity, startTimestamp, minorVersionName, (int)nfs_opnum4.OP_SEQUENCE, (int)sequenceStatus);
 
             nfs_resop4 sequenceResult = new nfs_resop4 { resop = nfs_opnum4.OP_SEQUENCE, opsequence = decision.Result };
             switch (decision.Disposition)
@@ -203,7 +233,7 @@ namespace OpenNFS.Server.Internal.V41
                     {
                         // RFC 8881 2.10.6.1.3: a retry of an uncached request gets NFS4ERR_RETRY_UNCACHED_REP on
                         // the operation after SEQUENCE.
-                        reply.Add(Nfs41ResultFactory.CreateStatus(SafeOperation(operations[1]), nfsstat4.NFS4ERR_RETRY_UNCACHED_REP));
+                        reply.AddEncoded(Nfs41OperationOutcome.ForStatus(SafeOperation(operations[1]), nfsstat4.NFS4ERR_RETRY_UNCACHED_REP).Encoded);
                         return reply.Build(nfsstat4.NFS4ERR_RETRY_UNCACHED_REP);
                     }
 
@@ -245,7 +275,7 @@ namespace OpenNFS.Server.Internal.V41
                     environment.CancellationToken.ThrowIfCancellationRequested();
                     Nfs41DecodedOperation operation = operations[index];
                     environment.IsLastOperation = index == operations.Count - 1 && compound.DeclaredOperationCount == (uint)operations.Count;
-                    nfs_resop4 result;
+                    Nfs41OperationOutcome result;
                     if (operation.DecodeStatus != nfsstat4.NFS4_OK)
                     {
                         result = CreateDecodeFailure(operation);
@@ -255,22 +285,20 @@ namespace OpenNFS.Server.Internal.V41
                         result = await ExecuteInstrumentedAsync(operation, environment).ConfigureAwait(false);
                     }
 
-                    nfsstat4 status = Nfs41ResultFactory.GetStatus(result);
-                    byte[] encoded = Nfs41ReplyBuilder.Encode(result);
+                    nfsstat4 status = result.Status;
+                    byte[] encoded = result.Encoded;
                     uint projected = RpcReplyHeaderSize + reply.Size + (uint)encoded.Length;
                     if (projected > maximumResponse)
                     {
                         // RFC 8881 2.10.6.4: a reply that would exceed ca_maxresponsesize is NFS4ERR_REP_TOO_BIG.
                         status = nfsstat4.NFS4ERR_REP_TOO_BIG;
-                        result = Nfs41ResultFactory.CreateStatus(SafeOperation(operation), status);
-                        encoded = Nfs41ReplyBuilder.Encode(result);
+                        encoded = Nfs41OperationOutcome.ForStatus(SafeOperation(operation), status).Encoded;
                     }
                     else if (cacheThis && projected > maximumCached)
                     {
                         // RFC 8881 2.10.6.4: a reply to be cached that exceeds ca_maxresponsesize_cached.
                         status = nfsstat4.NFS4ERR_REP_TOO_BIG_TO_CACHE;
-                        result = Nfs41ResultFactory.CreateStatus(SafeOperation(operation), status);
-                        encoded = Nfs41ReplyBuilder.Encode(result);
+                        encoded = Nfs41OperationOutcome.ForStatus(SafeOperation(operation), status).Encoded;
                     }
 
                     reply.AddEncoded(encoded);
@@ -297,32 +325,42 @@ namespace OpenNFS.Server.Internal.V41
             }
         }
 
-        private static nfs_opnum4 SafeOperation(Nfs41DecodedOperation operation)
+        private static uint SafeOperation(Nfs41DecodedOperation operation)
         {
-            return operation.DecodeStatus == nfsstat4.NFS4ERR_OP_ILLEGAL ? nfs_opnum4.OP_ILLEGAL : operation.Operation;
+            return operation.DecodeStatus == nfsstat4.NFS4ERR_OP_ILLEGAL ? (uint)nfs_opnum4.OP_ILLEGAL : (uint)operation.Operation;
         }
 
-        private async Task<nfs_resop4> ExecuteInstrumentedAsync(Nfs41DecodedOperation operation, Nfs41CompoundEnvironment environment)
+        private async Task<Nfs41OperationOutcome> ExecuteInstrumentedAsync(Nfs41DecodedOperation operation, Nfs41CompoundEnvironment environment)
         {
             int operationNumber = (int)operation.Operation;
+            string minorVersionName = environment.MinorVersionName;
             long startTimestamp = Stopwatch.GetTimestamp();
-            Activity? activity = OpenNfsServerInstrumentation.StartCompoundOperation(MinorVersionName, operationNumber);
+            Activity? activity = OpenNfsServerInstrumentation.StartCompoundOperation(minorVersionName, operationNumber);
             try
             {
-                nfs_resop4 result = await DispatchAsync(operation, environment).ConfigureAwait(false);
-                OpenNfsServerInstrumentation.EndCompoundOperation(activity, startTimestamp, MinorVersionName, operationNumber, (int)Nfs41ResultFactory.GetStatus(result));
+                Nfs41OperationOutcome result;
+                if (operation.ExtensionArguments is not null && _Extension is not null)
+                {
+                    result = await _Extension.ExecuteAsync((uint)operation.Operation, operation.ExtensionArguments, environment).ConfigureAwait(false);
+                }
+                else
+                {
+                    result = Nfs41OperationOutcome.From(await DispatchAsync(operation, environment).ConfigureAwait(false));
+                }
+
+                OpenNfsServerInstrumentation.EndCompoundOperation(activity, startTimestamp, minorVersionName, operationNumber, (int)result.Status);
                 return result;
             }
             catch (OperationCanceledException exception)
             {
-                OpenNfsServerInstrumentation.FailCompoundOperation(activity, startTimestamp, MinorVersionName, operationNumber, exception);
+                OpenNfsServerInstrumentation.FailCompoundOperation(activity, startTimestamp, minorVersionName, operationNumber, exception);
                 throw;
             }
             catch (Exception exception) when (Nfs41OperationSupport.IsHostException(exception))
             {
                 // A host failure that escaped an operation's own mapping still answers the operation.
-                OpenNfsServerInstrumentation.FailCompoundOperation(activity, startTimestamp, MinorVersionName, operationNumber, exception);
-                return Nfs41ResultFactory.CreateStatus(operation.Operation, Nfs41OperationSupport.MapHostException(exception, nfsstat4.NFS4ERR_STALE));
+                OpenNfsServerInstrumentation.FailCompoundOperation(activity, startTimestamp, minorVersionName, operationNumber, exception);
+                return Nfs41OperationOutcome.ForStatus((uint)operation.Operation, Nfs41OperationSupport.MapHostException(exception, nfsstat4.NFS4ERR_STALE));
             }
         }
 

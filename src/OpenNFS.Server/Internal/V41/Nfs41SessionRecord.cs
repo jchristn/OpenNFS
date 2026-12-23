@@ -65,5 +65,8 @@ namespace OpenNFS.Server.Internal.V41
         internal bool WantsBackchannel { get; set; }
 
         internal int ActiveRequests { get; set; }
+
+        /// <summary>Reply-cache bytes this session reserved from NfsStateLimits.MaximumSessionReplyCacheBytes.</summary>
+        internal long ReplyCacheReservation { get; set; }
     }
 }

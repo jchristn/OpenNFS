@@ -36,6 +36,42 @@ namespace OpenNFS.Rpc.Transport
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(handler);
 
+            RpcConnectionGate? gate = options.ConnectionGate;
+            if (gate is not null && !gate.TryEnter())
+            {
+                // The server already has its maximum number of connections open: close this one at once, before reading
+                // anything from it, so a connection flood cannot grow server memory or tasks past the configured bound.
+                OpenNfsServerInstrumentation.BeginConnectionScope();
+                long refusedTimestamp = OpenNfsServerInstrumentation.ConnectionOpened(options.ListenerName);
+                try
+                {
+                    client.Client.LingerState = new LingerOption(true, 0);
+                }
+                catch (Exception)
+                {
+                }
+
+                client.Dispose();
+                OpenNfsServerInstrumentation.ConnectionClosed(options.ListenerName, OpenNfsTelemetryNames.ReasonConnectionLimit, refusedTimestamp);
+                return;
+            }
+
+            try
+            {
+                await RunAdmittedAsync(client, options, handler, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate?.Exit();
+            }
+        }
+
+        private static async Task RunAdmittedAsync(
+            TcpClient client,
+            RpcServerConnectionOptions options,
+            Func<RpcMessageEnvelope, string, CancellationToken, Task<RpcMessageEnvelope>> handler,
+            CancellationToken cancellationToken)
+        {
             using (client)
             using (NetworkStream networkStream = client.GetStream())
             {
@@ -59,10 +95,17 @@ namespace OpenNFS.Rpc.Transport
                     while (!cancellationToken.IsCancellationRequested)
                     {
                         RpcMessageEnvelope request;
-                        byte[] record;
+                        RpcMessageEnvelope? rejection;
                         try
                         {
-                            record = await transport.ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
+                            byte[] record = await transport.ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
+                            RpcMessageEnvelope? decoded = RpcCallHeaderDecoder.Decode(record, out rejection);
+                            request = decoded ?? rejection!;
+                        }
+                        catch (RpcRecordLimitException)
+                        {
+                            closeReason = OpenNfsTelemetryNames.ReasonRecordTooLarge;
+                            break;
                         }
                         catch (EndOfStreamException)
                         {
@@ -74,9 +117,11 @@ namespace OpenNFS.Rpc.Transport
                             closeReason = OpenNfsTelemetryNames.ReasonIoError;
                             break;
                         }
-                        catch (TimeoutException)
+                        catch (TimeoutException exception)
                         {
-                            closeReason = OpenNfsTelemetryNames.ReasonIdleTimeout;
+                            closeReason = exception.Message.Contains("record timeout", StringComparison.Ordinal)
+                                ? OpenNfsTelemetryNames.ReasonRecordTimeout
+                                : OpenNfsTelemetryNames.ReasonIdleTimeout;
                             break;
                         }
                         catch (Exception exception) when (exception is XdrDataException || exception is InvalidDataException)
@@ -85,24 +130,13 @@ namespace OpenNFS.Rpc.Transport
                             break;
                         }
 
-                        try
+                        if (rejection is not null)
                         {
-                            request = RpcMessageCodec.Decode(record);
-                        }
-                        catch (Exception exception) when (exception is XdrDataException || exception is InvalidDataException)
-                        {
-                            // RFC 5531 Section 9: a call with an RPC version other than 2 is rejected with RPC_MISMATCH and
-                            // the lowest and highest supported versions. Only xid, mtype and rpcvers can be read from it.
-                            RpcMessageEnvelope? mismatch = RpcMessageFactory.TryCreateRpcVersionMismatchReply(record);
-                            if (mismatch is null)
-                            {
-                                closeReason = OpenNfsTelemetryNames.ReasonProtocolError;
-                                break;
-                            }
-
+                            // RFC 5531 Section 9: a call with a bad RPC version or a malformed credential or verifier is
+                            // answered with the rejection and never reaches a program.
                             try
                             {
-                                await transport.SendAsync(mismatch, cancellationToken).ConfigureAwait(false);
+                                await transport.SendAsync(rejection, cancellationToken).ConfigureAwait(false);
                             }
                             catch (IOException)
                             {
@@ -150,11 +184,6 @@ namespace OpenNFS.Rpc.Transport
                                 Audit(options, RpcTlsAuditOutcome.CleartextRefused, remoteEndpoint, security, null);
                             }
                         }
-                        else if (isCall && RpcMessageFactory.TryCreateCredentialRejection(request) is RpcMessageEnvelope credentialRejection)
-                        {
-                            // RFC 5531 Section 9 and Appendix A: a credential is checked before the procedure runs.
-                            reply = credentialRejection;
-                        }
                         else
                         {
                             if (isCall && !security.IsTlsProtected && !cleartextAudited)
@@ -165,7 +194,9 @@ namespace OpenNFS.Rpc.Transport
 
                             try
                             {
-                                reply = await handler(request, connectionIdentity, cancellationToken).ConfigureAwait(false);
+                                reply = options.RpcSecGss is null
+                                    ? await handler(request, connectionIdentity, cancellationToken).ConfigureAwait(false)
+                                    : await options.RpcSecGss.DispatchAsync(request, connectionIdentity, handler, cancellationToken).ConfigureAwait(false);
                             }
                             catch (OperationCanceledException)
                             {
@@ -185,9 +216,9 @@ namespace OpenNFS.Rpc.Transport
                             }
                         }
 
-                        if (RpcMessageFactory.IsNoReply(reply))
+                        if (RpcNoReply.IsNoReply(reply))
                         {
-                            // The dispatcher discarded the call without a reply (RFC 2203 Section 5.3.3.1).
+                            // RFC 2203 Section 5.3.3.1 and Section 5.3.3.4: the call is silently discarded.
                             continue;
                         }
 

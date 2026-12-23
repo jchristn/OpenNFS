@@ -11,6 +11,7 @@ namespace OpenNFS.Protocol.V3.Hosting
     using OpenNFS.Protocol.V3.Mount;
     using OpenNFS.Protocol.V3.Nlm;
     using OpenNFS.Protocol.V3.Nsm;
+    using OpenNFS.Protocol.V3.Replay;
     using OpenNFS.Protocol.V3.Server.Procedures;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
@@ -151,9 +152,7 @@ namespace OpenNFS.Protocol.V3.Hosting
             MountV3Service mountService = new MountV3Service(server);
             Nfs3ProcedureDispatcher dispatcher = new Nfs3ProcedureDispatcher(
                 Nfs3ProcedureHandlerFactory.CreateDefault(server),
-                duplicateRequestCache: null,
-                rpcSecGssAuthenticator: server.Settings.RpcSecGssAuthenticator,
-                rpcSecGssMechanism: server.Settings.RpcSecGssMechanism);
+                duplicateRequestCache: new Nfs3DuplicateRequestCache(limits: server.Settings.State.Limits));
             NsmRecoveryCoordinator recoveryCoordinator = new NsmRecoveryCoordinator();
             NlmV4Service nlmService = new NlmV4Service(server, recoveryCoordinator: recoveryCoordinator);
             NsmService nsmService = new NsmService(recoveryCoordinator);
@@ -307,11 +306,7 @@ namespace OpenNFS.Protocol.V3.Hosting
 
         private RpcServerConnectionOptions CreateConnectionOptions(string listenerName, OpenNfsListeners listener)
         {
-            return new RpcServerConnectionOptions(
-                listenerName,
-                _settings.Tls,
-                _settings.IsTlsRequired(listener),
-                RpcServerConnectionOptions.CreateDefaultTransportOptions());
+            return _settings.CreateConnectionOptions(listenerName, listener, TimeSpan.Zero, 0);
         }
 
         private async Task AcceptLoopAsync(
@@ -343,7 +338,13 @@ namespace OpenNFS.Protocol.V3.Hosting
                         break;
                     }
 
-                    throw;
+                    // A failed accept (out of descriptors, a reset before the accept completed) must not end the listener.
+                    if (!await RpcAcceptLoopSupport.DelayAfterAcceptFailureAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 Task connectionTask = RpcTcpServerConnection.RunAsync(

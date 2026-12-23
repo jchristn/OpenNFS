@@ -32,6 +32,7 @@ namespace OpenNFS.Client.Sessions
         }
 
         private OpenNfsAuthSysCredentials authSysCredentials;
+        private int _MaximumReplyRecordLength = OpenNfsClientSettings.DefaultMaximumReplyRecordLength;
 
         /// <summary>
         /// Gets the server endpoint to connect to.
@@ -103,6 +104,36 @@ namespace OpenNFS.Client.Sessions
         /// is enabled.
         /// </summary>
         public int MaximumReconnectAttempts { get; set; }
+
+        /// <summary>
+        /// Gets or sets the largest RPC reply record, in bytes, the session accepts on its connection (RFC 5531 Section 11:
+        /// the sum of the fragment lengths of one record). A longer reply fails the call with an <see cref="System.IO.IOException"/>
+        /// (<see cref="OpenNFS.Rpc.Transport.RpcRecordLimitException"/>) and closes the connection; reply buffers grow only as
+        /// bytes arrive whatever the limit.
+        /// Default value: <see cref="OpenNfsClientSettings.DefaultMaximumReplyRecordLength"/> (16842752).
+        /// Minimum value: <see cref="OpenNfsClientSettings.MinimumReplyRecordLength"/> (4096). Maximum value: <see cref="int.MaxValue"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is below the minimum.</exception>
+        public int MaximumReplyRecordLength
+        {
+            get
+            {
+                return _MaximumReplyRecordLength;
+            }
+
+            set
+            {
+                if (value < OpenNfsClientSettings.MinimumReplyRecordLength)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(value),
+                        value,
+                        "The maximum reply record length must be at least " + OpenNfsClientSettings.MinimumReplyRecordLength + " bytes.");
+                }
+
+                _MaximumReplyRecordLength = value;
+            }
+        }
 
         /// <summary>
         /// Gets or sets the RPC-with-TLS client options (RFC 9289). When set, every connection of the session, including

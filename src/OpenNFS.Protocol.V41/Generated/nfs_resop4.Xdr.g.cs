@@ -377,6 +377,8 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (nfs_opnum4)10044:
                     value.opillegal = ILLEGAL4res.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union nfs_resop4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

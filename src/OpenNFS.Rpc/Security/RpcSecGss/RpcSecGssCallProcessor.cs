@@ -1,7 +1,6 @@
 namespace OpenNFS.Rpc.Security.RpcSecGss
 {
     using System;
-    using System.Buffers.Binary;
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
@@ -12,24 +11,39 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
     using OpenNFS.Telemetry;
 
     /// <summary>
-    /// Centralizes the RPCSEC_GSS credential processing path that every v3-era ONC RPC dispatcher
-    /// shares: detect the auth flavor, evaluate the credential through the configured authenticator,
-    /// route INIT / CONTINUE_INIT / DESTROY procedures through the registered mechanism, and signal
-    /// to the caller whether the request should continue on to normal procedure dispatch.
+    /// The server side of RPCSEC_GSS version 1 (RFC 2203): context creation (INIT and CONTINUE_INIT), the data exchange
+    /// checks (header checksum, sequence window, integrity and privacy bodies), protection of the reply
+    /// (<see cref="SealReplyAsync"/>), and context destruction.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="ProcessAsync"/> runs before procedure dispatch. It answers control procedures itself, rejects a bad
+    /// credential, silently discards a replayed or out-of-window request (<see cref="RpcSecGssCallDisposition.IsDiscarded"/>,
+    /// RFC 2203 Section 5.3.3.1), and hands an authenticated DATA call (with its unwrapped arguments) to the dispatcher.
+    /// The dispatcher's reply must then go through <see cref="SealReplyAsync"/>, which adds the reply verifier and wraps
+    /// the results for the integrity and privacy services (RFC 2203 Section 5.3.3.2).
+    /// </para>
+    /// <para>
+    /// RPCSEC_GSS version 2 (RFC 5403, channel bindings) is not implemented: a version 2 credential is refused as RFC 2203
+    /// Section 5.2.3.2 and Section 5.3.3.3 require for an unsupported version. All members are thread safe.
+    /// </para>
+    /// </remarks>
     public static class RpcSecGssCallProcessor
     {
+        private const uint NullProcedure = 0U;
+
         /// <summary>
-        /// Inspects the inbound call's credential, runs it through the authenticator + mechanism, and
-        /// returns the disposition. The caller passes back the outcome's reply envelope when one is
-        /// produced (rejection, INIT result, DESTROY ack); otherwise the caller continues to its own
-        /// procedure dispatch using the returned authenticated identity.
+        /// Inspects the inbound call's credential, runs it through the authenticator and mechanism, and returns the
+        /// disposition: continue to procedure dispatch (with the authenticated call and, for integrity and privacy, the
+        /// unwrapped arguments), send the returned reply, or send nothing.
         /// </summary>
         /// <param name="request">The inbound call envelope.</param>
         /// <param name="authenticator">The authenticator. Always non-null on a configured server.</param>
         /// <param name="mechanism">The registered mechanism, or <c>null</c> when none is configured.</param>
         /// <param name="cancellationToken">A token used to cancel the operation.</param>
         /// <returns>The disposition.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="request"/> or <paramref name="authenticator"/> is <c>null</c>.</exception>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
         public static Task<RpcSecGssCallDisposition> ProcessAsync(
             RpcMessageEnvelope request,
             RpcSecGssAuthenticator authenticator,
@@ -42,10 +56,104 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
 
             if (request.Header.body?.cbody?.cred?.flavor != auth_flavor.RPCSEC_GSS)
             {
-                return ProcessCoreAsync(request, authenticator, mechanism, cancellationToken);
+                return Task.FromResult(RpcSecGssCallDisposition.Continue());
             }
 
             return ProcessObservedAsync(request, authenticator, mechanism, cancellationToken);
+        }
+
+        /// <summary>
+        /// Protects the dispatcher's reply to an authenticated DATA call (RFC 2203 Section 5.3.3.2): an accepted reply gets
+        /// the RPCSEC_GSS verifier carrying the checksum of the request's sequence number, and a SUCCESS reply's results are
+        /// wrapped as <c>rpc_gss_integ_data</c> (integrity) or <c>rpc_gss_priv_data</c> (privacy) with that sequence number.
+        /// A denied reply is returned unchanged.
+        /// </summary>
+        /// <param name="authenticatedCall">The authenticated call the disposition carried.</param>
+        /// <param name="reply">The dispatcher's reply.</param>
+        /// <param name="mechanism">The registered mechanism.</param>
+        /// <param name="cancellationToken">A token used to cancel the operation.</param>
+        /// <returns>
+        /// The reply to send, an <c>AUTH_ERROR</c> / <c>RPCSEC_GSS_CTXPROBLEM</c> rejection when the verifier checksum cannot
+        /// be computed (RFC 2203 Section 5.3.3.4.1), or <c>null</c> when nothing must be sent because the results could not
+        /// be checksummed or wrapped (RFC 2203 Section 5.3.3.4.1 and Section 5.3.3.4.4).
+        /// </returns>
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+        public static async Task<RpcMessageEnvelope?> SealReplyAsync(
+            RpcSecGssAuthenticatedCall authenticatedCall,
+            RpcMessageEnvelope reply,
+            IRpcSecGssMechanism mechanism,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(authenticatedCall);
+            ArgumentNullException.ThrowIfNull(reply);
+            ArgumentNullException.ThrowIfNull(mechanism);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            reply_body? replyBody = reply.Header.body?.rbody;
+            accepted_reply? accepted = replyBody?.stat == reply_stat.MSG_ACCEPTED ? replyBody.areply : null;
+            if (accepted?.reply_data is null)
+            {
+                // RFC 2203 Section 5.3.3.3: an MSG_DENIED reply is formulated as usual.
+                return reply;
+            }
+
+            RpcSecGssCredentialBody credential = authenticatedCall.Credential;
+            ReadOnlyMemory<byte> handle = credential.ContextHandle;
+            byte[] sequenceNumber = RpcSecGssVerifierCodec.WriteUnsignedInteger(credential.SequenceNumber);
+            byte[]? verifierChecksum = await TryComputeMicAsync(mechanism, handle, sequenceNumber, cancellationToken).ConfigureAwait(false);
+            if (verifierChecksum is null || verifierChecksum.Length > RpcSecGssProtocolConstants.MaximumAuthenticationBodyLength)
+            {
+                return CreateRejection(reply.Header.xid, auth_stat.RPCSEC_GSS_CTXPROBLEM);
+            }
+
+            ReadOnlyMemory<byte> payload = reply.ProcedurePayload;
+            if (accepted.reply_data.stat == accept_stat.SUCCESS && credential.Service != RpcSecGssService.None)
+            {
+                byte[] dataBody = new byte[4 + payload.Length];
+                sequenceNumber.CopyTo(dataBody, 0);
+                payload.Span.CopyTo(dataBody.AsSpan(4));
+                if (credential.Service == RpcSecGssService.Integrity)
+                {
+                    byte[]? bodyChecksum = await TryComputeMicAsync(mechanism, handle, dataBody, cancellationToken).ConfigureAwait(false);
+                    if (bodyChecksum is null)
+                    {
+                        return null;
+                    }
+
+                    payload = RpcSecGssIntegrityDataCodec.Write(new RpcSecGssIntegrityData(dataBody, bodyChecksum));
+                }
+                else
+                {
+                    byte[]? wrapped = await TryWrapAsync(mechanism, handle, dataBody, cancellationToken).ConfigureAwait(false);
+                    if (wrapped is null)
+                    {
+                        return null;
+                    }
+
+                    payload = RpcSecGssPrivacyDataCodec.Write(new RpcSecGssPrivacyData(wrapped));
+                }
+            }
+
+            rpc_msg header = new rpc_msg
+            {
+                xid = reply.Header.xid,
+                body = new rpc_msg_body
+                {
+                    mtype = msg_type.REPLY,
+                    rbody = new reply_body
+                    {
+                        stat = reply_stat.MSG_ACCEPTED,
+                        areply = new accepted_reply
+                        {
+                            verf = RpcSecGssVerifierCodec.WriteReplyVerifier(verifierChecksum),
+                            reply_data = accepted.reply_data,
+                        },
+                    },
+                },
+            };
+
+            return new RpcMessageEnvelope(header, payload, reply.RequesterIdentity, reply.Connection);
         }
 
         private static async Task<RpcSecGssCallDisposition> ProcessObservedAsync(
@@ -61,7 +169,7 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
                 string procedure = disposition.ContinueProcessing ? OpenNfsTelemetryNames.GssProcedureData : OpenNfsTelemetryNames.GssProcedureControl;
                 string result = disposition.ContinueProcessing
                     ? OpenNfsTelemetryNames.ResultAccepted
-                    : disposition.Reply?.Header.body?.rbody?.stat == reply_stat.MSG_DENIED ? OpenNfsTelemetryNames.ResultRejected : OpenNfsTelemetryNames.ResultCompleted;
+                    : disposition.IsDiscarded || disposition.Reply?.Header.body?.rbody?.stat == reply_stat.MSG_DENIED ? OpenNfsTelemetryNames.ResultRejected : OpenNfsTelemetryNames.ResultCompleted;
                 OpenNfsServerInstrumentation.RecordRpcSecGss(procedure, result);
                 if (activity is not null)
                 {
@@ -90,346 +198,437 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
             IRpcSecGssMechanism? mechanism,
             CancellationToken cancellationToken)
         {
-            opaque_auth? credential = request.Header.body?.cbody?.cred;
-            if (credential is null || credential.flavor != auth_flavor.RPCSEC_GSS)
+            call_body? call = request.Header.body?.cbody;
+            opaque_auth? credential = call?.cred;
+            if (call is null || credential?.flavor != auth_flavor.RPCSEC_GSS)
             {
                 return RpcSecGssCallDisposition.Continue();
             }
 
-            uint xid = request.Header.xid;
-            if (!authenticator.IsMechanismRegistered || mechanism is null)
+            RpcSecGssAuthenticationResult evaluation = authenticator.Evaluate(credential);
+            if (evaluation.Outcome != RpcSecGssAuthenticationOutcome.Accepted)
             {
-                return Reject(xid, auth_stat.AUTH_TOOWEAK);
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, evaluation.RejectionStatus ?? auth_stat.AUTH_BADCRED));
             }
 
-            RpcSecGssCredentialBody body;
+            if (mechanism is null)
+            {
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.AUTH_TOOWEAK));
+            }
+
+            RpcSecGssCredentialBody body = evaluation.Credential!;
+            switch (body.Procedure)
+            {
+                case RpcSecGssProcedure.Init:
+                case RpcSecGssProcedure.ContinueInit:
+                    // RFC 2203 Section 5.2.2: creation requests go to NULLPROC with the NULL verifier; anything else is an
+                    // illegal control request, AUTH_BADCRED (Section 5.3.3.3).
+                    if (call.proc != NullProcedure || !IsNullVerifier(call.verf))
+                    {
+                        return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.AUTH_BADCRED));
+                    }
+
+                    byte[]? inboundToken = ReadInitToken(request.ProcedurePayload);
+                    if (inboundToken is null)
+                    {
+                        // RFC 2203 Section 5.2.2: the INIT and CONTINUE_INIT arguments are rpc_gss_init_arg (one opaque
+                        // token); anything else is GARBAGE_ARGS (RFC 5531 Section 9) with the NULL verifier (Section 5.2.3.2).
+                        return RpcSecGssCallDisposition.WithReply(CreateGarbageArgumentsReply(request));
+                    }
+
+                    return RpcSecGssCallDisposition.WithReply(await BuildInitReplyAsync(
+                        request,
+                        body,
+                        inboundToken,
+                        authenticator,
+                        mechanism,
+                        cancellationToken).ConfigureAwait(false));
+
+                case RpcSecGssProcedure.Destroy:
+                    return await DestroyAsync(request, call, body, evaluation.Context!, authenticator, mechanism, cancellationToken).ConfigureAwait(false);
+
+                case RpcSecGssProcedure.Data:
+                    RpcSecGssCallDisposition? headerFailure = await VerifyHeaderAsync(request, body, evaluation.Context!, mechanism, cancellationToken).ConfigureAwait(false);
+                    if (headerFailure is not null)
+                    {
+                        return headerFailure;
+                    }
+
+                    return await UnwrapDataAsync(request, body, evaluation.Context!, mechanism, cancellationToken).ConfigureAwait(false);
+
+                default:
+                    return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.AUTH_BADCRED));
+            }
+        }
+
+        private static async Task<RpcSecGssCallDisposition?> VerifyHeaderAsync(
+            RpcMessageEnvelope request,
+            RpcSecGssCredentialBody body,
+            RpcSecGssContext context,
+            IRpcSecGssMechanism mechanism,
+            CancellationToken cancellationToken)
+        {
+            // RFC 2203 Section 7.2.2: a sequence number below the window or already seen is discarded without spending a
+            // checksum verification on it.
+            if (!context.SequenceWindow.IsAcceptable(body.SequenceNumber))
+            {
+                return RpcSecGssCallDisposition.Discard();
+            }
+
+            // RFC 2203 Section 5.3.1: the verifier is the checksum of the header up to and including the credential;
+            // Section 5.3.3.3 and Section 5.3.3.4.2: one that does not verify is RPCSEC_GSS_CREDPROBLEM.
+            opaque_auth? verifier = request.Header.body?.cbody?.verf;
+            if (verifier?.flavor != auth_flavor.RPCSEC_GSS || verifier.body is null || verifier.body.Length == 0)
+            {
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.RPCSEC_GSS_CREDPROBLEM));
+            }
+
+            byte[] checksumInput = RpcSecGssVerifierCodec.WriteCallHeaderChecksumInput(request.Header);
+            bool verified;
             try
             {
-                body = RpcSecGssCredentialCodec.Read(credential);
+                verified = await mechanism.VerifyMicAsync(body.ContextHandle, checksumInput, verifier.body, cancellationToken).ConfigureAwait(false);
             }
-            catch (RpcSecGssCodecException)
+            catch (OperationCanceledException)
             {
-                // RFC 2203 Section 5.3.3.3: a bad length, an illegal control procedure or an illegal service is AUTH_BADCRED.
-                return Reject(xid, auth_stat.AUTH_BADCRED);
+                throw;
             }
-
-            bool creation = body.Procedure == RpcSecGssProcedure.Init || body.Procedure == RpcSecGssProcedure.ContinueInit;
-            if (body.Version != RpcSecGssProtocolConstants.Version)
+            catch (Exception)
             {
-                // RFC 2203 Sections 5.1 and 5.2.3.2: an unsupported version at creation is AUTH_REJECTEDCRED; Section 5.3.3.3:
-                // a version that does not match the context's is AUTH_BADCRED.
-                return Reject(xid, creation ? auth_stat.AUTH_REJECTEDCRED : auth_stat.AUTH_BADCRED);
+                verified = false;
             }
 
-            if (creation)
+            if (!verified)
             {
-                bool handleExpected = body.Procedure == RpcSecGssProcedure.ContinueInit;
-                if (body.ContextHandle.IsEmpty == handleExpected)
-                {
-                    return Reject(xid, auth_stat.AUTH_BADCRED);
-                }
-
-                return RpcSecGssCallDisposition.WithReply(await BuildInitReplyAsync(request, body, authenticator.ContextStore, mechanism, cancellationToken).ConfigureAwait(false));
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.RPCSEC_GSS_CREDPROBLEM));
             }
 
-            if (body.ContextHandle.IsEmpty)
-            {
-                return Reject(xid, auth_stat.AUTH_BADCRED);
-            }
-
-            // RFC 2203 Section 5.3.3.3: a handle with no context is RPCSEC_GSS_CREDPROBLEM, so the client refreshes it.
-            if (!authenticator.ContextStore.TryGet(body.ContextHandle, out RpcSecGssContext? context) || context is null)
-            {
-                return Reject(xid, auth_stat.RPCSEC_GSS_CREDPROBLEM);
-            }
-
-            // RFC 2203 Section 5.3.3.3: a sequence number above MAXSEQ is RPCSEC_GSS_CTXPROBLEM.
-            if (body.SequenceNumber > RpcSecGssProtocolConstants.MaximumSequenceNumber)
-            {
-                return Reject(xid, auth_stat.RPCSEC_GSS_CTXPROBLEM);
-            }
-
-            // RFC 2203 Sections 5.3.1 and 5.3.3.4.2: the verifier is a MIC over the header from xid through the credential.
-            if (!await VerifyHeaderAsync(request, body, mechanism, cancellationToken).ConfigureAwait(false))
-            {
-                return Reject(xid, auth_stat.RPCSEC_GSS_CREDPROBLEM);
-            }
-
-            // RFC 2203 Section 5.3.3.1: a sequence number below the window or already seen is silently discarded.
+            // RFC 2203 Section 5.3.3.1: the window moves only after the header checksum verified; a duplicate that raced
+            // this one, or a number that fell below the window meanwhile, is discarded.
             if (!context.SequenceWindow.TryAccept(body.SequenceNumber))
             {
                 return RpcSecGssCallDisposition.Discard();
             }
 
-            RpcSecGssAuthenticatedCall authenticatedCall = new RpcSecGssAuthenticatedCall(body, context);
-            if (body.Procedure == RpcSecGssProcedure.Destroy)
-            {
-                // RFC 2203 Section 5.4: the server answers DESTROY as a data request, then destroys the context.
-                RpcMessageEnvelope acknowledgement = await CompleteReplyAsync(
-                    RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.SUCCESS),
-                    authenticatedCall,
-                    mechanism,
-                    cancellationToken).ConfigureAwait(false);
-                authenticator.ContextStore.Remove(body.ContextHandle);
-                await mechanism.DeleteSecurityContextAsync(body.ContextHandle, cancellationToken).ConfigureAwait(false);
-                return RpcSecGssCallDisposition.WithReply(acknowledgement);
-            }
-
-            byte[]? arguments = await UnprotectArgumentsAsync(request.ProcedurePayload, body, mechanism, cancellationToken).ConfigureAwait(false);
-            if (arguments is null)
-            {
-                // RFC 2203 Sections 5.3.3.1, 5.3.3.4.2 and 5.3.3.4.3: a failed argument check, unwrap or sequence match is GARBAGE_ARGS.
-                return RpcSecGssCallDisposition.WithReply(await CompleteReplyAsync(
-                    RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.GARBAGE_ARGS),
-                    authenticatedCall,
-                    mechanism,
-                    cancellationToken).ConfigureAwait(false));
-            }
-
-            RpcMessageEnvelope unprotected = body.Service == RpcSecGssService.Integrity || body.Service == RpcSecGssService.Privacy
-                ? new RpcMessageEnvelope(request.Header, arguments, request.RequesterIdentity, request.Connection)
-                : request;
-            return RpcSecGssCallDisposition.Continue(authenticatedCall, unprotected);
+            return null;
         }
 
-        /// <summary>
-        /// Completes the reply to an RPCSEC_GSS data request (RFC 2203 Section 5.3.3.2): the verifier becomes the MIC
-        /// of the request's sequence number, and SUCCESS results are protected with the request's service (integrity:
-        /// <c>rpc_gss_integ_data</c>; privacy: <c>rpc_gss_priv_data</c>). Replies to calls that did not use
-        /// RPCSEC_GSS, denied replies and the no-reply marker are returned unchanged.
-        /// </summary>
-        /// <param name="reply">The reply the procedure produced.</param>
-        /// <param name="authenticatedCall">The authenticated call from <see cref="RpcSecGssCallDisposition.AuthenticatedCall"/>, or <c>null</c>.</param>
-        /// <param name="mechanism">The registered mechanism, or <c>null</c>.</param>
-        /// <param name="cancellationToken">A token used to cancel the operation.</param>
-        /// <returns>
-        /// The completed reply; a MSG_DENIED RPCSEC_GSS_CTXPROBLEM reply when the verifier MIC cannot be computed
-        /// (Section 5.3.3.4.1); or <see cref="RpcMessageFactory.NoReply"/> when the results cannot be protected
-        /// (Sections 5.3.3.4.1 and 5.3.3.4.4).
-        /// </returns>
-        /// <exception cref="ArgumentNullException"><paramref name="reply"/> is null.</exception>
-        public static async Task<RpcMessageEnvelope> CompleteReplyAsync(
-            RpcMessageEnvelope reply,
-            RpcSecGssAuthenticatedCall? authenticatedCall,
-            IRpcSecGssMechanism? mechanism,
+        private static async Task<RpcSecGssCallDisposition> DestroyAsync(
+            RpcMessageEnvelope request,
+            call_body call,
+            RpcSecGssCredentialBody body,
+            RpcSecGssContext context,
+            RpcSecGssAuthenticator authenticator,
+            IRpcSecGssMechanism mechanism,
             CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(reply);
-            reply_body? replyBody = reply.Header.body?.rbody;
-            if (authenticatedCall is null || mechanism is null || RpcMessageFactory.IsNoReply(reply)
-                || replyBody?.stat != reply_stat.MSG_ACCEPTED || replyBody.areply is null)
+            // RFC 2203 Section 5.4: DESTROY goes to NULLPROC; its sequence number and header checksum must be valid.
+            if (call.proc != NullProcedure)
             {
-                return reply;
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.AUTH_BADCRED));
             }
 
-            RpcSecGssCredentialBody credential = authenticatedCall.Credential;
-            byte[] sequenceNumber = EncodeUInt32(credential.SequenceNumber);
-            byte[] verifierChecksum;
-            try
+            RpcSecGssCallDisposition? headerFailure = await VerifyHeaderAsync(request, body, context, mechanism, cancellationToken).ConfigureAwait(false);
+            if (headerFailure is not null)
             {
-                verifierChecksum = await mechanism.ComputeMicAsync(credential.ContextHandle, sequenceNumber, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                return Reject(reply.Header.xid, auth_stat.RPCSEC_GSS_CTXPROBLEM).Reply!;
+                return headerFailure;
             }
 
-            ReadOnlyMemory<byte> payload = reply.ProcedurePayload;
-            if (replyBody.areply.reply_data?.stat == accept_stat.SUCCESS
-                && (credential.Service == RpcSecGssService.Integrity || credential.Service == RpcSecGssService.Privacy))
+            // "The server sends a response as it would to a data request": the verifier is the checksum of the sequence
+            // number, computed before the context goes away. Like the Linux server, the void result is not wrapped.
+            byte[]? checksum = await TryComputeMicAsync(
+                mechanism,
+                body.ContextHandle,
+                RpcSecGssVerifierCodec.WriteUnsignedInteger(body.SequenceNumber),
+                cancellationToken).ConfigureAwait(false);
+
+            authenticator.ContextStore.Remove(body.ContextHandle);
+            await TryDeleteContextAsync(mechanism, body.ContextHandle).ConfigureAwait(false);
+            if (checksum is null || checksum.Length > RpcSecGssProtocolConstants.MaximumAuthenticationBodyLength)
             {
-                byte[] sequenced = Concatenate(sequenceNumber, payload.Span);
-                try
-                {
-                    if (credential.Service == RpcSecGssService.Integrity)
-                    {
-                        byte[] checksum = await mechanism.ComputeMicAsync(credential.ContextHandle, sequenced, cancellationToken).ConfigureAwait(false);
-                        payload = RpcSecGssIntegrityDataCodec.Write(new RpcSecGssIntegrityData(sequenced, checksum));
-                    }
-                    else
-                    {
-                        byte[] wrapped = await mechanism.WrapAsync(credential.ContextHandle, sequenced, cancellationToken).ConfigureAwait(false);
-                        payload = RpcSecGssPrivacyDataCodec.Write(new RpcSecGssPrivacyData(wrapped));
-                    }
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    return RpcMessageFactory.NoReply;
-                }
+                return RpcSecGssCallDisposition.WithReply(CreateRejection(request.Header.xid, auth_stat.RPCSEC_GSS_CTXPROBLEM));
             }
 
-            rpc_msg header = new rpc_msg
-            {
-                xid = reply.Header.xid,
-                body = new rpc_msg_body
-                {
-                    mtype = msg_type.REPLY,
-                    rbody = new reply_body
-                    {
-                        stat = reply_stat.MSG_ACCEPTED,
-                        areply = new accepted_reply
-                        {
-                            verf = RpcSecGssVerifierCodec.WriteReplyVerifier(verifierChecksum),
-                            reply_data = replyBody.areply.reply_data,
-                        },
-                    },
-                },
-            };
-            return new RpcMessageEnvelope(header, payload, reply.RequesterIdentity, reply.Connection);
+            return RpcSecGssCallDisposition.WithReply(RpcMessageFactory.CreateAcceptedReply(
+                xid: request.Header.xid,
+                status: accept_stat.SUCCESS,
+                verifier: RpcSecGssVerifierCodec.WriteReplyVerifier(checksum)));
         }
 
-        private static RpcSecGssCallDisposition Reject(uint xid, auth_stat status)
-        {
-            return RpcSecGssCallDisposition.WithReply(RpcMessageFactory.CreateRejectedReply(
-                xid: xid,
-                status: reject_stat.AUTH_ERROR,
-                authenticationStatus: status));
-        }
-
-        private static async Task<bool> VerifyHeaderAsync(
+        private static async Task<RpcSecGssCallDisposition> UnwrapDataAsync(
             RpcMessageEnvelope request,
             RpcSecGssCredentialBody body,
+            RpcSecGssContext context,
             IRpcSecGssMechanism mechanism,
             CancellationToken cancellationToken)
         {
-            opaque_auth? verifier = request.Header.body?.cbody?.verf;
-            if (verifier?.flavor != auth_flavor.RPCSEC_GSS || verifier.body is null || verifier.body.Length == 0)
-            {
-                return false;
-            }
-
-            // The header from xid through the credential: xid, mtype, rpcvers, prog, vers, proc, the credential flavor
-            // and length, and the padded credential body. XDR is canonical, so re-encoding the call gives the wire bytes.
-            byte[] encoded = RpcMessageCodec.Encode(request);
-            int credentialLength = request.Header.body!.cbody!.cred!.body?.Length ?? 0;
-            int headerLength = 32 + ((credentialLength + 3) & ~3);
-            if (encoded.Length < headerLength)
-            {
-                return false;
-            }
-
-            try
-            {
-                return await mechanism.VerifyMicAsync(body.ContextHandle, new ReadOnlyMemory<byte>(encoded, 0, headerLength), verifier.body, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                return false;
-            }
-        }
-
-        private static async Task<byte[]?> UnprotectArgumentsAsync(
-            ReadOnlyMemory<byte> payload,
-            RpcSecGssCredentialBody body,
-            IRpcSecGssMechanism mechanism,
-            CancellationToken cancellationToken)
-        {
-            if (body.Service != RpcSecGssService.Integrity && body.Service != RpcSecGssService.Privacy)
-            {
-                return payload.ToArray();
-            }
-
+            RpcSecGssAuthenticatedCall authenticatedCall = new RpcSecGssAuthenticatedCall(body, context);
             byte[] sequenced;
-            try
+            switch (body.Service)
             {
-                if (body.Service == RpcSecGssService.Integrity)
-                {
-                    RpcSecGssIntegrityData integrity = RpcSecGssIntegrityDataCodec.Read(payload);
-                    if (!await mechanism.VerifyMicAsync(body.ContextHandle, integrity.SequencedPayload, integrity.Checksum, cancellationToken).ConfigureAwait(false))
+                case RpcSecGssService.Integrity:
+                    // RFC 2203 Section 5.3.2.2: rpc_gss_integ_data carries the sequence number and arguments, then a MIC
+                    // over them. A body that does not decode or a MIC that does not verify is GARBAGE_ARGS (Section
+                    // 5.3.3.4.2), and an accepted reply in the data exchange carries the GSS verifier (Section 5.3.3.2).
+                    RpcSecGssIntegrityData integrity;
+                    try
                     {
-                        return null;
+                        integrity = RpcSecGssIntegrityDataCodec.Read(request.ProcedurePayload);
+                    }
+                    catch (RpcSecGssCodecException)
+                    {
+                        return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (!await TryVerifyMicAsync(mechanism, body.ContextHandle, integrity, cancellationToken).ConfigureAwait(false))
+                    {
+                        return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
                     }
 
                     sequenced = integrity.SequencedPayload.ToArray();
-                }
-                else
-                {
-                    RpcSecGssPrivacyData privacy = RpcSecGssPrivacyDataCodec.Read(payload);
-                    sequenced = await mechanism.UnwrapAsync(body.ContextHandle, privacy.WrappedPayload, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                return null;
+                    break;
+
+                case RpcSecGssService.Privacy:
+                    // RFC 2203 Section 5.3.2.3: rpc_gss_priv_data is one opaque that GSS_Unwrap turns into the sequence
+                    // number and arguments; a body that does not decode or does not unwrap is GARBAGE_ARGS (Section 5.3.3.4.3).
+                    RpcSecGssPrivacyData privacy;
+                    try
+                    {
+                        privacy = RpcSecGssPrivacyDataCodec.Read(request.ProcedurePayload);
+                    }
+                    catch (RpcSecGssCodecException)
+                    {
+                        return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    try
+                    {
+                        sequenced = await mechanism.UnwrapAsync(body.ContextHandle, privacy.WrappedPayload, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // The mechanism's unwrap failure, whatever its type, is a GSS_Unwrap failure.
+                        return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    break;
+
+                default:
+                    // RFC 2203 Section 5.3.2.1: rpc_gss_svc_none arguments are sent as they would be with AUTH_NONE.
+                    return RpcSecGssCallDisposition.Continue(authenticatedCall);
             }
 
-            if (sequenced.Length < 4 || BinaryPrimitives.ReadUInt32BigEndian(sequenced) != body.SequenceNumber)
+            if (sequenced is null || sequenced.Length < 4)
             {
-                return null;
+                return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
             }
 
-            return sequenced.AsSpan(4).ToArray();
+            // RFC 2203 Section 5.3.3.1: a body sequence number that differs from the credential's is GARBAGE_ARGS.
+            uint sequenceNumber = new XdrReader(sequenced).ReadUInt32();
+            if (sequenceNumber != body.SequenceNumber)
+            {
+                return await CreateSealedGarbageArgumentsAsync(request, authenticatedCall, mechanism, cancellationToken).ConfigureAwait(false);
+            }
+
+            return RpcSecGssCallDisposition.Continue(authenticatedCall, new ReadOnlyMemory<byte>(sequenced, 4, sequenced.Length - 4));
+        }
+
+        private static async Task<RpcSecGssCallDisposition> CreateSealedGarbageArgumentsAsync(
+            RpcMessageEnvelope request,
+            RpcSecGssAuthenticatedCall authenticatedCall,
+            IRpcSecGssMechanism mechanism,
+            CancellationToken cancellationToken)
+        {
+            RpcMessageEnvelope? sealedReply = await SealReplyAsync(authenticatedCall, CreateGarbageArgumentsReply(request), mechanism, cancellationToken).ConfigureAwait(false);
+            return sealedReply is null ? RpcSecGssCallDisposition.Discard() : RpcSecGssCallDisposition.WithReply(sealedReply);
+        }
+
+        private static async Task<bool> TryVerifyMicAsync(
+            IRpcSecGssMechanism mechanism,
+            ReadOnlyMemory<byte> contextHandle,
+            RpcSecGssIntegrityData integrity,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await mechanism.VerifyMicAsync(contextHandle, integrity.SequencedPayload, integrity.Checksum, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // A mechanism that cannot verify the MIC, whatever the exception type, is a GSS_VerifyMIC failure.
+                return false;
+            }
+        }
+
+        private static async Task<byte[]?> TryComputeMicAsync(
+            IRpcSecGssMechanism mechanism,
+            ReadOnlyMemory<byte> contextHandle,
+            ReadOnlyMemory<byte> message,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await mechanism.ComputeMicAsync(contextHandle, message, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // A mechanism that cannot compute the MIC, whatever the exception type, is a GSS_GetMIC failure.
+                return null;
+            }
+        }
+
+        private static async Task<byte[]?> TryWrapAsync(
+            IRpcSecGssMechanism mechanism,
+            ReadOnlyMemory<byte> contextHandle,
+            ReadOnlyMemory<byte> plaintext,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await mechanism.WrapAsync(contextHandle, plaintext, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // A mechanism that cannot wrap, whatever the exception type, is a GSS_Wrap failure.
+                return null;
+            }
+        }
+
+        private static async Task TryDeleteContextAsync(IRpcSecGssMechanism mechanism, ReadOnlyMemory<byte> contextHandle)
+        {
+            try
+            {
+                // Releasing the mechanism's state must not be abandoned half way by a canceled request.
+                await mechanism.DeleteSecurityContextAsync(contextHandle, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // A context the mechanism no longer knows, or fails to release, is gone from the store either way.
+            }
+        }
+
+        private static bool IsNullVerifier(opaque_auth? verifier)
+        {
+            return verifier is null
+                || ((verifier.flavor ?? auth_flavor.AUTH_NONE) == auth_flavor.AUTH_NONE && (verifier.body is null || verifier.body.Length == 0));
+        }
+
+        private static RpcMessageEnvelope CreateRejection(uint xid, auth_stat status)
+        {
+            return RpcMessageFactory.CreateRejectedReply(xid: xid, status: reject_stat.AUTH_ERROR, authenticationStatus: status);
+        }
+
+        private static RpcMessageEnvelope CreateGarbageArgumentsReply(RpcMessageEnvelope request)
+        {
+            return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.GARBAGE_ARGS);
         }
 
         private static async Task<RpcMessageEnvelope> BuildInitReplyAsync(
             RpcMessageEnvelope request,
             RpcSecGssCredentialBody body,
-            IRpcSecGssContextStore contextStore,
+            byte[] inboundToken,
+            RpcSecGssAuthenticator authenticator,
             IRpcSecGssMechanism mechanism,
             CancellationToken cancellationToken)
         {
-            byte[] inboundToken = ExtractInitToken(request.ProcedurePayload);
-
-            RpcSecGssAcceptResult acceptResult = await OpenNfsServerInstrumentation.TrackBackendValueAsync(
-                OpenNfsTelemetryNames.CapabilityGssMechanism,
-                "accept_security_context",
-                mechanism,
-                inboundToken,
-                (host, token) => host.AcceptSecurityContextAsync(body.ContextHandle, token, cancellationToken)).ConfigureAwait(false);
-
-            bool complete = acceptResult.MajorStatus == RpcSecGssMajorStatus.Complete;
-            bool proceeding = complete || acceptResult.MajorStatus == RpcSecGssMajorStatus.ContinueNeeded;
-            uint window = RpcSecGssProtocolConstants.DefaultSequenceWindowSize;
-            byte[]? windowChecksum = null;
-            if (complete && !acceptResult.ContextHandle.IsEmpty)
+            bool isContinuation = body.Procedure == RpcSecGssProcedure.ContinueInit;
+            uint window = authenticator.SequenceWindowSize;
+            RpcSecGssAcceptResult? acceptResult;
+            try
             {
-                // RFC 2203 Section 5.2.3.1: the verifier of a GSS_S_COMPLETE reply is the MIC of seq_window in network order.
-                try
-                {
-                    windowChecksum = await mechanism.ComputeMicAsync(acceptResult.ContextHandle, EncodeUInt32(window), cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    // A context that cannot compute a MIC cannot answer any data request (Section 5.3.3.2), so creation fails.
-                    await mechanism.DeleteSecurityContextAsync(acceptResult.ContextHandle, cancellationToken).ConfigureAwait(false);
-                    proceeding = false;
-                }
+                acceptResult = await OpenNfsServerInstrumentation.TrackBackendValueAsync(
+                    OpenNfsTelemetryNames.CapabilityGssMechanism,
+                    "accept_security_context",
+                    mechanism,
+                    inboundToken,
+                    (host, token) => host.AcceptSecurityContextAsync(body.ContextHandle, token, cancellationToken)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                acceptResult = null;
             }
 
-            if (!proceeding || acceptResult.ContextHandle.IsEmpty)
-            {
-                // RFC 2203 Section 5.2.3.1: when gss_major is neither COMPLETE nor CONTINUE_NEEDED, handle and gss_token are NULL.
-                if (!body.ContextHandle.IsEmpty)
-                {
-                    contextStore.Remove(body.ContextHandle);
-                }
+            // RFC 2203 Section 5.2.2: the handle "will not change for the duration of the context, including responses to
+            // RPCSEC_GSS_CONTINUE_INIT".
+            ReadOnlyMemory<byte> handle = isContinuation ? body.ContextHandle : (acceptResult?.ContextHandle ?? ReadOnlyMemory<byte>.Empty);
+            RpcSecGssMajorStatus major = acceptResult?.MajorStatus ?? RpcSecGssMajorStatus.Failure;
+            uint minor = acceptResult?.MinorStatus ?? 0U;
+            bool handleUsable = !handle.IsEmpty && handle.Length <= RpcSecGssProtocolConstants.MaximumAuthenticationBodyLength - 20;
 
-                RpcSecGssInitResult failure = new RpcSecGssInitResult(
-                    contextHandle: ReadOnlyMemory<byte>.Empty,
-                    majorStatus: proceeding ? RpcSecGssMajorStatus.Failure : acceptResult.MajorStatus,
-                    minorStatus: acceptResult.MinorStatus,
-                    sequenceWindow: window,
-                    token: ReadOnlyMemory<byte>.Empty);
-                return RpcMessageFactory.CreateAcceptedReply(request.Header.xid, accept_stat.SUCCESS, procedurePayload: RpcSecGssInitResultCodec.Write(failure));
-            }
-
-            opaque_auth? verifier = null;
-            if (complete)
+            if (acceptResult is not null && handleUsable && major == RpcSecGssMajorStatus.ContinueNeeded)
             {
-                verifier = RpcSecGssVerifierCodec.WriteReplyVerifier(windowChecksum);
-                contextStore.Register(new RpcSecGssContext(
-                    acceptResult.ContextHandle,
+                // The mechanism expects another token: keep the context in creation so CONTINUE_INIT can find it. The
+                // verifier of anything but GSS_S_COMPLETE is the NULL verifier (Section 5.2.3.1).
+                authenticator.ContextStore.Register(new RpcSecGssContext(
+                    handle,
                     mechanism.MechanismName,
-                    acceptResult.InitiatorPrincipal ?? string.Empty,
-                    new RpcSecGssSequenceWindow(window)));
+                    string.Empty,
+                    new RpcSecGssSequenceWindow(window),
+                    isEstablished: false));
+                return CreateInitReply(request, new RpcSecGssInitResult(handle, major, minor, window, acceptResult.OutboundToken), null);
             }
 
-            RpcSecGssInitResult result = new RpcSecGssInitResult(
-                contextHandle: acceptResult.ContextHandle,
-                majorStatus: acceptResult.MajorStatus,
-                minorStatus: acceptResult.MinorStatus,
-                sequenceWindow: window,
-                token: acceptResult.OutboundToken);
+            if (acceptResult is not null && handleUsable && major == RpcSecGssMajorStatus.Complete)
+            {
+                // Section 5.2.3.1: with GSS_S_COMPLETE the verifier is the checksum of seq_window in network order, QOP 0.
+                byte[]? windowChecksum = await TryComputeMicAsync(mechanism, handle, RpcSecGssVerifierCodec.WriteUnsignedInteger(window), cancellationToken).ConfigureAwait(false);
+                if (windowChecksum is not null && windowChecksum.Length <= RpcSecGssProtocolConstants.MaximumAuthenticationBodyLength)
+                {
+                    authenticator.ContextStore.Register(new RpcSecGssContext(
+                        handle,
+                        mechanism.MechanismName,
+                        acceptResult.InitiatorPrincipal ?? string.Empty,
+                        new RpcSecGssSequenceWindow(window),
+                        isEstablished: true));
+                    return CreateInitReply(
+                        request,
+                        new RpcSecGssInitResult(handle, major, minor, window, acceptResult.OutboundToken),
+                        RpcSecGssVerifierCodec.WriteReplyVerifier(windowChecksum));
+                }
+
+                major = RpcSecGssMajorStatus.Failure;
+            }
+            else if (major == RpcSecGssMajorStatus.Complete || major == RpcSecGssMajorStatus.ContinueNeeded)
+            {
+                // A mechanism that reports success without a usable handle has failed.
+                major = RpcSecGssMajorStatus.Failure;
+            }
+
+            // Section 5.2.3.1: when creation fails, handle and gss_token are NULL; the server keeps nothing for it.
+            if (!handle.IsEmpty)
+            {
+                authenticator.ContextStore.Remove(handle);
+                await TryDeleteContextAsync(mechanism, handle).ConfigureAwait(false);
+            }
+
+            return CreateInitReply(
+                request,
+                new RpcSecGssInitResult(ReadOnlyMemory<byte>.Empty, major, minor, window, ReadOnlyMemory<byte>.Empty),
+                null);
+        }
+
+        private static RpcMessageEnvelope CreateInitReply(RpcMessageEnvelope request, RpcSecGssInitResult result, opaque_auth? verifier)
+        {
             return RpcMessageFactory.CreateAcceptedReply(
                 xid: request.Header.xid,
                 status: accept_stat.SUCCESS,
@@ -437,35 +636,15 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
                 procedurePayload: RpcSecGssInitResultCodec.Write(result));
         }
 
-        private static byte[] EncodeUInt32(uint value)
+        private static byte[]? ReadInitToken(ReadOnlyMemory<byte> payload)
         {
-            byte[] bytes = new byte[4];
-            BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
-            return bytes;
-        }
-
-        private static byte[] Concatenate(byte[] prefix, ReadOnlySpan<byte> rest)
-        {
-            byte[] bytes = new byte[prefix.Length + rest.Length];
-            prefix.CopyTo(bytes, 0);
-            rest.CopyTo(bytes.AsSpan(prefix.Length));
-            return bytes;
-        }
-
-        private static byte[] ExtractInitToken(ReadOnlyMemory<byte> payload)
-        {
-            if (payload.IsEmpty)
-            {
-                return Array.Empty<byte>();
-            }
-
             try
             {
                 return RpcSecGssInitArgumentsCodec.Read(payload).Token.ToArray();
             }
             catch (RpcSecGssCodecException)
             {
-                return Array.Empty<byte>();
+                return null;
             }
         }
     }

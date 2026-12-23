@@ -19,6 +19,15 @@ namespace OpenNFS.Rpc.Security.Kerberos
     /// RPCSEC_GSS calls (accept-context / MIC / wrap) through them. Hosts wanting to support
     /// <c>krb5</c> / <c>krb5i</c> / <c>krb5p</c> register an instance of this class with their
     /// RPCSEC_GSS authenticator.
+    /// <para>
+    /// Every RPCSEC_GSS data request, whatever its service, needs GSS_VerifyMIC for the header checksum and GSS_GetMIC for
+    /// the reply verifier (RFC 2203 Section 5.3.1 and Section 5.3.3.2). <see cref="NegotiateAuthentication"/> exposes both
+    /// only from .NET 9, so the mechanism works from the net10.0 build of OpenNFS.Rpc. On the net8.0 build it can be
+    /// constructed, but every context creation fails with GSS_S_FAILURE (its accept step throws
+    /// <see cref="PlatformNotSupportedException"/>), and an OpenNFS server given it neither advertises nor accepts
+    /// RPCSEC_GSS, so no client is offered a flavor that cannot work.
+    /// Operations on one context are serialized; different contexts run in parallel.
+    /// </para>
     /// </remarks>
     public sealed class OpenNfsKerberosMechanism : IRpcSecGssMechanism, IDisposable
     {
@@ -31,6 +40,7 @@ namespace OpenNFS.Rpc.Security.Kerberos
         /// Initializes a new instance of the <see cref="OpenNfsKerberosMechanism"/> class.
         /// </summary>
         /// <param name="options">The mechanism options.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="options"/> is <c>null</c>.</exception>
         public OpenNfsKerberosMechanism(OpenNfsKerberosMechanismOptions options)
         {
             ArgumentNullException.ThrowIfNull(options);
@@ -38,6 +48,22 @@ namespace OpenNFS.Rpc.Security.Kerberos
             this.options = options;
             gate = new object();
             contexts = new Dictionary<string, ContextEntry>(StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether this build of OpenNFS.Rpc can serve RPCSEC_GSS with Kerberos V5: true on net10.0,
+        /// false on net8.0, whose <see cref="NegotiateAuthentication"/> has no GSS_GetMIC or GSS_VerifyMIC.
+        /// </summary>
+        public static bool IsPlatformSupported
+        {
+            get
+            {
+#if NET10_0_OR_GREATER
+                return true;
+#else
+                return false;
+#endif
+            }
         }
 
         /// <inheritdoc />
@@ -51,6 +77,12 @@ namespace OpenNFS.Rpc.Security.Kerberos
         {
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
+            if (!IsPlatformSupported)
+            {
+                throw new PlatformNotSupportedException(
+                    "RPCSEC_GSS needs GSS_GetMIC and GSS_VerifyMIC for every request (RFC 2203 Section 5.3.1 and Section 5.3.3.2), "
+                    + "which .NET 8 NegotiateAuthentication does not expose. Run the host on .NET 10 to use the Kerberos V5 mechanism.");
+            }
 
             byte[] handleBytes;
             ContextEntry entry;
@@ -88,7 +120,10 @@ namespace OpenNFS.Rpc.Security.Kerberos
 
             try
             {
-                outboundToken = entry.Negotiate.GetOutgoingBlob(inboundToken.Span, out statusCode);
+                lock (entry)
+                {
+                    outboundToken = entry.Negotiate.GetOutgoingBlob(inboundToken.Span, out statusCode);
+                }
             }
             catch (Exception)
             {
@@ -134,12 +169,7 @@ namespace OpenNFS.Rpc.Security.Kerberos
         }
 
         /// <inheritdoc />
-        /// <remarks>
-        /// On .NET 10+, this delegates to <c>NegotiateAuthentication.VerifyIntegrityCheck</c>. On
-        /// .NET 8, that API is not exposed, so the provider surfaces a clear unsupported state. That
-        /// means <c>krb5</c> / <c>krb5i</c> work only when this assembly is loaded from its net10.0
-        /// build; the net8.0 build supports <c>krb5p</c> (privacy) only.
-        /// </remarks>
+        /// <remarks>Delegates to <c>NegotiateAuthentication.VerifyIntegrityCheck</c>.</remarks>
         public ValueTask<bool> VerifyMicAsync(
             ReadOnlyMemory<byte> contextHandle,
             ReadOnlyMemory<byte> message,
@@ -151,21 +181,18 @@ namespace OpenNFS.Rpc.Security.Kerberos
 
             ContextEntry entry = ResolveEstablished(contextHandle);
 #if NET10_0_OR_GREATER
-            bool ok = entry.Negotiate.VerifyIntegrityCheck(message.Span, checksum.Span);
-            return ValueTask.FromResult(ok);
+            lock (entry)
+            {
+                return ValueTask.FromResult(entry.Negotiate.VerifyIntegrityCheck(message.Span, checksum.Span));
+            }
 #else
             _ = entry;
-            throw new CryptographicException(
-                "GSS_VerifyMIC is not exposed by .NET 8 NegotiateAuthentication. Load OpenNFS.Rpc's "
-                + "net10.0 build to enable krb5 / krb5i support, or stay on net8.0 with krb5p only.");
+            throw new PlatformNotSupportedException("GSS_VerifyMIC is not exposed by .NET 8 NegotiateAuthentication.");
 #endif
         }
 
         /// <inheritdoc />
-        /// <remarks>
-        /// On .NET 10+, this delegates to <c>NegotiateAuthentication.ComputeIntegrityCheck</c>. On
-        /// .NET 8, that API is not exposed; see <see cref="VerifyMicAsync"/> for details.
-        /// </remarks>
+        /// <remarks>Delegates to <c>NegotiateAuthentication.ComputeIntegrityCheck</c>.</remarks>
         public ValueTask<byte[]> ComputeMicAsync(
             ReadOnlyMemory<byte> contextHandle,
             ReadOnlyMemory<byte> message,
@@ -177,13 +204,15 @@ namespace OpenNFS.Rpc.Security.Kerberos
             ContextEntry entry = ResolveEstablished(contextHandle);
 #if NET10_0_OR_GREATER
             ArrayBufferWriter<byte> writer = new ArrayBufferWriter<byte>();
-            entry.Negotiate.ComputeIntegrityCheck(message.Span, writer);
+            lock (entry)
+            {
+                entry.Negotiate.ComputeIntegrityCheck(message.Span, writer);
+            }
+
             return ValueTask.FromResult(writer.WrittenSpan.ToArray());
 #else
             _ = entry;
-            throw new CryptographicException(
-                "GSS_GetMIC is not exposed by .NET 8 NegotiateAuthentication. Load OpenNFS.Rpc's "
-                + "net10.0 build to enable krb5 / krb5i support, or stay on net8.0 with krb5p only.");
+            throw new PlatformNotSupportedException("GSS_GetMIC is not exposed by .NET 8 NegotiateAuthentication.");
 #endif
         }
 
@@ -198,7 +227,12 @@ namespace OpenNFS.Rpc.Security.Kerberos
 
             ContextEntry entry = ResolveEstablished(contextHandle);
             ArrayBufferWriter<byte> writer = new ArrayBufferWriter<byte>();
-            NegotiateAuthenticationStatusCode result = entry.Negotiate.Unwrap(wrappedPayload.Span, writer, out _);
+            NegotiateAuthenticationStatusCode result;
+            lock (entry)
+            {
+                result = entry.Negotiate.Unwrap(wrappedPayload.Span, writer, out _);
+            }
+
             if (result != NegotiateAuthenticationStatusCode.Completed)
             {
                 throw new CryptographicException(
@@ -219,7 +253,12 @@ namespace OpenNFS.Rpc.Security.Kerberos
 
             ContextEntry entry = ResolveEstablished(contextHandle);
             ArrayBufferWriter<byte> writer = new ArrayBufferWriter<byte>();
-            NegotiateAuthenticationStatusCode result = entry.Negotiate.Wrap(plaintext.Span, writer, requestEncryption: true, out _);
+            NegotiateAuthenticationStatusCode result;
+            lock (entry)
+            {
+                result = entry.Negotiate.Wrap(plaintext.Span, writer, requestEncryption: true, out _);
+            }
+
             if (result != NegotiateAuthenticationStatusCode.Completed)
             {
                 throw new CryptographicException(
@@ -413,13 +452,16 @@ namespace OpenNFS.Rpc.Security.Kerberos
 
             public void Dispose()
             {
-                if (isDisposed)
+                lock (this)
                 {
-                    return;
-                }
+                    if (isDisposed)
+                    {
+                        return;
+                    }
 
-                isDisposed = true;
-                Negotiate.Dispose();
+                    isDisposed = true;
+                    Negotiate.Dispose();
+                }
             }
         }
     }

@@ -287,7 +287,15 @@ namespace OpenNFS.Rpc.RpcBind
             return RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.GARBAGE_ARGS);
         }
 
-        private static RpcMessageEnvelope CreateProcUnavailableReply(uint xid)
+        private static RpcMessageEnvelope CreateNullReply(RpcMessageEnvelope request)
+        {
+            // The NULL procedure takes void (RFC 1833 Sections 2.2.1 and 3.2): argument bytes are GARBAGE_ARGS (RFC 5531 Section 9).
+            return request.ProcedurePayload.Length == 0
+                ? RpcMessageFactory.CreateAcceptedReply(request.Header.xid, accept_stat.SUCCESS)
+                : CreateGarbageArgsReply(request.Header.xid);
+        }
+
+                private static RpcMessageEnvelope CreateProcUnavailableReply(uint xid)
         {
             return RpcMessageFactory.CreateAcceptedReply(xid, accept_stat.PROC_UNAVAIL);
         }

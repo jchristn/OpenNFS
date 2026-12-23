@@ -193,6 +193,7 @@ namespace OpenNFS.Client.Sessions
                     options.AuthenticationFlavor,
                     options.AuthSysCredentials,
                     options.Tls,
+                    options.MaximumReplyRecordLength,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -346,6 +347,9 @@ namespace OpenNFS.Client.Sessions
         /// <param name="tag">The COMPOUND tag.</param>
         /// <param name="cancellationToken">A token used to cancel the operation.</param>
         /// <returns>The COMPOUND outcome.</returns>
+        /// <exception cref="TimeoutException">Thrown when no reply arrived within <see cref="OpenNfsV41ClientSessionOptions.CallTimeout"/>; the connection is then closed and the next call reconnects when <see cref="OpenNfsV41ClientSessionOptions.AutoReconnect"/> is set.</exception>
+        /// <exception cref="System.IO.IOException">Thrown when the connection failed (closed, reset, malformed or oversized reply) and no reconnect attempt remained.</exception>
+        /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> is cancelled.</exception>
         public async Task<OpenNfsV41CompoundOutcome> SendCompoundAsync(
             IReadOnlyList<nfs_argop4> operations,
             bool cacheReply,
@@ -388,6 +392,14 @@ namespace OpenNFS.Client.Sessions
                         reconnectAttemptsRemaining--;
                         await ReconnectAfterTransportFailureAsync(currentConnection, cancellationToken).ConfigureAwait(false);
                         continue;
+                    }
+                    catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && callCts.IsCancellationRequested)
+                    {
+                        // The per-call timeout fired, not the caller's token: report it as a timeout, not as a cancellation
+                        // the caller never asked for.
+                        throw new TimeoutException(
+                            "The NFSv4.1 COMPOUND '" + tag + "' did not complete within the call timeout of " + callTimeout + ".",
+                            exception);
                     }
 
                     if (response.status == nfsstat4.NFS4_OK)
@@ -519,6 +531,7 @@ namespace OpenNFS.Client.Sessions
                         authenticationFlavor,
                         authSysCredentials,
                         failedConnection.Tls,
+                        failedConnection.MaximumReplyRecordLength,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -597,6 +610,7 @@ namespace OpenNFS.Client.Sessions
                         authenticationFlavor,
                         authSysCredentials,
                         connection.Tls,
+                        connection.MaximumReplyRecordLength,
                         cancellationToken)
                     .ConfigureAwait(false);
 

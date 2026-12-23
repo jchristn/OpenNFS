@@ -1208,6 +1208,9 @@ namespace Test.Shared
                 transportPipeline: null);
         }
 
+        // A restarted server keeps its filehandle secret, so handles issued before the restart still resolve.
+        private static readonly byte[] _LockingServerFileHandleSecret = System.Text.Encoding.ASCII.GetBytes("nlm-suites-filehandle-secret-32b");
+
         private static OpenNfsServer CreateLockingServer()
         {
             CapabilityAwareDictionaryNfsFileSystem fileSystem = new CapabilityAwareDictionaryNfsFileSystem(
@@ -1219,6 +1222,8 @@ namespace Test.Shared
 
             return new OpenNfsServerBuilder()
                 .UseFileSystem(fileSystem)
+                .AddExport("/", "C:\\locks")
+                .UseFileHandleSecret(_LockingServerFileHandleSecret)
                 .Build();
         }
 

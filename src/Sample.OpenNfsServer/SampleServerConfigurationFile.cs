@@ -24,6 +24,10 @@ namespace Sample.OpenNfsServer
 
         public int? Nfs41GracePeriodSeconds { get; set; }
 
+        public bool? EnableNfs42 { get; set; }
+
+        public int? Nfs42Port { get; set; }
+
         public string? Owner { get; set; }
 
         public string? OwnerGroup { get; set; }

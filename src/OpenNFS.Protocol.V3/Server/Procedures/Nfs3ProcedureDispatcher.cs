@@ -10,7 +10,6 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Replay;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
-    using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server.Internal;
     using OpenNFS.Telemetry;
@@ -19,19 +18,13 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     {
         private readonly Nfs3DuplicateRequestCache _duplicateRequestCache;
         private readonly Dictionary<uint, INfs3ProcedureHandler> _handlers;
-        private readonly RpcSecGssAuthenticator? _rpcSecGssAuthenticator;
-        private readonly IRpcSecGssMechanism? _rpcSecGssMechanism;
 
         internal Nfs3ProcedureDispatcher(
             IReadOnlyCollection<INfs3ProcedureHandler>? handlers = null,
-            Nfs3DuplicateRequestCache? duplicateRequestCache = null,
-            RpcSecGssAuthenticator? rpcSecGssAuthenticator = null,
-            IRpcSecGssMechanism? rpcSecGssMechanism = null)
+            Nfs3DuplicateRequestCache? duplicateRequestCache = null)
         {
             _duplicateRequestCache = duplicateRequestCache ?? new Nfs3DuplicateRequestCache();
             _handlers = new Dictionary<uint, INfs3ProcedureHandler>();
-            _rpcSecGssAuthenticator = rpcSecGssAuthenticator;
-            _rpcSecGssMechanism = rpcSecGssMechanism;
 
             if (handlers is null)
             {
@@ -99,39 +92,15 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                         mismatchHighVersion: (uint)NFS_PROGRAM_Program.Version_NFS_V3);
             }
 
-            RpcSecGssAuthenticatedCall? authenticatedCall = null;
-            if (_rpcSecGssAuthenticator is not null)
+            // RPCSEC_GSS is processed by the connection-level filter before dispatch (RFC 2203 Section 5.3.3.1).
+            RpcMessageEnvelope? unauthenticated = NfsRpcSecGssGuard.RejectUnauthenticated(request);
+            if (unauthenticated is not null)
             {
-                long authStartTimestamp = Stopwatch.GetTimestamp();
-                RpcSecGssCallDisposition gssDisposition = await RpcSecGssCallProcessor.ProcessAsync(
-                    request,
-                    _rpcSecGssAuthenticator,
-                    _rpcSecGssMechanism,
-                    cancellationToken).ConfigureAwait(false);
-                OpenNfsServerInstrumentation.RecordStage(request, OpenNfsTelemetryNames.StageAuth, authStartTimestamp);
-                if (!gssDisposition.ContinueProcessing)
-                {
-                    return gssDisposition.Reply!;
-                }
-
-                authenticatedCall = gssDisposition.AuthenticatedCall;
-                request = gssDisposition.Request ?? request;
+                return unauthenticated;
             }
 
-            RpcMessageEnvelope procedureReply = await DispatchProcedureAsync(request, callBody, authenticatedCall, cancellationToken).ConfigureAwait(false);
-
-            // RFC 2203 Section 5.3.3.2: an RPCSEC_GSS data reply carries the MIC of the sequence number and protected results.
-            return await RpcSecGssCallProcessor.CompleteReplyAsync(procedureReply, authenticatedCall, _rpcSecGssMechanism, cancellationToken).ConfigureAwait(false);
-        }
-
-        private async Task<RpcMessageEnvelope> DispatchProcedureAsync(
-            RpcMessageEnvelope request,
-            call_body callBody,
-            RpcSecGssAuthenticatedCall? authenticatedCall,
-            CancellationToken cancellationToken)
-        {
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
-                NfsCallerContextFactory.Create(request, authenticatedCall, protocolVersion: 3, minorVersion: 0, cancellationToken));
+                NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 3, minorVersion: 0, cancellationToken));
 
             if (!Nfs3ProcedureCatalog.TryGetByProcedureNumber(callBody.proc, out _))
             {
@@ -157,9 +126,10 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             }
             else if (callBody.proc == (uint)NFS_PROGRAM_Program.Procedure_NFS_V3_NFSPROC3_NULL)
             {
+                // NFSPROC3_NULL takes void (RFC 1813 Section 3.3.0): any argument bytes are GARBAGE_ARGS (RFC 5531 Section 9).
                 reply = RpcMessageFactory.CreateAcceptedReply(
                     xid: request.Header.xid,
-                    status: accept_stat.SUCCESS);
+                    status: request.ProcedurePayload.Length == 0 ? accept_stat.SUCCESS : accept_stat.GARBAGE_ARGS);
             }
             else
             {

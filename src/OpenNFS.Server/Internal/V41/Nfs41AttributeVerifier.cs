@@ -32,7 +32,7 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             List<int> attributeIds = Nfs41AttributeEncoder.GetRequestedAttributeIds(expected.attrmask);
-            HashSet<int> supported = new HashSet<int>(Nfs41AttributeEncoder.GetSupportedAttributeIds(host.Capabilities));
+            HashSet<int> supported = new HashSet<int>(Nfs41AttributeEncoder.GetSupportedAttributeIds(host.Capabilities, options.MinorVersion));
             for (int index = 0; index < attributeIds.Count; index++)
             {
                 int attributeId = attributeIds[index];

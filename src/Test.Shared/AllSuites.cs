@@ -59,7 +59,17 @@ namespace Test.Shared
                     SinglePortSuites.Create(),
                     RpcTlsSuites.Create(),
                     TransportInteropSuites.Create(),
-                    LocalFileSystemSuites.Create()
+                    LocalFileSystemSuites.Create(),
+                    HardeningRpcSuites.Create(),
+                    HardeningDecodeSuites.Create(),
+                    HardeningStressSuites.Create(),
+                    HardeningProcessHygieneSuites.Create(),
+                    HardeningClientRobustnessSuites.Create(),
+                    HardeningConfineSuites.Create(),
+                    HardeningV42Suites.Create(),
+                    HardeningGssSuites.Create(),
+                    HardeningLimitSuites.Create(),
+                    HardeningIoLimitSuites.Create()
                 };
 
                 suites.AddRange(ComplianceSuites.CreateAll());

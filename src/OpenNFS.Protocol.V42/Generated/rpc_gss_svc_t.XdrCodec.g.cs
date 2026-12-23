@@ -17,7 +17,17 @@ namespace OpenNFS.Protocol.V42.Generated
         public static rpc_gss_svc_t Read(XdrReader reader)
         {
             ArgumentNullException.ThrowIfNull(reader);
-            return (rpc_gss_svc_t)reader.ReadInt32();
+            int position = reader.Position;
+            int value = reader.ReadInt32();
+            switch (value)
+            {
+                case 1:
+                case 2:
+                case 3:
+                    return (rpc_gss_svc_t)value;
+                default:
+                    throw new XdrDataException("The encoded value " + value + " is not a member of the XDR enum rpc_gss_svc_t.", position);
+            }
         }
     }
 }

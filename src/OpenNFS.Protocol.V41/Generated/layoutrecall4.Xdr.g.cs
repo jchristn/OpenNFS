@@ -47,6 +47,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case (layoutrecall_type4)2:
                     value.lor_fsid = fsid4.ReadFrom(reader);
                     break;
+                case (layoutrecall_type4)3:
+                    break;
+                default:
+                    throw new XdrDataException("The union layoutrecall4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

@@ -24,12 +24,16 @@ namespace OpenNFS.Server.Internal.V41
                 options.MaximumReadSize,
                 options.MaximumWriteSize,
                 server.Settings.FileHandlesArePersistent);
+            _MinorVersion2AttributeOptions = AttributeOptions.WithMinorVersion(2U);
             _Server = server;
         }
 
         private readonly OpenNfsServer _Server;
+        private readonly Nfs41AttributeOptions _MinorVersion2AttributeOptions;
 
         internal State.NfsRemovedFileCoordinator? RemovedFiles => _Server.Settings.RemovedFiles;
+
+        internal OpenNfsServerSettings Settings => _Server.Settings;
 
         /// <summary>
         /// Releases host object references and removed files that no open state refers to any more.
@@ -54,6 +58,17 @@ namespace OpenNFS.Server.Internal.V41
         internal Nfs41HandleResolver Handles { get; }
 
         internal Nfs41AttributeOptions AttributeOptions { get; }
+
+        internal OpenNfsServer Server => _Server;
+
+        /// <summary>
+        /// Gets the attribute options for a COMPOUND of the given minor version (RFC 7862 Section 12: minor version 2 adds
+        /// attributes).
+        /// </summary>
+        internal Nfs41AttributeOptions GetAttributeOptions(uint minorVersion)
+        {
+            return minorVersion >= 2U ? _MinorVersion2AttributeOptions : AttributeOptions;
+        }
 
         /// <summary>
         /// Gets the write verifier for WRITE and COMMIT (RFC 8881 18.32.3 and 18.3.3): the server-wide value shared with

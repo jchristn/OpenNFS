@@ -29,7 +29,13 @@ namespace OpenNFS.Protocol.V40.Compound
             ArgumentNullException.ThrowIfNull(server);
             _executor = new Nfs40CompoundExecutor(server, leaseWindow, gracePeriodDuration, utcNow);
             _duplicateRequests = new Nfs40DuplicateRequestCache(utcNow);
+
+            // Lease expiry must not depend on another request arriving; the sweeper holds the executor weakly, so it stops
+            // once the listener that owns this service is gone.
+            Nfs40LeaseSweeper.Start(_executor);
         }
+
+        internal Nfs40CompoundExecutor Executor => _executor;
 
         internal bool IsGracePeriodActive()
         {
@@ -78,6 +84,13 @@ namespace OpenNFS.Protocol.V40.Compound
                     mismatchHighVersion: (uint)NFS4_PROGRAM_Program.Version_NFS_V4);
             }
 
+            // RPCSEC_GSS is processed by the connection-level filter before dispatch (RFC 2203 Section 5.3.3.1).
+            RpcMessageEnvelope? unauthenticated = NfsRpcSecGssGuard.RejectUnauthenticated(request);
+            if (unauthenticated is not null)
+            {
+                return unauthenticated;
+            }
+
             switch (callBody.proc)
             {
                 case (uint)NFS4_PROGRAM_Program.Procedure_NFS_V4_NFSPROC4_NULL:
@@ -116,8 +129,8 @@ namespace OpenNFS.Protocol.V40.Compound
             RpcMessageEnvelope request,
             CancellationToken cancellationToken)
         {
-            // RFC 7530 15.2.4: operations are decoded one at a time, so an undefined operation number gets an OP_ILLEGAL
-            // result and undecodable arguments NFS4ERR_BADXDR; only an undecodable header is GARBAGE_ARGS.
+            // RFC 7530 Section 15.2.4: operations are decoded one at a time, so an undecodable operation gets NFS4ERR_BADXDR
+            // after the results of the operations before it; only an undecodable COMPOUND header is GARBAGE_ARGS.
             Nfs40DecodedCompound? decoded = Nfs40CompoundDecoder.Decode(request.ProcedurePayload);
             if (decoded is null)
             {
@@ -136,7 +149,7 @@ namespace OpenNFS.Protocol.V40.Compound
 
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 4, minorVersion: (int)Math.Min(arguments.minorversion, int.MaxValue), cancellationToken));
-            COMPOUND4res response = await _executor.ExecuteAsync(arguments, decoded.FailedOperation, decoded.FailureStatus, cancellationToken).ConfigureAwait(false);
+            COMPOUND4res response = await _executor.ExecuteAsync(arguments, decoded.DecodeFailure, decoded.DecodeFailureStatus, cancellationToken).ConfigureAwait(false);
             if (duplicateKey is not null)
             {
                 _duplicateRequests.Record(duplicateKey, response);

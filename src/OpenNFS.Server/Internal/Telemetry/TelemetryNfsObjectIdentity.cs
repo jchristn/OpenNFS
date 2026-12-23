@@ -1,6 +1,7 @@
 namespace OpenNFS.Server.Internal.Telemetry
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Server.Abstractions.Capabilities;
@@ -17,6 +18,7 @@ namespace OpenNFS.Server.Internal.Telemetry
         private const string Capability = OpenNfsTelemetryNames.CapabilityFileSystem;
 
         private readonly INfsObjectIdentity _Inner;
+        private readonly Dictionary<string, int> _Retained = new Dictionary<string, int>(StringComparer.Ordinal);
 
         internal TelemetryNfsObjectIdentity(INfsObjectIdentity inner)
         {
@@ -34,14 +36,48 @@ namespace OpenNFS.Server.Internal.Telemetry
             return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "check_export_membership", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.CheckExportMembershipAsync(value));
         }
 
-        public Task<NfsObjectReferenceResponse> RetainObjectAsync(NfsObjectReferenceRequest request)
+        public async Task<NfsObjectReferenceResponse> RetainObjectAsync(NfsObjectReferenceRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "retain_object", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RetainObjectAsync(value));
+            NfsObjectReferenceResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "retain_object", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.RetainObjectAsync(value)).ConfigureAwait(false);
+            lock (_Retained)
+            {
+                _Retained[request.SourcePath] = _Retained.TryGetValue(request.SourcePath, out int count) ? count + 1 : 1;
+            }
+
+            return response;
         }
 
-        public Task<NfsObjectReferenceResponse> ReleaseObjectAsync(NfsObjectReferenceRequest request)
+        public async Task<NfsObjectReferenceResponse> ReleaseObjectAsync(NfsObjectReferenceRequest request)
         {
-            return OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "release_object", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReleaseObjectAsync(value));
+            NfsObjectReferenceResponse response = await OpenNfsServerInstrumentation.TrackBackendAsync(Capability, "release_object", _Inner, NfsCallerContextScope.Attach(request), static (host, value) => host.ReleaseObjectAsync(value)).ConfigureAwait(false);
+            lock (_Retained)
+            {
+                if (_Retained.TryGetValue(request.SourcePath, out int count))
+                {
+                    if (count <= 1)
+                    {
+                        _Retained.Remove(request.SourcePath);
+                    }
+                    else
+                    {
+                        _Retained[request.SourcePath] = count - 1;
+                    }
+                }
+            }
+
+            return response;
+        }
+
+        /// <summary>
+        /// Reports whether the server holds a reference to the object (between RetainObjectAsync and ReleaseObjectAsync):
+        /// an object opened inside an export whose last name may since have been removed.
+        /// </summary>
+        internal bool IsRetained(string sourcePath)
+        {
+            lock (_Retained)
+            {
+                return _Retained.ContainsKey(sourcePath);
+            }
         }
     }
 }

@@ -1,8 +1,58 @@
-# pynfs nfs4.1/testserver.py --minorversion=2 (all, sparse, copy, xattr) against the OpenNFS NFSv4.2 listener.
+# pynfs nfs4.1/testserver.py --minorversion=2 tests that are expected to fail against the OpenNFS NFSv4.2 listener.
 #
-# Not run: pynfs cannot build its test tree. --maketree fails with "Trying to create /tmp, should return NFS4_OK,
-# instead got NFS4ERR_NOTSUPP": the NFSv4.2 listener implements only the session operations, PUTFH, PUTROOTFH, SAVEFH,
-# LOOKUP and the NFSv4.2 operations, and answers CREATE, OPEN and the other REQUIRED NFSv4.1 operations with
-# NFS4ERR_NOTSUPP (RFC 7862 builds minor version 2 on RFC 8881, whose REQUIRED operations stay REQUIRED).
-# Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs is skipped with this reason until the listener has them; then
-# list the failures here in the usual "code # reason" form.
+# Same format as nfs41-expected-failures.txt: one test code per line, and text after '#' is the required reason.
+# A failure not listed here fails the run; a listed test that passes is reported so the entry can be removed.
+# Compared by the Touchstone case HardeningV42Suites.PynfsMinorVersion2. Minor version 2 runs the NFSv4.1
+# implementation (RFC 7862 Section 1.2), so the NFSv4.1 entries below apply unchanged.
+
+# Delegations. OpenNFS grants no delegations (RFC 8881 10.4 lets a server decline every delegation and
+# report OPEN_DELEGATE_NONE or OPEN_DELEGATE_NONE_EXT); these tests fail with "Could not get delegation".
+DELEG1   # no delegations are granted (RFC 8881 10.4)
+DELEG2   # no delegations are granted (RFC 8881 10.4)
+DELEG3   # no delegations are granted (RFC 8881 10.4)
+DELEG5   # no delegations are granted (RFC 8881 10.4)
+DELEG6   # no delegations are granted (RFC 8881 10.4)
+DELEG7   # no delegations are granted (RFC 8881 10.4)
+DELEG8   # no delegations are granted (RFC 8881 10.4)
+DELEG23  # no delegations are granted (RFC 8881 10.4)
+DELEG26  # no delegations are granted (RFC 8881 10.4)
+DELEG24  # needs FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754) outside NFSv4.1, and a delegation
+DELEG25  # needs FATTR4_OPEN_ARGUMENTS, an NFSv4.2 extension attribute (RFC 9754) outside NFSv4.1, and a delegation
+
+# Special files. The server creates named pipes and sockets through INfsSpecialFiles (RFC 8881 18.4), but an
+# unprivileged host may not mknod block or character devices, so CREATE of NF4BLK and NF4CHR is
+# NFS4ERR_BADTYPE, the error RFC 8881 18.4.3 and 15.1.4.1 give for a type the server does not support. pynfs
+# builds tree/block and tree/char with --maketree; when that fails every variant that uses one (suffix b, c)
+# fails too. Run as root these pass.
+RNM1b    # CREATE NF4BLK is NFS4ERR_BADTYPE on the unprivileged host (RFC 8881 18.4.3, 15.1.4.1)
+RNM1c    # CREATE NF4CHR is NFS4ERR_BADTYPE on the unprivileged host (RFC 8881 18.4.3, 15.1.4.1)
+RNM2b    # uses tree/block, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+RNM2c    # uses tree/char, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+RNM3b    # uses tree/block, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+RNM3c    # uses tree/char, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+LKPP1b   # uses tree/block, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+LKPP1c   # uses tree/char, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+PUTFH1b  # uses tree/block, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+PUTFH1c  # uses tree/char, which the unprivileged host could not create (RFC 8881 18.4.3 NFS4ERR_BADTYPE)
+
+# CREATE_SESSION reply cache. RFC 8881 18.36.4 processes csa_sequence (phase 2) before it examines the channel
+# attributes (phase 4), so a CREATE_SESSION that fails with NFS4ERR_TOOSMALL has consumed its sequence ID and a
+# retry with the same csa_sequence is a replay that returns the cached NFS4ERR_TOOSMALL. pynfs (like the Linux
+# server, which checks the attributes first) expects the same csa_sequence to then succeed.
+CSESS29  # an NFS4ERR_TOOSMALL CREATE_SESSION consumes csa_sequence (RFC 8881 18.36.4 phase 2 precedes phase 4)
+
+# Extended attributes. The RFC 8276 extension to NFSv4.2 (GETXATTR, SETXATTR, LISTXATTRS, REMOVEXATTR, operations
+# 72 to 75, and the xattr_support attribute) is not implemented. An operation number the server does not implement
+# outside minor version 2 is OP_ILLEGAL with NFS4ERR_OP_ILLEGAL (RFC 8881 15.1.3.4); pynfs runs these tests without
+# checking xattr_support first.
+XATT1    # xattr_support (RFC 8276 8.2) is not offered: extended attributes are not implemented
+XATT2    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT3    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT4    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT5    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT6    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT7    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT8    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT9    # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT10   # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)
+XATT11   # extended attribute operations are OP_ILLEGAL: the RFC 8276 operations are not implemented (RFC 8881 15.1.3.4)

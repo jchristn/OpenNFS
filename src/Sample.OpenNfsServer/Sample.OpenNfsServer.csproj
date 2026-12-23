@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="..\OpenNFS.Protocol.V3\OpenNFS.Protocol.V3.csproj" />
     <ProjectReference Include="..\OpenNFS.Protocol.V40\OpenNFS.Protocol.V40.csproj" />
+    <ProjectReference Include="..\OpenNFS.Protocol.V42\OpenNFS.Protocol.V42.csproj" />
     <ProjectReference Include="..\OpenNFS.Server\OpenNFS.Server.csproj" />
   </ItemGroup>
   <ItemGroup>

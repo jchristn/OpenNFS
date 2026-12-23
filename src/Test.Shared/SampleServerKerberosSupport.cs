@@ -13,6 +13,7 @@
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Rpc.RpcMessages;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Transport;
     using OpenNFS.Server;
@@ -57,11 +58,22 @@
                     process.MountPort,
                     cancellationToken).ConfigureAwait(false);
 
-                // RFC 2203 5.3.3.3: a handle with no context is RPCSEC_GSS_CREDPROBLEM, so the client creates a new context.
-                if (observedStatus != auth_stat.RPCSEC_GSS_CREDPROBLEM)
+                // RFC 2203 Section 5.3.3.3: a handle with no context is RPCSEC_GSS_CREDPROBLEM; CTXPROBLEM is for a context that exists
+
+
+                // but failed. Where the runtime cannot compute Kerberos MICs the sample does not offer RPCSEC_GSS, so the flavor is
+
+
+                // refused with AUTH_TOOWEAK (OpenNfsKerberosMechanism.IsPlatformSupported).
+
+
+                auth_stat expectedStatus = OpenNfsKerberosMechanism.IsPlatformSupported ? auth_stat.RPCSEC_GSS_CREDPROBLEM : auth_stat.AUTH_TOOWEAK;
+
+
+                if (observedStatus != expectedStatus)
                 {
                     throw new InvalidOperationException(
-                        "When the sample registers a Kerberos mechanism, an RPCSEC_GSS DATA call referencing an unknown context handle must be rejected with RPCSEC_GSS_CREDPROBLEM (RFC 2203 5.3.3.3) by the dispatcher's authenticator. Observed: "
+                        "When the sample registers a Kerberos mechanism, an RPCSEC_GSS DATA call referencing an unknown context handle must be rejected with " + expectedStatus + " (RFC 2203 Section 5.3.3.3) by the dispatcher's authenticator. Observed: "
                         + observedStatus
                         + Environment.NewLine
                         + process.GetCombinedOutput());

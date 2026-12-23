@@ -49,6 +49,8 @@ namespace OpenNFS.Protocol.V40.Generated
                 case (createmode4)2:
                     value.createverf = verifier4.ReadFrom(reader);
                     break;
+                default:
+                    throw new XdrDataException("The union createhow4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

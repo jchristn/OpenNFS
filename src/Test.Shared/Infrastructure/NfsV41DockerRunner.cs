@@ -22,19 +22,38 @@ namespace Test.Shared.Infrastructure
         private const string ContainerWorkloadPath = "/tmp/onfs-v41-nfs41-client-workload.sh";
         private const string ContainerResultsPath = "/tmp/onfs-v41-pynfs-results.json";
 
-        internal static async Task<DockerCommandResult> RunLinuxWorkloadAsync(
+        internal static Task<DockerCommandResult> RunLinuxWorkloadAsync(
             NfsV41DockerTarget target,
             int fileCount,
             TimeSpan timeout,
             CancellationToken cancellationToken)
         {
+            return RunLinuxWorkloadAsync(target, fileCount, timeout, "4.1", "onfs-v41-linux-", cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs the workload with the given mount version (vers=4.1 or vers=4.2) in a container whose name starts with the
+        /// given prefix.
+        /// </summary>
+        internal static async Task<DockerCommandResult> RunLinuxWorkloadAsync(
+            NfsV41DockerTarget target,
+            int fileCount,
+            TimeSpan timeout,
+            string mountVersion,
+            string containerNamePrefix,
+            CancellationToken cancellationToken)
+        {
             ArgumentNullException.ThrowIfNull(target);
+            ArgumentException.ThrowIfNullOrWhiteSpace(mountVersion);
+            ArgumentException.ThrowIfNullOrWhiteSpace(containerNamePrefix);
             await NfsV41DockerImages.EnsureLinuxClientAsync(cancellationToken).ConfigureAwait(false);
 
-            string containerName = "onfs-v41-linux-" + Guid.NewGuid().ToString("N");
+            string containerName = containerNamePrefix + Guid.NewGuid().ToString("N");
             string scriptPath = Path.Combine(RepositoryPaths.GetRepositoryRoot(), WorkloadScriptRelativePath.Replace('/', Path.DirectorySeparatorChar));
             string command = string.Join(
                 " ",
+                "env",
+                "OPENNFS_NFS_VERS=" + QuoteShell(mountVersion),
                 "sh",
                 ContainerWorkloadPath,
                 QuoteShell(target.ServerHost),
@@ -67,6 +86,20 @@ namespace Test.Shared.Infrastructure
             CancellationToken cancellationToken)
         {
             return RunPynfsAsync(target, "nfs4.1", 1, "onfs-v41-pynfs-", testSelection, timeout, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs pynfs nfs4.1/testserver.py with the given --minorversion in a container whose name starts with the given prefix.
+        /// </summary>
+        internal static Task<NfsV41PynfsRunResult> RunPynfsAsync(
+            NfsV41DockerTarget target,
+            IReadOnlyList<string> testSelection,
+            TimeSpan timeout,
+            uint minorVersion,
+            string containerNamePrefix,
+            CancellationToken cancellationToken)
+        {
+            return RunPynfsAsync(target, "nfs4.1", (int)minorVersion, containerNamePrefix, testSelection, timeout, cancellationToken);
         }
 
         /// <summary>

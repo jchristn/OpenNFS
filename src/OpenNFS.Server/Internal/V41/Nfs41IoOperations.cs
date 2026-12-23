@@ -157,10 +157,15 @@ namespace OpenNFS.Server.Internal.V41
             {
                 try
                 {
+                    // RFC 8881 18.32.3: the server may write fewer bytes than requested and reports the count it wrote.
+                    // Data past the advertised maxwrite is not written.
+                    ReadOnlyMemory<byte> accepted = arguments.data.Length > _Services.Options.MaximumWriteSize
+                        ? arguments.data.AsMemory(0, (int)_Services.Options.MaximumWriteSize)
+                        : arguments.data;
                     NfsWriteFileResponse write = await _Services.Host.WriteFileAsync(
                         handle.Target.SourcePath,
                         offset,
-                        arguments.data,
+                        accepted,
                         stability,
                         cancellationToken).ConfigureAwait(false);
                     written = write.BytesWritten;

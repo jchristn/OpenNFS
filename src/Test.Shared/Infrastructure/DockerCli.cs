@@ -92,6 +92,8 @@ namespace Test.Shared.Infrastructure
                 throw new InvalidOperationException("The docker CLI could not be started from PATH.", exception);
             }
 
+            TestProcessRegistry.Register(process);
+
             Task<string> standardOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
             Task<string> standardErrorTask = process.StandardError.ReadToEndAsync(cancellationToken);
 
@@ -104,28 +106,24 @@ namespace Test.Shared.Infrastructure
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                TryKill(process);
+                await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 throw new TimeoutException(
                     "The docker command '" + FormatArguments(arguments) + "' did not complete within " + timeout + ".");
+            }
+            catch (OperationCanceledException)
+            {
+                // The caller cancelled: the child must not outlive the call.
+                await TestProcessRegistry.KillTreeAndWaitAsync(process, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                TestProcessRegistry.Unregister(process);
             }
 
             string standardOutput = await standardOutputTask.ConfigureAwait(false);
             string standardError = await standardErrorTask.ConfigureAwait(false);
             return new DockerCommandResult(process.ExitCode, standardOutput, standardError);
-        }
-
-        private static void TryKill(Process process)
-        {
-            try
-            {
-                if (!process.HasExited)
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-            }
-            catch (InvalidOperationException)
-            {
-            }
         }
     }
 }

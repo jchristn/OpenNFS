@@ -92,7 +92,19 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTDIR, currentDirectoryWcc);
             }
 
-            if (!await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false))
+            bool empty;
+            try
+            {
+                empty = await NfsNamespaceSupport.IsDirectoryEmptyAsync(_server, childPathInfo.Path, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException || exception is System.IO.IOException)
+            {
+                // The host could not list the directory (no permission, or it changed underneath): map the host error
+                // rather than letting it escape as SYSTEM_ERR.
+                return CreateFailureResult(Nfs3DirectoryMutationSupport.MapDeleteException(exception), currentDirectoryWcc);
+            }
+
+            if (!empty)
             {
                 return CreateFailureResult(nfsstat3.NFS3ERR_NOTEMPTY, currentDirectoryWcc);
             }

@@ -47,6 +47,10 @@ namespace OpenNFS.Protocol.V41.Generated
                 case 6:
                     value.cbsp_gss_handles = gss_cb_handles4.ReadFrom(reader);
                     break;
+                case 0:
+                    break;
+                default:
+                    throw new XdrDataException("The union callback_sec_parms4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }

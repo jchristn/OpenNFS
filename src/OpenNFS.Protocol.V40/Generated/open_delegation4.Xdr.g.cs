@@ -47,6 +47,10 @@ namespace OpenNFS.Protocol.V40.Generated
                 case (open_delegation_type4)2:
                     value.write = open_write_delegation4.ReadFrom(reader);
                     break;
+                case (open_delegation_type4)0:
+                    break;
+                default:
+                    throw new XdrDataException("The union open_delegation4 has no arm for discriminant " + discriminant + ".", reader.Position);
             }
             return value;
         }
