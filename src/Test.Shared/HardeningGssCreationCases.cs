@@ -61,7 +61,7 @@ namespace Test.Shared
 
         /// <summary>
         /// Creation requests that break RFC 2203 Section 5.2: CONTINUE_INIT with an unknown handle (AUTH_REJECTEDCRED),
-        /// CONTINUE_INIT on an established context, INIT with a handle, INIT on a procedure other than NULLPROC, INIT with a
+        /// CONTINUE_INIT without a handle, CONTINUE_INIT on an established context, INIT with a handle, INIT on a procedure other than NULLPROC, INIT with a
         /// non-NULL verifier (AUTH_BADCRED), an unsupported version (AUTH_REJECTEDCRED, Section 5.2.3.2) and an undecodable
         /// rpc_gss_init_arg (GARBAGE_ARGS).
         /// </summary>
@@ -73,6 +73,8 @@ namespace Test.Shared
 
             HardeningGssInitReply unknown = await client.InitAsync(HardeningGssTestClient.GssProcContinueInit, Encoding.ASCII.GetBytes("no-such-handle"), token, cancellationToken).ConfigureAwait(false);
             RequireDenied(unknown, auth_stat.AUTH_REJECTEDCRED, "CONTINUE_INIT with a handle the server never issued");
+            HardeningGssInitReply noHandle = await client.InitAsync(HardeningGssTestClient.GssProcContinueInit, Array.Empty<byte>(), token, cancellationToken).ConfigureAwait(false);
+            RequireDenied(noHandle, auth_stat.AUTH_BADCRED, "RFC 2203 Section 5.2.2: CONTINUE_INIT without the handle the server returned");
 
             await client.EstablishAsync("dave", twoStep: false, cancellationToken).ConfigureAwait(false);
             HardeningGssInitReply established = await client.InitAsync(HardeningGssTestClient.GssProcContinueInit, client.Handle, token, cancellationToken).ConfigureAwait(false);
