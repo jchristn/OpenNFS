@@ -26,13 +26,13 @@ namespace Test.Shared
             {
                 string version = _Versions[index];
                 string compact = version.Replace(".", string.Empty, StringComparison.Ordinal);
-                string skip = version == "4.2" ? HardeningStressEnvironment.V42SkipReason : HardeningStressEnvironment.SkipReason;
+                string skipReason = version == "4.2" ? HardeningStressEnvironment.V42SkipReason : HardeningStressEnvironment.SkipReason;
                 cases.Add(DockerCase(
-                    skip,
+                    skipReason,
                     "FsxVers" + compact,
                     "xfstests fsx on a vers=" + version + " kernel mount finds no data mismatch, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsx", cancellationToken)));
-                string fsstressSkip = skip;
+                string fsstressSkip = skipReason;
                 if (fsstressSkip.Length == 0 && version == "4.0")
                 {
                     // Probed only when Docker is available, so a machine without Docker never builds a state manager here.
@@ -45,7 +45,7 @@ namespace Test.Shared
                     "xfstests fsstress (4 processes) on a vers=" + version + " kernel mount completes without errors or hangs, and the server holds no state or descriptor afterwards",
                     cancellationToken => HardeningStressSupport.RunSingleClientWorkloadAsync(version, "fsstress", cancellationToken)));
                 cases.Add(DockerCase(
-                    skip,
+                    skipReason,
                     "KillRestartVers" + compact,
                     "A vers=" + version + " kernel client keeps writing while Sample.OpenNfsServer is killed and restarted with its persistent handles; every fsync'd generation is intact through a fresh mount and on the server's disk",
                     cancellationToken => HardeningStressCrashSupport.RunKillRestartAsync(version, cancellationToken)));

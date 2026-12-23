@@ -85,6 +85,7 @@ namespace Test.Shared
             IoSizeRecordingNfsFileSystem fileSystem = new IoSizeRecordingNfsFileSystem(new DictionaryNfsFileSystem(paths, contents));
             OpenNfsServer server = new OpenNfsServerBuilder()
                 .UseFileSystem(fileSystem)
+                .AddExport("/e", DirectoryPath)
                 .WithMaximumIoSize(MaximumIoSize)
                 .Build();
             Nfs3ProcedureDispatcher dispatcher = new Nfs3ProcedureDispatcher(Nfs3ProcedureHandlerFactory.CreateDefault(server));

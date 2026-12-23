@@ -1337,10 +1337,11 @@ namespace Test.Shared
                     process.MountPort,
                     cancellationToken).ConfigureAwait(false);
 
-                if (observedStatus != auth_stat.RPCSEC_GSS_CTXPROBLEM)
+                // RFC 2203 Section 5.3.3.3: a handle with no context is RPCSEC_GSS_CREDPROBLEM; CTXPROBLEM is for a context that exists but failed.
+                if (observedStatus != auth_stat.RPCSEC_GSS_CREDPROBLEM)
                 {
                     throw new InvalidOperationException(
-                        "When the sample registers a Kerberos mechanism, an RPCSEC_GSS DATA call referencing an unknown context handle must be rejected with RPCSEC_GSS_CTXPROBLEM by the dispatcher's authenticator. Observed: "
+                        "When the sample registers a Kerberos mechanism, an RPCSEC_GSS DATA call referencing an unknown context handle must be rejected with RPCSEC_GSS_CREDPROBLEM (RFC 2203 Section 5.3.3.3) by the dispatcher's authenticator. Observed: "
                         + observedStatus
                         + Environment.NewLine
                         + process.GetCombinedOutput());
