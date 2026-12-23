@@ -4,8 +4,10 @@ OpenNFS is an NFS server and client written entirely in C#. It speaks NFSv3, NFS
 
 **Status:** alpha. The 0.x API can still change between releases; breaking changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-## What's new in 0.3.0
+## What's new in 0.3.1
 
+- Tested on Windows, Linux and macOS CI. On Windows the local file system now reports real link counts and stable file IDs, and directory change information is always correct. A client cancellation during a blocked send now closes the connection at once on every platform.
+- Stricter to the letter of the RFCs: NFSv3 file IDs survive renames and match NFSv4, and MOUNT refuses AUTH_NONE (RFC 1813 5.2) unless an export opts in with `AllowAuthNoneMount`.
 - A complete NFSv4.1 server, with NFSv4.2 running on the same engine, and a single-port mode that serves NFSv3 and every NFSv4 minor version on 2049 the way kernel servers do.
 - Storage that is not a local disk. Every host call carries the caller's identity, and hosts can use opaque object IDs instead of paths, page large directories and keep files removed while open.
 - Several server instances, one server to the client. Opens, share reservations, byte-range locks and the grace period live in a pluggable `INfsStateStore`, so a lock taken through one node holds on every other.
@@ -13,7 +15,7 @@ OpenNFS is an NFS server and client written entirely in C#. It speaks NFSv3, NFS
 - RPCSEC_GSS (`krb5`, `krb5i`, `krb5p`) on every listener, verified with Linux kernel mounts against an MIT KDC, and RPC-with-TLS (RFC 9289) with optional mutual TLS.
 - Hardened and measured: per-version compliance suites, pynfs, Connectathon and nfstest in Docker, seeded fuzzing of every procedure argument, and enforced limits on records, connections and state.
 
-This release breaks code and deployments built on 0.2.x: filehandles issued by 0.2.x are stale after the upgrade, decoding is strict, and the transport and state limits are now enforced. The [CHANGELOG](CHANGELOG.md) lists every breaking change first.
+The 0.3 releases break code and deployments built on 0.2.x: filehandles issued by 0.2.x are stale after the upgrade, decoding is strict, and the transport and state limits are now enforced. The [CHANGELOG](CHANGELOG.md) lists every breaking change first.
 
 ## Who it is for
 
