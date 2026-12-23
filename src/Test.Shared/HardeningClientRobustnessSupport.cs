@@ -41,6 +41,11 @@ namespace Test.Shared
         internal static readonly TimeSpan CancelDelay = TimeSpan.FromMilliseconds(200);
 
         /// <summary>
+        /// Delay before cancelling a call whose large request must already be blocked in its write.
+        /// </summary>
+        internal static readonly TimeSpan BlockedWriteCancelDelay = TimeSpan.FromMilliseconds(1500);
+
+        /// <summary>
         /// Bound for a failure that must not wait for a timeout.
         /// </summary>
         internal static readonly TimeSpan FailFast = TimeSpan.FromSeconds(2);
@@ -199,10 +204,18 @@ namespace Test.Shared
         /// Runs <paramref name="action"/> with a token cancelled after <see cref="CancelDelay"/> and requires an
         /// <see cref="OperationCanceledException"/> within two seconds of the cancellation.
         /// </summary>
-        internal static async Task ExpectCancellationAsync(string scenario, Func<CancellationToken, Task> action)
+        internal static Task ExpectCancellationAsync(string scenario, Func<CancellationToken, Task> action)
         {
-            using CancellationTokenSource cancellation = new CancellationTokenSource(CancelDelay);
-            await ExpectFailureAsync<OperationCanceledException>(scenario, () => action(cancellation.Token), CancelDelay + FailFast).ConfigureAwait(false);
+            return ExpectCancellationAsync(scenario, CancelDelay, action);
+        }
+
+        /// <summary>
+        /// Requires <see cref="OperationCanceledException"/> from an action whose token is cancelled after <paramref name="cancelDelay"/>.
+        /// </summary>
+        internal static async Task ExpectCancellationAsync(string scenario, TimeSpan cancelDelay, Func<CancellationToken, Task> action)
+        {
+            using CancellationTokenSource cancellation = new CancellationTokenSource(cancelDelay);
+            await ExpectFailureAsync<OperationCanceledException>(scenario, () => action(cancellation.Token), cancelDelay + FailFast).ConfigureAwait(false);
         }
 
         /// <summary>

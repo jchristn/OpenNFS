@@ -564,7 +564,7 @@ namespace Test.Shared
                     if (connection.Index == 0)
                     {
                         // Do not read: the client's large write fills the socket buffers and blocks.
-                        await Task.Delay(TimeSpan.FromMilliseconds(1500), token).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromMilliseconds(6000), token).ConfigureAwait(false);
                         return;
                     }
 
@@ -574,8 +574,11 @@ namespace Test.Shared
                 try
                 {
                     byte[] payload = new byte[32 * 1024 * 1024];
+                    // Framing a 32 MiB record takes a while on a slow runner, so the cancel comes late enough that the
+                    // write has started and blocked; a cancel before the write begins leaves a clean connection open.
                     await ExpectCancellationAsync(
                         scenario,
+                        BlockedWriteCancelDelay,
                         token => client.ExecuteV3ProcedureAsync(
                             new OpenNfsV3ProcedureRequest(0, payload, OpenNfsRetryMode.UseClientPolicy),
                             OpenNfsOperationIdempotency.Idempotent,
