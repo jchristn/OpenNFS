@@ -66,6 +66,13 @@ namespace Test.Shared.Compliance
                     + Environment.NewLine + "stderr:" + Environment.NewLine + ConformanceText.Tail(run.Container.StandardError));
             }
 
+            string? resultsFile = Environment.GetEnvironmentVariable("OPENNFS_PYNFS_RESULTS_FILE");
+            if (!string.IsNullOrWhiteSpace(resultsFile))
+            {
+                // Keeps pynfs's own results (including why tests were skipped) for inspection.
+                await File.WriteAllTextAsync(resultsFile, run.ResultsJson, cancellationToken).ConfigureAwait(false);
+            }
+
             NfsV41PynfsComparison comparison = NfsV41PynfsComparison.Compare(run.ResultsJson, expected);
             string description = comparison.Describe(label);
             Console.WriteLine(description);
