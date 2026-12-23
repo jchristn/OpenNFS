@@ -53,6 +53,40 @@ namespace OpenNFS.Protocol.V40.Compound
             return _stateManager.IsGracePeriodActive();
         }
 
+        internal Nfs40StateManager StateManager => _stateManager;
+
+        internal int RetainedObjectCount
+        {
+            get
+            {
+                _retainedObjectsGate.Wait();
+                try
+                {
+                    return _retainedObjects.Count;
+                }
+                finally
+                {
+                    _retainedObjectsGate.Release();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reaps expired clients and releases what they held (host locks, retained objects, removed files) even when no
+        /// request arrives, so the state of a client that went away is freed one lease after it last renewed
+        /// (RFC 7530 Section 9.6.3). Runs from <see cref="Nfs40LeaseSweeper"/> and from tests.
+        /// </summary>
+        internal async Task SweepExpiredStateAsync(CancellationToken cancellationToken)
+        {
+            _stateManager.ExpireLeases();
+            await ReleaseExpiredLocksAsync(cancellationToken).ConfigureAwait(false);
+            await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
+            if (_server.Settings.RemovedFiles is not null)
+            {
+                await _server.Settings.RemovedFiles.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         internal void SimulateRecovery()
         {
             _stateManager.SimulateRecovery();
@@ -1961,6 +1995,9 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateLockUnlockResult(preparation.Status);
             }
 
+            // The state layer tracks the ranges each lock stateid holds, so it needs the range a LOCKU releases.
+            preparation.PendingOperation.Offset = arguments.offset.Value;
+            preparation.PendingOperation.Length = arguments.length.Value;
             NfsLockRequest request = CreateHostLockRequest(
                 NfsLockOperation.Unlock,
                 refreshedHandle.Target,
