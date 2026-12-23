@@ -33,7 +33,7 @@ namespace Test.Shared.Compliance
             COMPOUND4res locked = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockNew(nfs_lock_type4.WRITE_LT, 0UL, ToEnd, opened.StateId, opened.NextSeqid++, client.ClientId, "lifetime-locker", 0U)).ConfigureAwait(false);
             Nfs40Check.Ok(locked, "LOCK of the whole file");
             stateid4 lockState = locked.resarray![1].oplock!.resok4!.lock_stateid!;
-            COMPOUND4res unlocked = await client.SendAsync(cancellationToken, Nfs40Ops.PutRootFh(), Nfs40Ops.Lookup(".nfs-silly"), Nfs40Ops.Unlock(nfs_lock_type4.WRITE_LT, 0UL, ToEnd, lockState, 1U)).ConfigureAwait(false);
+            COMPOUND4res unlocked = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.Unlock(nfs_lock_type4.WRITE_LT, 0UL, ToEnd, lockState, 1U)).ConfigureAwait(false);
             Nfs40Check.Ok(unlocked, "LOCKU of the whole file");
             stateid4 afterUnlock = unlocked.resarray![1].oplocku!.lock_stateid!;
             COMPOUND4res relocked = await client.SendAsync(cancellationToken, Nfs40Ops.PutFh(opened.Handle), Nfs40Ops.LockExisting(nfs_lock_type4.WRITE_LT, 0UL, 1UL, afterUnlock, 2U)).ConfigureAwait(false);

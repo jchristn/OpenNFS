@@ -581,7 +581,7 @@ Conformance runs: `Compliance-NFSv3.Cthon04AgainstOpenNfs`, `Compliance-NFSv3.Ct
   - XDR cases: `Compliance-NFSv3.RenameArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_NOENT` (tested), `NFS3ERR_IO`, `NFS3ERR_ACCES`, `NFS3ERR_EXIST` (tested), `NFS3ERR_XDEV` (tested), `NFS3ERR_NOTDIR` (tested), `NFS3ERR_ISDIR` (tested), `NFS3ERR_INVAL` (tested), `NFS3ERR_NOSPC`, `NFS3ERR_ROFS` (tested), `NFS3ERR_MLINK`, `NFS3ERR_NAMETOOLONG` (tested), `NFS3ERR_NOTEMPTY` (tested), `NFS3ERR_DQUOT`, `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_NOTSUPP`, `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
 - `NFSv3:LINK`
-  - server cases: `Compliance-NFSv3.LinkCreatesHardLinkWithAttributesAndWcc`, `Compliance-NFSv3.LinkRaisesLinkCount` (skipped), `Compliance-NFSv3.LinkExistingNameIsExist`, `Compliance-NFSv3.LinkAcrossExportsIsXdev`, `Compliance-NFSv3.LinkIntoFileIsNotDir`, `Compliance-NFSv3.LinkLongNameIsNameTooLong`, `Compliance-NFSv3.LinkOnReadOnlyExportIsRofs`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
+  - server cases: `Compliance-NFSv3.LinkCreatesHardLinkWithAttributesAndWcc`, `Compliance-NFSv3.LinkRaisesLinkCount`, `Compliance-NFSv3.LinkExistingNameIsExist`, `Compliance-NFSv3.LinkAcrossExportsIsXdev`, `Compliance-NFSv3.LinkIntoFileIsNotDir`, `Compliance-NFSv3.LinkLongNameIsNameTooLong`, `Compliance-NFSv3.LinkOnReadOnlyExportIsRofs`, `Compliance-NFSv3.StaleHandleIsStaleForEveryProcedure`, `Compliance-NFSv3.MalformedHandleIsBadHandleForEveryProcedure`, `Compliance-NFSv3.TruncatedArgumentsAreGarbageArgsForEveryProcedure`, `Compliance-NFSv3.OversizeHandleIsGarbageArgsForEveryProcedure`
   - client cases: `Compliance-NFSv3.ClientRemoveRmdirRenameLink`, `Compliance-NFSv3.ClientAgainstLinuxKnfsd`
   - XDR cases: `Compliance-NFSv3.LinkArgumentsAndResultsRoundTrip`
   - errors: `NFS3ERR_IO`, `NFS3ERR_ACCES`, `NFS3ERR_EXIST` (tested), `NFS3ERR_XDEV` (tested), `NFS3ERR_NOTDIR` (tested), `NFS3ERR_INVAL`, `NFS3ERR_NOSPC`, `NFS3ERR_ROFS` (tested), `NFS3ERR_MLINK`, `NFS3ERR_NAMETOOLONG` (tested), `NFS3ERR_DQUOT`, `NFS3ERR_STALE` (tested), `NFS3ERR_BADHANDLE` (tested), `NFS3ERR_NOTSUPP`, `NFS3ERR_SERVERFAULT`, `GARBAGE_ARGS` (tested)
@@ -812,9 +812,9 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
 | `GETATTR` | 9 | operation | REQ | RFC 7530 16.7 | yes | yes | 4/1/1 | 2/13 | `NfsV40Suites.CompoundReadOnlyOperationsPositive`, `NfsV40Suites.CompoundReadOnlyOperationsNegative`, `ClientV40Suites.GroupedApisPositive` |
 | `GETFH` | 10 | operation | REQ | RFC 7530 16.8 | yes | yes | 3/1/1 | 1/7 | `NfsV40Suites.CompoundCurrentAndSavedFileHandleFlow` |
 | `LINK` | 11 | operation | REQ | RFC 7530 16.9 | yes | yes | 4/1/1 | 5/27 | `NfsV40Suites.CompoundNamespaceAndMutationOperationsPositive`, `ClientV40Suites.GroupedMutationApisPositive` |
-| `LOCK` | 12 | operation | REQ | RFC 7530 16.10 | yes | yes | 7/1/1 | 8/30 | `NfsV40Suites.CompoundLockOperationsPositive`, `NfsV40Suites.CompoundLockOperationsNegative`, `NfsV40Suites.LockConflictAndUnlock`, `NfsV40SeqidSuites.LockDeniedAdvancesSeqids`, `ClientV40Suites.GroupedLockApisPositive` |
+| `LOCK` | 12 | operation | REQ | RFC 7530 16.10 | yes | yes | 11/1/1 | 8/30 | `NfsV40Suites.CompoundLockOperationsPositive`, `NfsV40Suites.CompoundLockOperationsNegative`, `NfsV40Suites.LockConflictAndUnlock`, `NfsV40SeqidSuites.LockDeniedAdvancesSeqids`, `ClientV40Suites.GroupedLockApisPositive` |
 | `LOCKT` | 13 | operation | REQ | RFC 7530 16.11 | yes | yes | 3/1/1 | 6/19 | `NfsV40Suites.CompoundLockOperationsPositive`, `NfsV40Suites.LockConflictAndUnlock`, `ClientV40Suites.GroupedLockApisPositive` |
-| `LOCKU` | 14 | operation | REQ | RFC 7530 16.12 | yes | yes | 2/1/1 | 5/22 | `NfsV40Suites.CompoundLockOperationsPositive`, `NfsV40Suites.LockConflictAndUnlock`, `NfsV40SeqidSuites.UnlockErrorAdvancesLockOwnerSeqid`, `ClientV40Suites.GroupedLockApisPositive` |
+| `LOCKU` | 14 | operation | REQ | RFC 7530 16.12 | yes | yes | 5/1/1 | 5/22 | `NfsV40Suites.CompoundLockOperationsPositive`, `NfsV40Suites.LockConflictAndUnlock`, `NfsV40SeqidSuites.UnlockErrorAdvancesLockOwnerSeqid`, `ClientV40Suites.GroupedLockApisPositive` |
 | `LOOKUP` | 15 | operation | REQ | RFC 7530 16.13 | yes | yes | 4/1/1 | 9/19 | `NfsV40Suites.CompoundReadOnlyOperationsPositive`, `NfsV40Suites.CompoundReadOnlyOperationsNegative`, `ClientV40Suites.GroupedApisPositive` |
 | `LOOKUPP` | 16 | operation | REQ | RFC 7530 16.14 | yes | yes | 2/1/1 | 3/14 | `NfsV40Suites.CompoundCurrentAndSavedFileHandleFlow` |
 | `NVERIFY` | 17 | operation | REQ | RFC 7530 16.15 | yes | - | 1/0/1 | 3/15 | `NfsV40Suites.CompoundAdditionalCoreOperationsPositiveAndNegative` |
@@ -829,7 +829,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
 | `READDIR` | 26 | operation | REQ | RFC 7530 16.24 | yes | yes | 3/1/1 | 6/16 | `NfsV40Suites.CompoundReadOnlyOperationsPositive`, `NfsSeamSuites.ReadDirectoryV40ReservedCookies`, `NfsSeamSuites.ReadDirectoryV40TooSmall`, `ClientV40Suites.GroupedApisPositive` |
 | `READLINK` | 27 | operation | REQ | RFC 7530 16.25 | yes | yes | 1/1/1 | 2/13 | `NfsV40Suites.CompoundReadOnlyOperationsPositive`, `ClientV40Suites.GroupedApisPositive` |
 | `REMOVE` | 28 | operation | REQ | RFC 7530 16.26 | yes | yes | 6/1/1 | 6/21 | `NfsV40Suites.CompoundNamespaceAndMutationOperationsPositive`, `NfsV40Suites.CompoundNamespaceAndMutationOperationsNegative`, `ClientV40Suites.GroupedMutationApisPositive` |
-| `RENAME` | 29 | operation | REQ | RFC 7530 16.27 | yes | yes | 2/1/1 | 6/26 | `NfsV40Suites.CompoundNamespaceAndMutationOperationsPositive`, `NfsV40Suites.CompoundNamespaceAndMutationOperationsNegative`, `ClientV40Suites.GroupedMutationApisPositive` |
+| `RENAME` | 29 | operation | REQ | RFC 7530 16.27 | yes | yes | 3/1/1 | 6/26 | `NfsV40Suites.CompoundNamespaceAndMutationOperationsPositive`, `NfsV40Suites.CompoundNamespaceAndMutationOperationsNegative`, `ClientV40Suites.GroupedMutationApisPositive` |
 | `RENEW` | 30 | operation | REQ | RFC 7530 16.28 | yes | yes | 4/1/1 | 2/8 | `NfsV40Suites.LeaseExpiryRecovery`, `NfsV40Suites.LeaseExpiryRecoveryNegative`, `ClientV40Suites.GroupedLeaseExpiryRecoveryPositive` |
 | `RESTOREFH` | 31 | operation | REQ | RFC 7530 16.29 | yes | yes | 1/1/1 | 1/8 | `NfsV40Suites.CompoundCurrentAndSavedFileHandleFlow` |
 | `SAVEFH` | 32 | operation | REQ | RFC 7530 16.30 | yes | yes | 1/1/1 | 1/7 | `NfsV40Suites.CompoundCurrentAndSavedFileHandleFlow` |
@@ -839,7 +839,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
 | `SETCLIENTID_CONFIRM` | 36 | operation | REQ | RFC 7530 16.34 | yes | yes | 3/1/1 | 1/6 | `NfsV40Suites.CompoundStatefulOperationsPositive`, `ClientV40Suites.GroupedStatefulApisPositive` |
 | `VERIFY` | 37 | operation | REQ | RFC 7530 16.35 | yes | - | 1/0/1 | 3/16 | `NfsV40Suites.CompoundAdditionalCoreOperationsPositiveAndNegative` |
 | `WRITE` | 38 | operation | REQ | RFC 7530 16.36 | yes | yes | 5/1/1 | 6/28 | `NfsV40Suites.CompoundWriteAndCommitPositive`, `NfsV40Suites.CompoundWriteAndCommitNegative`, `ClientV40Suites.GroupedWriteApisPositive` |
-| `RELEASE_LOCKOWNER` | 39 | operation | REQ | RFC 7530 16.37 | yes | - | 1/0/1 | 2/7 | `NfsV40Suites.CompoundAdditionalCoreOperationsPositiveAndNegative` |
+| `RELEASE_LOCKOWNER` | 39 | operation | REQ | RFC 7530 16.37 | yes | - | 3/0/1 | 2/7 | `NfsV40Suites.CompoundAdditionalCoreOperationsPositiveAndNegative` |
 | `ILLEGAL` | 10044 | operation | REQ | RFC 7530 16.38 | yes | - | 2/0/1 | 1/2 | `NfsV40Suites.CompoundErrorShortCircuit` |
 | `CB_NULL` | 0 | callback procedure | OPT | RFC 7530 17.1 | MISSING | - | 2/0/1 | 0/0 | - |
 | `CB_COMPOUND` | 1 | callback procedure | OPT | RFC 7530 17.2 | MISSING | - | 2/0/1 | 0/2 | - |
@@ -903,7 +903,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
   - XDR cases: `Compliance-NFSv4-0.Xdr.LINK`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_BADCHAR`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BADNAME`, `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_DQUOT`, `NFS4ERR_EXIST` (tested), `NFS4ERR_FHEXPIRED`, `NFS4ERR_FILE_OPEN`, `NFS4ERR_INVAL`, `NFS4ERR_IO`, `NFS4ERR_ISDIR` (tested), `NFS4ERR_MLINK`, `NFS4ERR_MOVED`, `NFS4ERR_NAMETOOLONG`, `NFS4ERR_NOENT`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOSPC`, `NFS4ERR_NOTDIR` (tested), `NFS4ERR_NOTSUPP`, `NFS4ERR_RESOURCE`, `NFS4ERR_ROFS` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_WRONGSEC`, `NFS4ERR_XDEV`
 - `NFSv4.0:LOCK`
-  - server cases: `Compliance-NFSv4-0.LockPositive`, `Compliance-NFSv4-0.LockDenied`, `Compliance-NFSv4-0.LockOpenModeAndOldStateId`, `Compliance-NFSv4-0.LockErrors`, `Compliance-NFSv4-0.ReadLockNeedsReadOpen`, `Compliance-NFSv4-0.OwnerLocksMerge`, `Compliance-NFSv4-0.GracePeriod`
+  - server cases: `Compliance-NFSv4-0.LockPositive`, `Compliance-NFSv4-0.LockDenied`, `Compliance-NFSv4-0.LockOpenModeAndOldStateId`, `Compliance-NFSv4-0.LockErrors`, `Compliance-NFSv4-0.ReadLockNeedsReadOpen`, `Compliance-NFSv4-0.OwnerLocksMerge`, `Compliance-NFSv4-0.LockStateIdSurvivesFullUnlock`, `Compliance-NFSv4-0.UnlockedRangeIsFreeForOthers`, `Compliance-NFSv4-0.LocksFollowRenamedFile`, `Compliance-NFSv4-0.ReleasedLockOwnerStartsAgain`, `Compliance-NFSv4-0.GracePeriod`
   - client cases: `Compliance-NFSv4-0.ClientLocks`
   - XDR cases: `Compliance-NFSv4-0.Xdr.LOCK`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_ADMIN_REVOKED`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BAD_RANGE`, `NFS4ERR_BAD_SEQID` (tested), `NFS4ERR_BAD_STATEID` (tested), `NFS4ERR_BADXDR`, `NFS4ERR_DEADLOCK`, `NFS4ERR_DELAY`, `NFS4ERR_DENIED` (tested), `NFS4ERR_EXPIRED`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE` (tested), `NFS4ERR_INVAL` (tested), `NFS4ERR_ISDIR` (tested), `NFS4ERR_LEASE_MOVED`, `NFS4ERR_LOCK_NOTSUPP`, `NFS4ERR_LOCK_RANGE`, `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NO_GRACE`, `NFS4ERR_OLD_STATEID`, `NFS4ERR_OPENMODE` (tested), `NFS4ERR_RECLAIM_BAD`, `NFS4ERR_RECLAIM_CONFLICT`, `NFS4ERR_RESOURCE`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_STALE_CLIENTID`, `NFS4ERR_STALE_STATEID`
@@ -914,7 +914,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
   - XDR cases: `Compliance-NFSv4-0.Xdr.LOCKT`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BAD_RANGE`, `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_DENIED` (tested), `NFS4ERR_EXPIRED`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE` (tested), `NFS4ERR_INVAL` (tested), `NFS4ERR_ISDIR` (tested), `NFS4ERR_LEASE_MOVED`, `NFS4ERR_LOCK_RANGE`, `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_RESOURCE`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_STALE_CLIENTID` (tested)
 - `NFSv4.0:LOCKU`
-  - server cases: `Compliance-NFSv4-0.LockOpenModeAndOldStateId`, `Compliance-NFSv4-0.UnlockPositiveAndErrors`
+  - server cases: `Compliance-NFSv4-0.LockOpenModeAndOldStateId`, `Compliance-NFSv4-0.UnlockPositiveAndErrors`, `Compliance-NFSv4-0.LockStateIdSurvivesFullUnlock`, `Compliance-NFSv4-0.UnlockedRangeIsFreeForOthers`, `Compliance-NFSv4-0.LocksFollowRenamedFile`
   - client cases: `Compliance-NFSv4-0.ClientLocks`
   - XDR cases: `Compliance-NFSv4-0.Xdr.LOCKU`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_ADMIN_REVOKED`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BAD_RANGE`, `NFS4ERR_BAD_SEQID` (tested), `NFS4ERR_BAD_STATEID` (tested), `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_EXPIRED`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL` (tested), `NFS4ERR_ISDIR`, `NFS4ERR_LEASE_MOVED`, `NFS4ERR_LOCK_RANGE`, `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_OLD_STATEID` (tested), `NFS4ERR_RESOURCE`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_STALE_STATEID`
@@ -988,7 +988,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
   - XDR cases: `Compliance-NFSv4-0.Xdr.REMOVE`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_BADCHAR`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BADNAME`, `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_FILE_OPEN`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL` (tested), `NFS4ERR_IO`, `NFS4ERR_MOVED`, `NFS4ERR_NAMETOOLONG`, `NFS4ERR_NOENT` (tested), `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOTDIR` (tested), `NFS4ERR_NOTEMPTY` (tested), `NFS4ERR_RESOURCE`, `NFS4ERR_ROFS` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`
 - `NFSv4.0:RENAME`
-  - server cases: `Compliance-NFSv4-0.RenamePositive`, `Compliance-NFSv4-0.RenameErrors`
+  - server cases: `Compliance-NFSv4-0.RenamePositive`, `Compliance-NFSv4-0.RenameErrors`, `Compliance-NFSv4-0.LocksFollowRenamedFile`
   - client cases: `Compliance-NFSv4-0.ClientNamespace`
   - XDR cases: `Compliance-NFSv4-0.Xdr.RENAME`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_BADCHAR`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BADNAME`, `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_DQUOT`, `NFS4ERR_EXIST` (tested), `NFS4ERR_FHEXPIRED`, `NFS4ERR_FILE_OPEN`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL` (tested), `NFS4ERR_IO`, `NFS4ERR_MOVED`, `NFS4ERR_NAMETOOLONG`, `NFS4ERR_NOENT` (tested), `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOSPC`, `NFS4ERR_NOTDIR` (tested), `NFS4ERR_NOTEMPTY`, `NFS4ERR_RESOURCE`, `NFS4ERR_ROFS` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_WRONGSEC`, `NFS4ERR_XDEV`
@@ -1038,7 +1038,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
   - XDR cases: `Compliance-NFSv4-0.Xdr.WRITE`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_ADMIN_REVOKED`, `NFS4ERR_BADHANDLE`, `NFS4ERR_BAD_STATEID` (tested), `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_DQUOT`, `NFS4ERR_EXPIRED`, `NFS4ERR_FBIG`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL`, `NFS4ERR_IO`, `NFS4ERR_ISDIR` (tested), `NFS4ERR_LEASE_MOVED`, `NFS4ERR_LOCKED` (tested), `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOSPC`, `NFS4ERR_NXIO`, `NFS4ERR_OLD_STATEID`, `NFS4ERR_OPENMODE` (tested), `NFS4ERR_RESOURCE`, `NFS4ERR_ROFS` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_STALE_STATEID`, `NFS4ERR_SYMLINK`
 - `NFSv4.0:RELEASE_LOCKOWNER`
-  - server cases: `Compliance-NFSv4-0.ReleaseLockOwner`
+  - server cases: `Compliance-NFSv4-0.ReleaseLockOwner`, `Compliance-NFSv4-0.UnlockedRangeIsFreeForOthers`, `Compliance-NFSv4-0.ReleasedLockOwnerStartsAgain`
   - XDR cases: `Compliance-NFSv4-0.Xdr.RELEASE_LOCKOWNER`
   - errors: `NFS4ERR_BADXDR`, `NFS4ERR_EXPIRED`, `NFS4ERR_LEASE_MOVED`, `NFS4ERR_LOCKS_HELD` (tested), `NFS4ERR_RESOURCE`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE_CLIENTID` (tested)
 - `NFSv4.0:ILLEGAL`
