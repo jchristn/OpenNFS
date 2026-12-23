@@ -12,8 +12,7 @@ pynfs `nfs4.1/testserver.py` at commit `cd4701827a8261fedbfb4c6e39029fb9671321a6
 
 | Server | Selected | Passed | Failed | Warned | Skipped | Not selected |
 | --- | --- | --- | --- | --- | --- | --- |
-| `OpenNfsServerApplication`, NFSv4.1 listener only, `LocalNfsFileSystem` on Linux (Touchstone `NfsV41ServerSuites.PynfsNfs41SuiteAgainstOpenNfs`, lease 90 s) | 184 | 150 (the results JSON counts the `RNM10` warning as a pass) | 34, all expected | - | 0 | 82 |
-| `Sample.OpenNfsServer` on macOS, `LocalNfsFileSystem` (lease 20 s) | 184 | 149 | 34, all expected | 1 | 0 | 82 |
+| `OpenNfsServerApplication`, NFSv4.1 listener only, `LocalNfsFileSystem` on macOS (Touchstone `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`) | 184 | 162 (the results JSON counts the `RNM10` warning as a pass) | 22, all expected | - | 0 | 82 |
 | Reference: Linux kernel NFS server (knfsd) in the Docker VM (harness self-check `PynfsNfs41SuiteAgainstKnfsdHarnessSelfCheck`) | 184 | 182 | 2 (`DELEG24`, `DELEG25`, see `nfs41-knfsd-expected-failures.txt`) | - | 0 | 82 |
 
 Every failure is listed, with its reason, in `scripts/interop/pynfs/nfs41-expected-failures.txt`:
@@ -22,8 +21,7 @@ Every failure is listed, with its reason, in `scripts/interop/pynfs/nfs41-expect
 | --- | --- | --- |
 | `DELEG1`, `DELEG2`, `DELEG3`, `DELEG5`, `DELEG6`, `DELEG7`, `DELEG8`, `DELEG23`, `DELEG26` | 9 | No delegations are granted (RFC 8881 10.4 lets a server decline every delegation). |
 | `DELEG24`, `DELEG25` | 2 | They read `FATTR4_OPEN_ARGUMENTS`, an NFSv4.2 attribute (RFC 8881 does not define it). |
-| `RNM1b`/`c`/`f`/`s`, `RNM2b`/`c`/`f`/`s`, `RNM3b`/`c`/`f`/`s`, `LKPP1b`/`c`/`f`/`s`, `PUTFH1b`/`c`/`f`/`s`, `SEQ9b` | 21 | The tests need block and character devices, FIFOs and sockets. `CREATE` of those types is `NFS4ERR_BADTYPE` (18.4.3) because the host interface cannot create them. |
-| `PUTFH2` | 1 | The test sends a 3-byte handle and wants `NFS4ERR_BADHANDLE` (15.1.2.1, a handle that fails internal consistency checks). Handles are opaque to the server and decoded by the pluggable `IFileHandleProvider`, which can only report a handle it does not recognize as not found, so the server answers `NFS4ERR_STALE` (15.1.2.7). An empty handle is `NFS4ERR_BADHANDLE`. |
+| `RNM1b`/`c`, `RNM2b`/`c`, `RNM3b`/`c`, `LKPP1b`/`c`, `PUTFH1b`/`c` | 10 | The tests need block and character devices, which an unprivileged host cannot create, so `CREATE` of those types is `NFS4ERR_BADTYPE` (18.4.3). Named pipes and sockets are created through `INfsSpecialFiles`. |
 | `CSESS29` | 1 | After an `NFS4ERR_TOOSMALL` `CREATE_SESSION` the test reuses the same `csa_sequence`. RFC 8881 18.36.4 checks the sequence (phase 2) before the channel attributes (phase 4), so the failed request consumed it. |
 
 `RNM10` warns: `RENAME` from a nonexistent `.` gets `NFS4ERR_NOENT` where pynfs prefers `NFS4ERR_BADNAME`. pynfs accepts both, and RFC 8881 assigns no special meaning to `.` and `..`, so there is no such entry.
@@ -62,9 +60,9 @@ cthon04 at `86a4501a6e1e415844dc632894a85a5253cc1505` (`scripts/interop/connecta
 
 | Version | Case | Ran | Passed | Failed (all expected) | List |
 | --- | --- | --- | --- | --- | --- |
-| vers=3 | `Compliance-NFSv3.Cthon04AgainstOpenNfs` | 30 | 23 | 7 | `cthon04-nfsv3-expected-failures.txt` |
-| vers=4.0 | `Compliance-NFSv4-0.Cthon04AgainstOpenNfs` | 30 | 21 | 9 | `cthon04-nfsv40-expected-failures.txt` |
-| vers=4.1 | `Compliance-NFSv4-1.Cthon04AgainstOpenNfs` | 30 | 25 | 5 | `cthon04-nfsv41-expected-failures.txt` |
+| vers=3 | `Compliance-NFSv3.Cthon04AgainstOpenNfs` | 30 | 28 | 2 | `cthon04-nfsv3-expected-failures.txt` |
+| vers=4.0 | `Compliance-NFSv4-0.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv40-expected-failures.txt` |
+| vers=4.1 | `Compliance-NFSv4-1.Cthon04AgainstOpenNfs` | 30 | 29 | 1 | `cthon04-nfsv41-expected-failures.txt` |
 | vers=4.2 | `Compliance-NFSv4-2.Cthon04AgainstOpenNfs` | 1 (MOUNT) | 0 | 1 | `cthon04-nfsv42-expected-failures.txt` |
 | knfsd vers=3 (self-check) | `Compliance-NFSv3.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv3-expected-failures.txt` |
 | knfsd vers=4.1 (self-check) | `Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck` | 30 | 30 | 0 | `cthon04-knfsd-nfsv41-expected-failures.txt` |
@@ -72,14 +70,12 @@ cthon04 at `86a4501a6e1e415844dc632894a85a5253cc1505` (`scripts/interop/connecta
 | Failures | Versions | Reason |
 | --- | --- | --- |
 | `basic/test6` | 3 | READDIR returns no `.` and `..` entries (allowed by RFC 1813 3.2). |
-| `basic/test7` | 3, 4.0 | Link count stays 1 after LINK (fixed nlink in v3 attributes, fixed numlinks in v4.0; RFC 1813 3.3.15, RFC 7530 5.8.2.21). |
-| `special/op_unlk`, `special/op_ren` | 3, 4.0, 4.1 | Path-mapped filehandles go stale when the client silly-renames an open file (RFC 7530 4.2.2, RFC 8881 4.2.2). |
-| `special/op_chmod` | 3, 4.0, 4.1 | The unprivileged server process keeps owner access after chmod 0. |
-| `general/copy`, `special/copy`, `special/excltest` | 4.0 | EXCLUSIVE4 OPEN is `NFS4ERR_NOTSUPP` (allowed by RFC 7530 16.16.6). |
-| `lock/tlocklfs`, `lock/tlock64` | 3 (`nolock`), 4.0, 4.1 | v3: no NLM. v4.0: LOCK is `NFS4ERR_NOTSUPP` without `INfsLocking`, which RFC 7530 13.2 does not allow. v4.1: lock state keyed by path is lost on silly rename (RFC 8881 9). |
+| `special/op_chmod` | 3, 4.0, 4.1 | The unprivileged server process cannot write a mode 000 file the client still has open (RFC 1813 4.4 leaves owner override to the server). |
 | MOUNT | 4.2 | The v4.2 listener answers the RFC 8881 REQUIRED operations the client needs with `NFS4ERR_NOTSUPP`. |
 
 ### NetApp nfstest
+
+The numbers below are from the first conformance run. The last rerun could not complete: every nfstest container, the knfsd self-check included, hung in the Docker VM (wedged NFS mounts left by an earlier kernel-client stress run), so the nfstest lists have not been rechecked against the NFSv4.0 lock, EXCLUSIVE4 and `createattrs` fixes and may now list tests that pass.
 
 nfstest at `94089545caa18bbe4be1b055125d0721fe8dee80` (`scripts/interop/nfstest/Dockerfile`), run as uid 1000 by
 `run-nfstest.sh`, counted per test (a test fails when any assertion fails).
@@ -105,7 +101,7 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 
 | Suite | Case | Result |
 | --- | --- | --- |
-| `nfs4.0/testserver.py --minorversion=0 all` | `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs` | NFS40_RESULT |
+| `nfs4.0/testserver.py --minorversion=0 all` | `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs` | 689 tests: 496 passed, 8 failed (all listed with their RFC 7530 citation), 185 not run. Not run: 86 tests outside the `all` flag (delegation, fs_locations, reboot, spoof and others), `COMP6` (excluded), about 72 that depend on `LOOKBLK` or `LOOKCHAR` (no devices on an unprivileged host), the `GSS` tests (no Kerberos), the `ACL` tests that need `ACL0` (no ACL host), and the two `ganesha`-flagged tests. |
 | `nfs4.1/testserver.py --minorversion=1 all` | `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs` | Same run and list as the NFSv4.1 section above (`nfs41-expected-failures.txt`). |
 | `nfs4.1/testserver.py --minorversion=2 all sparse copy xattr` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` | Skipped: `--maketree` fails, CREATE is `NFS4ERR_NOTSUPP` on the v4.2 listener (`nfs42-expected-failures.txt`). The pinned pynfs has the v4.2 tests `ALLOC1` to `ALLOC3`, `COPY5` and the `XATT` tests. |
 
