@@ -19,6 +19,7 @@ The repository [README](../README.md) is the place to start: what OpenNFS is, ho
 - [hardening-decode.md](hardening-decode.md): replies to procedure arguments that do not decode or name nothing, and the argument fuzz cases.
 - [hardening-gss.md](hardening-gss.md): RPCSEC_GSS on every listener, the Kerberos mechanism, what is advertised, and how each request is answered.
 - [rpc-with-tls.md](rpc-with-tls.md): RPC-with-TLS (RFC 9289) on the server and client, certificates, mutual TLS, and the Linux kernel client with tlshd.
+- [delegations.md](delegations.md): read and write delegations over NFSv4.0, NFSv4.1 and NFSv4.2: the settings and their ranges, when a delegation is granted and recalled, callbacks, revocation, reclaim, recall from outside NFS, and several instances.
 - [known-limitations.md](known-limitations.md): what OpenNFS does not do and what has not been verified. Read it before you deploy.
 
 ## Compliance and conformance

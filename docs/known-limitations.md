@@ -11,7 +11,13 @@ OpenNFS 0.3.1 is alpha. This page lists what it does not do, and what has not be
 ## Protocol
 
 - pNFS and RDMA are not implemented. pNFS is a permanent non-goal; layout operations return `NFS4ERR_NOTSUPP` and `EXCHANGE_ID` claims no pNFS role.
-- No delegations are granted on NFSv4.1 and NFSv4.2: `OPEN` returns `OPEN_DELEGATE_NONE` (or `OPEN_DELEGATE_NONE_EXT` with the reason), which RFC 8881 10.4 allows. NFSv4.0 grants delegations only when the host implements `INfsDelegations`.
+- Delegations are off by default; a host turns them on with `UseDelegationSettings(new NfsDelegationSettings { Enabled = true })` (see [delegations.md](delegations.md)). Then:
+  - Only file delegations are granted. Directory delegations (`GET_DIR_DELEGATION`) and `CB_NOTIFY` are not offered (RFC 8881 18.39 makes them OPTIONAL).
+  - `CLAIM_DELEGATE_PREV`, `CLAIM_DELEG_PREV_FH` and `DELEGPURGE` are `NFS4ERR_NOTSUPP`, which RFC 7530 16.5.4 and RFC 8881 18.5.3 allow: a client that restarts loses its delegations.
+  - Callbacks use AUTH_NONE or AUTH_SYS. A client whose callback needs RPCSEC_GSS (an NFSv4.0 `SETCLIENTID` over RPCSEC_GSS, or an NFSv4.1 session whose callback security lists only RPCSEC_GSS) is granted no delegations.
+  - A write delegation held through another listener of the same server (NFSv4.0 against NFSv4.1 or the separate NFSv4.2 listener) is recalled, not queried with `CB_GETATTR`, when a client of the other listener asks for its size or change.
+  - Remote recall requests from other instances are read every `RemoteRecallPollInterval` (default 1 s), so a conflicting operation on another instance waits at least that long.
+  - The Linux kernel NFSv4.0 client in Docker Desktop cannot be reached by the server's callback connection, so the kernel-client delegation case uses NFSv4.1, whose callbacks travel on the client's own connection.
 - NFSv4.1 `EXCHANGE_ID` with `SP4_MACH_CRED` state protection gets `NFS4ERR_INVAL`, and only `SP4_NONE` is granted (`SET_SSV` is `NFS4ERR_INVAL`, RFC 8881 18.35.3, 18.47.3). The Linux client falls back to `SP4_NONE`.
 - The NFSv4.2 listener answers `SECINFO` and `SECINFO_NO_NAME` with `NFS4ERR_NOTSUPP`, so NFSv4.2 clients learn the security flavors from NFSv4.1 or by trying them. `WRITE_SAME`, `COPY_NOTIFY`, inter-server `COPY`, the offload operations and extended attributes (RFC 8276) are not implemented.
 - NFSv3 `READDIR` and `READDIRPLUS` do not return `.` and `..`. RFC 1813 3.2 permits this: clients that need `.` "should implement it for themselves and not depend upon the server". Connectathon `basic/test6`, which expects both, is the one listed NFSv3 failure.

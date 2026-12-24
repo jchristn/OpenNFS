@@ -106,6 +106,29 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 The NFSv4.0 listener advertises a fixed 300 second lease, and the lease tests sleep up to twice that, so the nfs4.0 run
 takes about an hour (case timeout 120 minutes).
 
+### pynfs with delegations enabled
+
+Run on 2026-12-23 against servers built with `NfsDelegationSettings { Enabled = true }`. Each list must match exactly.
+
+| Suite | Case | Result |
+| --- | --- | --- |
+| `nfs4.0/testserver.py --minorversion=0 delegations writedelegations` | `Compliance-NFSv4-0.PynfsNfs40DelegationsAgainstOpenNfs` | 32 tests run, 32 passed, 0 failed (`nfs40-deleg-expected-failures.txt` is empty). `DELEG5` can pass with a pynfs warning ("Could not get any read delegations") when its 100 new clients' callback probes do not answer within the 1 second the server waits at `SETCLIENTID_CONFIRM`; the server may decline any delegation (RFC 7530 10.2). |
+| `nfs4.1/testserver.py --minorversion=1 deleg callback` | `Compliance-NFSv4-1.PynfsNfs41DelegationsAgainstOpenNfs` | 14 tests run, 11 passed, 3 failed, all listed in `nfs41-deleg-expected-failures.txt`: `DELEG24` and `DELEG25` need `FATTR4_OPEN_ARGUMENTS` (RFC 9754), and `CALLBACK1` closes a file with a lock held (`NFS4ERR_LOCKS_HELD`, RFC 8881 9.8) and expects `CB_NOTIFY_LOCK`, which is OPTIONAL. |
+| `nfs4.1/testserver.py --minorversion=2 deleg callback` | `Compliance-NFSv4-2.PynfsMinorVersion2DelegationsAgainstOpenNfs` | Same 14 tests and result as minor version 1 (`nfs42-deleg-expected-failures.txt`). |
+
+The NFSv4.0 run uses a 45 second lease (pynfs waits one lease for each revocation test) and publishes host ports 23150
+to 23165 for the pynfs callback servers, because Docker Desktop does not route the server's callback connections to the
+container's own address. pynfs `DELEG16` to `DELEG20` change a file on the server outside NFS through
+`--serverhelper`; the helper calls `OpenNfsServer.RecallDelegationsAsync` until the file is clear and then changes it,
+on host port 23166.
+
+### Linux kernel client with delegations
+
+`DelegationSuites.LinuxKernelClientsReadDelegationRecalledByWrite` (Docker, privileged): two Linux kernel clients mount
+the NFSv4.1 listener with `vers=4.1`. The first reads a file and holds a read delegation; the second writes it, which
+recalls the delegation (`CB_RECALL`, then `DELEGRETURN`); the server's file holds the new data and the first client then
+reads the new data. Passed on 2026-12-23.
+
 To rerun (any case id from the tables; knfsd self-checks serialize on `OPENNFS_KNFSD_LOCK_DIRECTORY`):
 
 ```

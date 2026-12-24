@@ -33,9 +33,9 @@ reports Skipped with its reason in the test run and is not marked here, so this 
 | NFS version 3 (RFC 1813) | `Compliance-NFSv3` | 22 | 22 | 0 | 0 | 22 | 21 | 21 | 22 | 3 |
 | NLM version 4 (RFC 1813 Appendix II) | `Compliance-NLMv4` | 20 | 14 | 0 | 6 | 20 | 5 | 5 | 20 | 0 |
 | NSM version 1 (X/Open XNFS) | `Compliance-NSMv1` | 7 | 7 | 0 | 0 | 7 | 0 | 0 | 7 | 0 |
-| NFS version 4.0 (RFC 7530, RFC 7531) | `Compliance-NFSv4-0` | 45 | 42 | 2 | 0 | 44 | 32 | 32 | 45 | 3 |
-| NFS version 4.1 (RFC 8881, RFC 5662) | `Compliance-NFSv4-1` | 74 | 52 | 13 | 0 | 65 | 24 | 24 | 74 | 7 |
-| NFS version 4.2 (RFC 7862, RFC 7863) | `Compliance-NFSv4-2` | 88 | 59 | 19 | 0 | 78 | 16 | 16 | 88 | 2 |
+| NFS version 4.0 (RFC 7530, RFC 7531) | `Compliance-NFSv4-0` | 45 | 42 | 2 | 0 | 44 | 32 | 32 | 45 | 4 |
+| NFS version 4.1 (RFC 8881, RFC 5662) | `Compliance-NFSv4-1` | 74 | 52 | 13 | 0 | 65 | 24 | 24 | 74 | 8 |
+| NFS version 4.2 (RFC 7862, RFC 7863) | `Compliance-NFSv4-2` | 88 | 59 | 19 | 0 | 78 | 16 | 16 | 88 | 3 |
 
 ## ONC RPC version 2 (RFC 5531)
 
@@ -799,7 +799,7 @@ Suite `Compliance-NSMv1`.
 ## NFS version 4.0 (RFC 7530, RFC 7531)
 
 Suite `Compliance-NFSv4-0`.
-Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-NFSv4-0.Cthon04AgainstOpenNfs`, `Compliance-NFSv4-0.NfstestPosixAgainstOpenNfs`.
+Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-NFSv4-0.Cthon04AgainstOpenNfs`, `Compliance-NFSv4-0.NfstestPosixAgainstOpenNfs`, `Compliance-NFSv4-0.PynfsNfs40DelegationsAgainstOpenNfs`.
 
 | Entry | No. | Kind | Level | Spec | Server | Client | Cases (S/C/X) | Errors tested | Existing wire cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1077,7 +1077,7 @@ Conformance runs: `Compliance-NFSv4-0.PynfsNfs40AllAgainstOpenNfs`, `Compliance-
 ## NFS version 4.1 (RFC 8881, RFC 5662)
 
 Suite `Compliance-NFSv4-1`.
-Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-NFSv4-1.Cthon04AgainstOpenNfs`, `Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck`, `Compliance-NFSv4-1.NfstestPosixAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestLockAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestDelegationAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestPosixAgainstKnfsdHarnessSelfCheck`.
+Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-NFSv4-1.Cthon04AgainstOpenNfs`, `Compliance-NFSv4-1.Cthon04AgainstKnfsdHarnessSelfCheck`, `Compliance-NFSv4-1.NfstestPosixAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestLockAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestDelegationAgainstOpenNfs`, `Compliance-NFSv4-1.NfstestPosixAgainstKnfsdHarnessSelfCheck`, `Compliance-NFSv4-1.PynfsNfs41DelegationsAgainstOpenNfs`.
 
 | Entry | No. | Kind | Level | Spec | Server | Client | Cases (S/C/X) | Errors tested | Existing wire cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1088,7 +1088,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
 | `COMMIT` | 5 | operation | REQ | RFC 8881 18.3 | yes | - | 5/0/1 | 5/19 | - |
 | `CREATE` | 6 | operation | REQ | RFC 8881 18.4 | yes | - | 7/0/1 | 10/31 | `NfsV41ServerSuites.Nfs41FileCreate` |
 | `DELEGPURGE` | 7 | operation | OPT | RFC 8881 18.5 | declined (NFS4ERR_NOTSUPP) | - | 4/0/1 | 4/12 | `NfsV41ServerSuites.Nfs41ServerOptionalOperationsNotSupported` |
-| `DELEGRETURN` | 8 | operation | OPT | RFC 8881 18.6 | yes | - | 8/0/1 | 6/22 | `NfsV41ServerSuites.Nfs41StateDelegReturnIsBadStateId` |
+| `DELEGRETURN` | 8 | operation | OPT | RFC 8881 18.6 | yes | - | 9/0/1 | 6/22 | `NfsV41ServerSuites.Nfs41StateDelegReturnIsBadStateId` |
 | `GETATTR` | 9 | operation | REQ | RFC 8881 18.7 | yes | yes | 6/2/1 | 4/19 | `NfsV41ServerSuites.Nfs41FileGetAttrBitmap` |
 | `GETFH` | 10 | operation | REQ | RFC 8881 18.8 | yes | - | 3/0/1 | 2/5 | `NfsV41ServerSuites.Nfs41FileNoFileHandle` |
 | `LINK` | 11 | operation | OPT | RFC 8881 18.9 | yes | - | 6/0/1 | 9/34 | `NfsV41ServerSuites.Nfs41FileLink` |
@@ -1098,7 +1098,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
 | `LOOKUP` | 15 | operation | REQ | RFC 8881 18.13 | yes | yes | 5/2/1 | 9/24 | `NfsV41ServerSuites.Nfs41FileLookupErrors` |
 | `LOOKUPP` | 16 | operation | REQ | RFC 8881 18.14 | yes | - | 5/0/1 | 5/19 | `NfsV41ServerSuites.Nfs41FileLookupParent` |
 | `NVERIFY` | 17 | operation | REQ | RFC 8881 18.15 | yes | - | 5/0/1 | 6/23 | - |
-| `OPEN` | 18 | operation | REQ | RFC 8881 18.16 | yes | yes | 20/2/1 | 18/47 | `NfsV41ServerSuites.Nfs41StateOpenWriteReadClose`, `NfsV41ServerSuites.Nfs41StateOpenGuardedExisting`, `NfsV41ServerSuites.Nfs41StateOpenExclusive41Verifier`, `NfsV41ServerSuites.Nfs41StateOpenNoCreateMissing`, `NfsV41ServerSuites.Nfs41StateOpenWrongType`, `NfsV41ServerSuites.Nfs41StateOpenShareConflict`, `NfsV41ServerSuites.Nfs41StateOpenNoDelegation`, `NfsV41ServerSuites.Nfs41FileReadOnlyExport` |
+| `OPEN` | 18 | operation | REQ | RFC 8881 18.16 | yes | yes | 22/2/1 | 18/47 | `NfsV41ServerSuites.Nfs41StateOpenWriteReadClose`, `NfsV41ServerSuites.Nfs41StateOpenGuardedExisting`, `NfsV41ServerSuites.Nfs41StateOpenExclusive41Verifier`, `NfsV41ServerSuites.Nfs41StateOpenNoCreateMissing`, `NfsV41ServerSuites.Nfs41StateOpenWrongType`, `NfsV41ServerSuites.Nfs41StateOpenShareConflict`, `NfsV41ServerSuites.Nfs41StateOpenNoDelegation`, `NfsV41ServerSuites.Nfs41FileReadOnlyExport` |
 | `OPENATTR` | 19 | operation | OPT | RFC 8881 18.17 | declined (NFS4ERR_NOTSUPP) | - | 4/0/1 | 4/23 | `NfsV41ServerSuites.Nfs41ServerOptionalOperationsNotSupported` |
 | `OPEN_CONFIRM` | 20 | operation | MNI | RFC 8881 17 | declined (NFS4ERR_NOTSUPP) | - | 2/0/1 | 1/1 | `NfsV41ServerSuites.Nfs41ServerMinorVersionZeroOperationsNotSupported` |
 | `OPEN_DOWNGRADE` | 21 | operation | REQ | RFC 8881 18.18 | yes | - | 5/0/1 | 7/21 | `NfsV41ServerSuites.Nfs41StateOpenDowngrade` |
@@ -1143,7 +1143,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
 | `CB_NULL` | 0 | callback procedure | REQ | RFC 8881 20 | yes | yes | 1/1/1 | 0/0 | - |
 | `CB_COMPOUND` | 1 | callback procedure | REQ | RFC 8881 20 | yes | yes | 1/1/1 | 2/2 | - |
 | `CB_GETATTR` | 3 | callback operation | OPT | RFC 8881 20.1 | yes | yes | 1/1/1 | 0/11 | - |
-| `CB_RECALL` | 4 | callback operation | OPT | RFC 8881 20.2 | yes | yes | 5/1/1 | 0/11 | - |
+| `CB_RECALL` | 4 | callback operation | OPT | RFC 8881 20.2 | yes | yes | 6/1/1 | 0/11 | - |
 | `CB_LAYOUTRECALL` | 5 | callback operation | OPT | RFC 8881 20.3 | - | declined (NFS4ERR_NOTSUPP) | 0/1/1 | 1/16 | - |
 | `CB_NOTIFY` | 6 | callback operation | OPT | RFC 8881 20.4 | - | declined (NFS4ERR_NOTSUPP) | 0/1/1 | 1/13 | - |
 | `CB_PUSH_DELEG` | 7 | callback operation | OPT | RFC 8881 20.5 | - | declined (NFS4ERR_NOTSUPP) | 0/1/1 | 1/14 | - |
@@ -1191,7 +1191,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
   - errors: `NFS4ERR_BADXDR` (tested), `NFS4ERR_DEADSESSION`, `NFS4ERR_DELAY`, `NFS4ERR_NOTSUPP` (tested), `NFS4ERR_OP_NOT_IN_SESSION` (tested), `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_TOO_MANY_OPS`, `NFS4ERR_WRONG_CRED`
   - notes: Declined: the server keeps no delegation state across restarts for CLAIM_DELEGATE_PREV, so DELEGPURGE is NFS4ERR_NOTSUPP (RFC 8881 18.5.3).
 - `NFSv4.1:DELEGRETURN`
-  - server cases: `Compliance-NFSv4-1.Op.DELEGRETURN`, `Compliance-NFSv4-1.Generic.OpNotInSession`, `Compliance-NFSv4-1.Generic.BadXdr`, `Compliance-NFSv4-1.Generic.NoFileHandle`, `Compliance-NFSv4-1.Generic.RetryUncachedRep`, `Compliance-NFSv4-1.Deleg.ReadGrantAndReturn`, `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.Revocation`
+  - server cases: `Compliance-NFSv4-1.Op.DELEGRETURN`, `Compliance-NFSv4-1.Generic.OpNotInSession`, `Compliance-NFSv4-1.Generic.BadXdr`, `Compliance-NFSv4-1.Generic.NoFileHandle`, `Compliance-NFSv4-1.Generic.RetryUncachedRep`, `Compliance-NFSv4-1.Deleg.ReadGrantAndReturn`, `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.Revocation`, `Compliance-NFSv4-1.Deleg.CrossListenerRecallV41`
   - XDR cases: `Compliance-NFSv4-1.Xdr.Op.DELEGRETURN`
   - errors: `NFS4ERR_ADMIN_REVOKED`, `NFS4ERR_BADXDR` (tested), `NFS4ERR_BAD_STATEID` (tested), `NFS4ERR_DEADSESSION`, `NFS4ERR_DELAY`, `NFS4ERR_DELEG_REVOKED` (tested), `NFS4ERR_EXPIRED`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_INVAL`, `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOTSUPP`, `NFS4ERR_OLD_STATEID`, `NFS4ERR_OP_NOT_IN_SESSION` (tested), `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_TOO_MANY_OPS`, `NFS4ERR_WRONG_CRED`
   - notes: Returns a delegation granted when delegations are enabled (NfsDelegationSettings.Enabled); a revoked one is NFS4ERR_DELEG_REVOKED and an unknown stateid NFS4ERR_BAD_STATEID (RFC 8881 18.6.3).
@@ -1234,7 +1234,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
   - XDR cases: `Compliance-NFSv4-1.Xdr.Op.NVERIFY`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_ATTRNOTSUPP`, `NFS4ERR_BADCHAR`, `NFS4ERR_BADXDR` (tested), `NFS4ERR_DEADSESSION`, `NFS4ERR_DELAY`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL` (tested), `NFS4ERR_IO`, `NFS4ERR_MOVED`, `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_OP_NOT_IN_SESSION` (tested), `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP` (tested), `NFS4ERR_SAME` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_STALE`, `NFS4ERR_TOO_MANY_OPS`, `NFS4ERR_UNKNOWN_LAYOUTTYPE`, `NFS4ERR_WRONG_TYPE`
 - `NFSv4.1:OPEN`
-  - server cases: `Compliance-NFSv4-1.Op.OPEN.Create`, `Compliance-NFSv4-1.Op.OPEN.Errors`, `Compliance-NFSv4-1.Generic.OpNotInSession`, `Compliance-NFSv4-1.Generic.BadXdr`, `Compliance-NFSv4-1.Generic.NoFileHandle`, `Compliance-NFSv4-1.Generic.RetryUncachedRep`, `Compliance-NFSv4-1.OpenOrderedBeforeConcurrentRemoveKeepsFile`, `Compliance-NFSv4-1.RemoveOrderedBeforeConcurrentOpenGivesNoent`, `Compliance-NFSv4-1.Op.CREATE.SpecialFiles`, `Compliance-NFSv4-1.Deleg.ReadGrantAndReturn`, `Compliance-NFSv4-1.Deleg.NoBackchannel`, `Compliance-NFSv4-1.Deleg.Wants`, `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.ClaimDelegateCur`, `Compliance-NFSv4-1.Deleg.RecallAny`, `Compliance-NFSv4-1.Deleg.MinorVersion2`, `Compliance-NFSv4-1.Deleg.OffByDefault`, `Compliance-NFSv4-1.Deleg.ReclaimPrevious`, `Compliance-NFSv4-1.Deleg.ClusterRefusal`, `Compliance-NFSv4-1.Deleg.ClusterReadSharing`
+  - server cases: `Compliance-NFSv4-1.Op.OPEN.Create`, `Compliance-NFSv4-1.Op.OPEN.Errors`, `Compliance-NFSv4-1.Generic.OpNotInSession`, `Compliance-NFSv4-1.Generic.BadXdr`, `Compliance-NFSv4-1.Generic.NoFileHandle`, `Compliance-NFSv4-1.Generic.RetryUncachedRep`, `Compliance-NFSv4-1.OpenOrderedBeforeConcurrentRemoveKeepsFile`, `Compliance-NFSv4-1.RemoveOrderedBeforeConcurrentOpenGivesNoent`, `Compliance-NFSv4-1.Op.CREATE.SpecialFiles`, `Compliance-NFSv4-1.Deleg.ReadGrantAndReturn`, `Compliance-NFSv4-1.Deleg.NoBackchannel`, `Compliance-NFSv4-1.Deleg.Wants`, `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.ClaimDelegateCur`, `Compliance-NFSv4-1.Deleg.RecallAny`, `Compliance-NFSv4-1.Deleg.MinorVersion2`, `Compliance-NFSv4-1.Deleg.OffByDefault`, `Compliance-NFSv4-1.Deleg.ReclaimPrevious`, `Compliance-NFSv4-1.Deleg.ClusterRefusal`, `Compliance-NFSv4-1.Deleg.ClusterReadSharing`, `Compliance-NFSv4-1.Deleg.CrossListenerRecallV40`, `Compliance-NFSv4-1.Deleg.CrossListenerRefusal`
   - client cases: `Compliance-NFSv4-1.Client.MountOperations`, `Compliance-NFSv4-1.Client.AgainstKnfsd`
   - XDR cases: `Compliance-NFSv4-1.Xdr.Op.OPEN`
   - errors: `NFS4ERR_ACCESS`, `NFS4ERR_ADMIN_REVOKED`, `NFS4ERR_ATTRNOTSUPP`, `NFS4ERR_BADCHAR`, `NFS4ERR_BADNAME`, `NFS4ERR_BADOWNER`, `NFS4ERR_BADXDR` (tested), `NFS4ERR_BAD_STATEID` (tested), `NFS4ERR_DEADSESSION`, `NFS4ERR_DELAY` (tested), `NFS4ERR_DELEG_ALREADY_WANTED`, `NFS4ERR_DELEG_REVOKED`, `NFS4ERR_DQUOT`, `NFS4ERR_EXIST` (tested), `NFS4ERR_EXPIRED`, `NFS4ERR_FBIG`, `NFS4ERR_FHEXPIRED`, `NFS4ERR_GRACE`, `NFS4ERR_INVAL` (tested), `NFS4ERR_ISDIR` (tested), `NFS4ERR_IO`, `NFS4ERR_MOVED`, `NFS4ERR_NAMETOOLONG` (tested), `NFS4ERR_NOENT` (tested), `NFS4ERR_NOFILEHANDLE` (tested), `NFS4ERR_NOSPC`, `NFS4ERR_NOTDIR` (tested), `NFS4ERR_NOTSUPP` (tested), `NFS4ERR_NO_GRACE` (tested), `NFS4ERR_OLD_STATEID`, `NFS4ERR_OP_NOT_IN_SESSION` (tested), `NFS4ERR_PERM`, `NFS4ERR_RECLAIM_BAD`, `NFS4ERR_RECLAIM_CONFLICT`, `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP` (tested), `NFS4ERR_ROFS` (tested), `NFS4ERR_SERVERFAULT`, `NFS4ERR_SHARE_DENIED` (tested), `NFS4ERR_STALE`, `NFS4ERR_SYMLINK` (tested), `NFS4ERR_TOO_MANY_OPS`, `NFS4ERR_UNSAFE_COMPOUND`, `NFS4ERR_WRONGSEC`, `NFS4ERR_WRONG_TYPE` (tested)
@@ -1451,7 +1451,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
   - errors: `NFS4ERR_BADHANDLE`, `NFS4ERR_BADXDR`, `NFS4ERR_DELAY`, `NFS4ERR_INVAL`, `NFS4ERR_OP_NOT_IN_SESSION`, `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_TOO_MANY_OPS`
   - notes: Sent for GETATTR of size or change by another client while a write delegation is held (RFC 8881 10.4.3).
 - `NFSv4.1:CB_RECALL`
-  - server cases: `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.ExternalRecall`, `Compliance-NFSv4-1.Deleg.MinorVersion2`, `Compliance-NFSv4-1.Deleg.ClusterRefusal`, `Compliance-NFSv4-1.Deleg.ClusterReadSharing`
+  - server cases: `Compliance-NFSv4-1.Deleg.RecallOnOpen`, `Compliance-NFSv4-1.Deleg.ExternalRecall`, `Compliance-NFSv4-1.Deleg.MinorVersion2`, `Compliance-NFSv4-1.Deleg.ClusterRefusal`, `Compliance-NFSv4-1.Deleg.ClusterReadSharing`, `Compliance-NFSv4-1.Deleg.CrossListenerRecallV41`
   - client cases: `Compliance-NFSv4-1.Callback.Implemented`
   - XDR cases: `Compliance-NFSv4-1.Xdr.Cb.CB_RECALL`
   - errors: `NFS4ERR_BADHANDLE`, `NFS4ERR_BADXDR`, `NFS4ERR_BAD_STATEID`, `NFS4ERR_DELAY`, `NFS4ERR_OP_NOT_IN_SESSION`, `NFS4ERR_REP_TOO_BIG`, `NFS4ERR_REP_TOO_BIG_TO_CACHE`, `NFS4ERR_REQ_TOO_BIG`, `NFS4ERR_RETRY_UNCACHED_REP`, `NFS4ERR_SERVERFAULT`, `NFS4ERR_TOO_MANY_OPS`
@@ -1519,7 +1519,7 @@ Conformance runs: `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs`, `Compliance-
 ## NFS version 4.2 (RFC 7862, RFC 7863)
 
 Suite `Compliance-NFSv4-2`.
-Conformance runs: `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs`, `Compliance-NFSv4-2.Cthon04AgainstOpenNfs`.
+Conformance runs: `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs`, `Compliance-NFSv4-2.Cthon04AgainstOpenNfs`, `Compliance-NFSv4-2.PynfsMinorVersion2DelegationsAgainstOpenNfs`.
 
 | Entry | No. | Kind | Level | Spec | Server | Client | Cases (S/C/X) | Errors tested | Existing wire cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -56,7 +56,7 @@ Shared through the store:
 Per instance, in memory:
 
 - NFSv4.0 stateids, open-owner and lock-owner sequence ids, replay state, `SETCLIENTID` confirmation verifiers, and callback channels.
-- Delegation recall over the callback channel. Delegations stay per instance, but they are recorded in the store, and the store refuses a delegation while another instance holds a conflicting open, and answers a conflicting open on another instance with a recall request (the opener gets `NFS4ERR_DELAY` and retries).
+- Delegation recall over the callback channel. Delegations stay per instance, but they are recorded in the store (`TryAddDelegationAsync`): the store refuses a delegation while a client of another instance holds a conflicting open, lock or delegation, and answers a conflicting open on another instance with a recall request (the opener gets `NFS4ERR_DELAY` and retries). A `WRITE`, `READ` or `SETATTR` with a special stateid, a `REMOVE`, `RENAME` or `LINK`, and `OpenNfsServer.RecallDelegationsAsync` record recall requests for other instances' conflicting delegations through `RequestDelegationRecallAsync`. Each instance reads the requests meant for it (`GetRecallRequestsAsync`) every `NfsDelegationSettings.RemoteRecallPollInterval`, or at once when the host calls `OpenNfsServer.ProcessDelegationRecallRequestsAsync`, and sends `CB_RECALL`. See [delegations.md](delegations.md).
 - The NLM blocked-lock queue and NSM monitoring.
 - The host's own lock manager state.
 
@@ -138,5 +138,6 @@ The NFSv4.1 lease and the optional local grace period at start (`OpenNfsServerAp
 
 - A process that restarts with the default in-memory store has no reclaim records and starts no grace period of its own. Only a grace period begun through the store (`NfsClusterGraceCoordinator`) refuses I/O.
 - A client that moves to another instance while its first instance is still alive starts over there as a new client: its old state is held until its old lease ends.
-- Remote delegation recall is polled: an instance asks the store for recall requests on each request it handles while it holds delegations. An idle instance recalls only when its next request arrives, or when the delegation's lease ends.
+- Remote delegation recall is polled: an instance reads the store's recall requests every `NfsDelegationSettings.RemoteRecallPollInterval` (default 1 s) and on each request it handles, so the conflicting operation on the other instance gets `NFS4ERR_DELAY` for at least that long. A host whose store can notify can call `OpenNfsServer.ProcessDelegationRecallRequestsAsync` when a request arrives.
+- A store that does not implement `RequestDelegationRecallAsync` (a default interface method that records nothing) leaves other instances' delegations in force when a client writes with a special stateid or changes the namespace.
 - NLM locks are reclaimed after a grace started by the host's report; OpenNFS does not detect a failed peer on its own. The host's health checks drive `ReportInstanceFailedAsync`.
