@@ -432,6 +432,13 @@ namespace OpenNFS.Protocol.V40.State
                     return null;
                 }
 
+                // RFC 7530 9.5: a request that names a valid client ID renews its lease, a retransmission too.
+                DateTimeOffset now = GetUtcNow();
+                if (client.IsConfirmed && !IsExpiredUnlocked(client, now))
+                {
+                    client.LastRenewUtc = now;
+                }
+
                 return entry.Reply;
             }
         }
@@ -2515,6 +2522,10 @@ namespace OpenNFS.Protocol.V40.State
             {
                 return clientStatus;
             }
+
+            // RFC 7530 9.5: an OPEN that names a valid client ID renews its lease whatever it returns, so a client that
+            // keeps retrying an OPEN answered NFS4ERR_DELAY during a recall does not expire.
+            clientRecord.LastRenewUtc = now;
 
             string ownerKey = Convert.ToHexString(ownerBytes);
             nfsstat4 capacityStatus = CheckOpenCapacityUnlocked(clientRecord, ownerKey, now);

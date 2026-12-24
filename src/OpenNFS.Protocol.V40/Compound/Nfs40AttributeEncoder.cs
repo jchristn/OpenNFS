@@ -1024,7 +1024,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     {
                         Value = new nfs_lease4
                         {
-                            Value = 300U,
+                            Value = Nfs40LeaseTimeScope.Seconds,
                         },
                     }.WriteTo(writer);
                     break;

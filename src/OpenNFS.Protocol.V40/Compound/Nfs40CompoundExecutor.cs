@@ -34,6 +34,11 @@ namespace OpenNFS.Protocol.V40.Compound
         private readonly SemaphoreSlim _retainedObjectsGate = new SemaphoreSlim(1, 1);
         private long _observedOpenStateRemovalGeneration;
 
+        /// <summary>
+        /// Gets the lease of this listener's clients in whole seconds, at least one.
+        /// </summary>
+        internal uint LeaseSeconds => (uint)Math.Max(1.0, Math.Floor(_stateManager.LeaseWindow.TotalSeconds));
+
         internal Nfs40CompoundExecutor(OpenNfsServer server)
             : this(server, leaseWindow: null, gracePeriodDuration: null, utcNow: null)
         {
@@ -2584,14 +2589,6 @@ namespace OpenNFS.Protocol.V40.Compound
                         existingTarget = new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, targetSourcePath);
                     }
 
-                    // RFC 7530 10.4.4: a client of another listener of this server holding a conflicting delegation is
-                    // another client; the OPEN waits while it is recalled.
-                    if (!delegateCurrent
-                        && existingTarget is not null
-                        && await RecallOtherListenersAsync(existingTarget, !Nfs40StateManager.Writes(arguments.share_access) && !Nfs40StateManager.DeniesRead(arguments.share_deny), NfsDelegationRecallReason.OpenConflict, cancellationToken).ConfigureAwait(false))
-                    {
-                        return CreateOpenResult(nfsstat4.NFS4ERR_DELAY);
-                    }
 
                     if (delegateCurrent)
                     {
@@ -2614,6 +2611,16 @@ namespace OpenNFS.Protocol.V40.Compound
                         arguments.share_deny,
                         delegateCurrent,
                         cancellationToken).ConfigureAwait(false);
+                    // RFC 7530 10.4.4: a client of another listener of this server holding a conflicting delegation is
+                    // another client; the OPEN waits while it is recalled.
+                    if (validationStatus == nfsstat4.NFS4_OK
+                        && !delegateCurrent
+                        && existingTarget is not null
+                        && await RecallOtherListenersAsync(existingTarget, !Nfs40StateManager.Writes(arguments.share_access) && !Nfs40StateManager.DeniesRead(arguments.share_deny), NfsDelegationRecallReason.OpenConflict, cancellationToken).ConfigureAwait(false))
+                    {
+                        return CreateOpenResult(nfsstat4.NFS4ERR_DELAY);
+                    }
+
                     if (validationStatus != nfsstat4.NFS4_OK)
                     {
                         if (validationStatus == nfsstat4.NFS4ERR_DELAY)

@@ -235,6 +235,13 @@ namespace OpenNFS.Server.Internal.V41
         /// </summary>
         internal async Task<nfs_resop4> WantDelegationAsync(WANT_DELEGATION4args? arguments, Nfs41CompoundEnvironment environment)
         {
+            // RFC 8881 15.1.2.8: an operation that works on the current filehandle is NFS4ERR_NOFILEHANDLE without one.
+            Nfs41ResolvedHandle? current = environment.State.CurrentHandle;
+            if (current is null)
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_WANT_DELEGATION, nfsstat4.NFS4ERR_NOFILEHANDLE);
+            }
+
             if (!Delegations.Enabled)
             {
                 // RFC 8881 Section 17: WANT_DELEGATION is OPTIONAL.
@@ -245,12 +252,6 @@ namespace OpenNFS.Server.Internal.V41
             if (client is null)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_WANT_DELEGATION, nfsstat4.NFS4ERR_OP_NOT_IN_SESSION);
-            }
-
-            Nfs41ResolvedHandle? current = environment.State.CurrentHandle;
-            if (current is null)
-            {
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_WANT_DELEGATION, nfsstat4.NFS4ERR_NOFILEHANDLE);
             }
 
             if (arguments?.wda_claim?.dc_claim is null)
