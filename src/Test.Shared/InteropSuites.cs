@@ -712,10 +712,16 @@ namespace Test.Shared
                 throw new InvalidOperationException("Expected NFSv4.0 CREATE and REMOVE to manage a temporary directory on the OpenNFS host.");
             }
 
+            // RFC 7530 10.2.1: a delegation needs a callback path the server has verified, so the client names one.
+            using TestNfs40CallbackListener callbacks = new TestNfs40CallbackListener();
             byte[] clientVerifier = new byte[] { 0x56, 0x34, 0x12, 0x90, 0x78, 0x56, 0x34, 0x12 };
             OpenNfsV40SetClientIdResult setClientIdResult = await client.Sessions.SetClientIdV40Async(
                 "interop-v40-client",
                 clientVerifier,
+                TestNfs40CallbackListener.Program,
+                "tcp",
+                callbacks.UniversalAddress,
+                1U,
                 cancellationToken).ConfigureAwait(false);
             OpenNfsV40SessionResult confirmClientIdResult = await client.Sessions.ConfirmClientIdV40Async(
                 setClientIdResult.ClientId,
@@ -2899,6 +2905,7 @@ namespace Test.Shared
 
             if (includeDelegations)
             {
+                builder.UseDelegationSettings(new OpenNFS.Server.Delegations.NfsDelegationSettings { Enabled = true });
                 builder.UseDelegations(
                     new TestNfsDelegations(
                         new Dictionary<string, OpenNFS.Server.Delegations.NfsDelegationKind>(StringComparer.OrdinalIgnoreCase)
