@@ -147,6 +147,35 @@ namespace OpenNFS.Server
         public NfsGssServiceLevel? GssService { get; }
 
         /// <summary>
+        /// Gets the realm of the authenticated RPCSEC_GSS initiator (for Kerberos, the client realm of the ticket, for
+        /// example <c>EXAMPLE.TEST</c> for <c>alice@EXAMPLE.TEST</c>), or <c>null</c> when the call is not an authenticated
+        /// RPCSEC_GSS data call or the principal names no realm. A host serving several realms or tenants decides from it
+        /// (and <see cref="GssServicePrincipal"/>) whose user the caller is.
+        /// </summary>
+        public string? GssRealm { get; init; }
+
+        /// <summary>
+        /// Gets the authenticated RPCSEC_GSS initiator principal without its realm (for example <c>alice</c> or
+        /// <c>nfs/client.example.test</c>), or <c>null</c> when <see cref="GssPrincipal"/> is null.
+        /// </summary>
+        public string? GssPrincipalName { get; init; }
+
+        /// <summary>
+        /// Gets the service principal the client authenticated to (for Kerberos with
+        /// <c>OpenNfsManagedKerberosMechanism</c>, the ticket's server principal and realm, for example
+        /// <c>nfs/server.example.test@EXAMPLE.TEST</c>), or <c>null</c> when the mechanism does not report it. Its realm
+        /// names the keys the server used, which differs from <see cref="GssRealm"/> for a client that crossed a realm
+        /// trust.
+        /// </summary>
+        public string? GssServicePrincipal { get; init; }
+
+        /// <summary>
+        /// Gets the RPC connection the call arrived on, or null when the context was not built from a call. The server
+        /// uses it to record the export a client named (MOUNT, SECINFO) for later RPCSEC_GSS key selection.
+        /// </summary>
+        internal OpenNFS.Rpc.Transport.RpcConnectionInfo? Connection { get; init; }
+
+        /// <summary>
         /// Gets the client certificate presented over RPC-with-TLS (RFC 9289), or <c>null</c> when TLS is not in use or no certificate was presented.
         /// </summary>
         public X509Certificate2? ClientCertificate { get; }
@@ -224,7 +253,13 @@ namespace OpenNFS.Server
                 ClientCertificate,
                 sessionId,
                 clientId,
-                CancellationToken);
+                CancellationToken)
+            {
+                GssRealm = GssRealm,
+                GssPrincipalName = GssPrincipalName,
+                GssServicePrincipal = GssServicePrincipal,
+                Connection = Connection,
+            };
         }
     }
 }

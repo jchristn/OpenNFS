@@ -500,6 +500,9 @@ namespace OpenNFS.Protocol.V3.Mount
 
                 AddMountedExport(hostName, matchingExport.ExportPath);
 
+                // Recorded so an RPCSEC_GSS context created next on this connection can have its keys chosen per export.
+                request.Connection?.NoteSecurityExport(matchingExport.ExportPath);
+
                 return CreateMountResponse(
                     request.Header.xid,
                     new mountres3

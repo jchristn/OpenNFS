@@ -155,6 +155,8 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_SECINFO, resolution.Status);
             }
 
+            // Recorded so an RPCSEC_GSS context created next on this connection can have its keys chosen per export.
+            NfsCallerContextScope.Current?.Connection?.NoteSecurityExport(resolution.Handle.Export.ExportPath);
             environment.State.ClearCurrentHandle();
             return new nfs_resop4
             {
@@ -195,6 +197,7 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_SECINFO_NO_NAME, nfsstat4.NFS4ERR_INVAL);
             }
 
+            NfsCallerContextScope.Current?.Connection?.NoteSecurityExport(current.Export.ExportPath);
             environment.State.ClearCurrentHandle();
             return new nfs_resop4
             {

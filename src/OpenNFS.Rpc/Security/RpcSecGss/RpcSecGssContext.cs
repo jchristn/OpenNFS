@@ -92,5 +92,17 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         /// requests (RFC 2203 Section 5.3).
         /// </summary>
         public bool IsEstablished { get; }
+
+        /// <summary>
+        /// Gets the realm of the authenticated initiator, or null when the mechanism reported none (see
+        /// <see cref="RpcSecGssAcceptResult.InitiatorRealm"/>).
+        /// </summary>
+        public string? InitiatorRealm { get; init; }
+
+        /// <summary>
+        /// Gets the service principal the initiator authenticated to, or null when the mechanism reported none (see
+        /// <see cref="RpcSecGssAcceptResult.ServicePrincipal"/>).
+        /// </summary>
+        public string? ServicePrincipal { get; init; }
     }
 }
