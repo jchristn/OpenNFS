@@ -299,39 +299,70 @@ namespace Test.Shared
                             int port = reservedPort;
                             byte[] expectedReplyPayload = new byte[] { 0x01, 0x02, 0x03, 0x04 };
 
+                            // Every TCP connection is accepted and closed at once, and every datagram is answered, so the
+                            // case does not depend on how many connections the client opens before it falls back: the pool
+                            // opens another connection when a new one is closed before the call is sent, and a listener
+                            // that accepted only once left that connection unanswered until the response timeout.
+                            using CancellationTokenSource serverStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                            int acceptedConnections = 0;
+                            int answeredDatagrams = 0;
                             Task serverTask = Task.Run(
                                 async () =>
                                 {
-                                    UdpReceiveResult receivedDatagram = await udpServer.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-                                    RpcMessageEnvelope request = RpcMessageCodec.Decode(receivedDatagram.Buffer);
-                                    RpcGenerated.call_body? callBody = request.Header.body?.cbody;
-                                    if (callBody is null
-                                        || callBody.prog != 100005
-                                        || callBody.vers != 3
-                                        || callBody.proc != 5)
+                                    while (!serverStop.Token.IsCancellationRequested)
                                     {
-                                        throw new InvalidOperationException("Expected raw UDP fallback execution to preserve the requested MOUNT v3 EXPORT envelope.");
+                                        UdpReceiveResult receivedDatagram;
+                                        try
+                                        {
+                                            receivedDatagram = await udpServer.ReceiveAsync(serverStop.Token).ConfigureAwait(false);
+                                        }
+                                        catch (Exception) when (serverStop.Token.IsCancellationRequested)
+                                        {
+                                            return;
+                                        }
+
+                                        RpcMessageEnvelope request = RpcMessageCodec.Decode(receivedDatagram.Buffer);
+                                        RpcGenerated.call_body? callBody = request.Header.body?.cbody;
+                                        if (callBody is null
+                                            || callBody.prog != 100005
+                                            || callBody.vers != 3
+                                            || callBody.proc != 5)
+                                        {
+                                            throw new InvalidOperationException("Expected raw UDP fallback execution to preserve the requested MOUNT v3 EXPORT envelope.");
+                                        }
+
+                                        byte[] replyBytes = RpcMessageCodec.Encode(
+                                            RpcMessageFactory.CreateAcceptedReply(
+                                                xid: request.Header.xid,
+                                                status: RpcGenerated.accept_stat.SUCCESS,
+                                                verifier: RpcAuthenticationCodec.CreateNone(),
+                                                procedurePayload: expectedReplyPayload));
+
+                                        _ = await udpServer.SendAsync(
+                                            replyBytes,
+                                            replyBytes.Length,
+                                            receivedDatagram.RemoteEndPoint).ConfigureAwait(false);
+                                        Interlocked.Increment(ref answeredDatagrams);
                                     }
-
-                                    byte[] replyBytes = RpcMessageCodec.Encode(
-                                        RpcMessageFactory.CreateAcceptedReply(
-                                            xid: request.Header.xid,
-                                            status: RpcGenerated.accept_stat.SUCCESS,
-                                            verifier: RpcAuthenticationCodec.CreateNone(),
-                                            procedurePayload: expectedReplyPayload));
-
-                                    _ = await udpServer.SendAsync(
-                                        replyBytes,
-                                        replyBytes.Length,
-                                        receivedDatagram.RemoteEndPoint).ConfigureAwait(false);
                                 },
-                                cancellationToken);
+                                CancellationToken.None);
                             Task tcpFailureTask = Task.Run(
                                 async () =>
                                 {
-                                    using TcpClient failedClient = await tcpFailureListener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+                                    while (!serverStop.Token.IsCancellationRequested)
+                                    {
+                                        try
+                                        {
+                                            using TcpClient failedClient = await tcpFailureListener.AcceptTcpClientAsync(serverStop.Token).ConfigureAwait(false);
+                                            Interlocked.Increment(ref acceptedConnections);
+                                        }
+                                        catch (Exception) when (serverStop.Token.IsCancellationRequested)
+                                        {
+                                            return;
+                                        }
+                                    }
                                 },
-                                cancellationToken);
+                                CancellationToken.None);
 
                             try
                             {
@@ -359,11 +390,22 @@ namespace Test.Shared
                                     throw new InvalidOperationException("Expected raw client UDP fallback execution to preserve the accepted-success procedure payload.");
                                 }
 
+                                if (Volatile.Read(ref acceptedConnections) < 1 || Volatile.Read(ref answeredDatagrams) < 1)
+                                {
+                                    throw new InvalidOperationException(
+                                        "Expected the call to try TCP first and then be answered over UDP, but the server accepted "
+                                        + Volatile.Read(ref acceptedConnections) + " TCP connections and answered "
+                                        + Volatile.Read(ref answeredDatagrams) + " datagrams.");
+                                }
+
+                                serverStop.Cancel();
+                                tcpFailureListener.Stop();
                                 await serverTask.ConfigureAwait(false);
                                 await tcpFailureTask.ConfigureAwait(false);
                             }
                             finally
                             {
+                                serverStop.Cancel();
                                 tcpFailureListener.Stop();
                             }
                         }),
