@@ -32,6 +32,20 @@ Once verified, the host has:
 | Bob user password | `bob-password` |
 | Sample service password | random (only the keytab has the key) |
 
+## Other realms
+
+`init-kdc.sh` reads three optional variables, so one image can run several realms side by side:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KRB5_REALM` | `EXAMPLE.TEST` | Realm the KDC serves; `kdc.conf`, `kadm5.acl` and `krb5.conf` are rewritten for it |
+| `KRB5_KDC_HOST` | `kdc.example.test` | KDC host name written into `krb5.conf` |
+| `KRB5_SUPPORTED_ENCTYPES` | `aes256-cts-hmac-sha1-96:normal aes128-cts-hmac-sha1-96:normal` | Key types for new principals, also used for the ticket and permitted lists |
+
+`src/Test.Shared/Kerberos/KerberosMultiRealmLab.cs` starts this image twice (ALPHA.TEST and BETA.TEST), adds
+`nfs/nfs.example.test` and one client host principal in each realm, and serves both realms from one sample server with
+`--kerberos-managed-keytab` per realm keytab (`KerberosAcceptorSuites.LinuxKernelClientsOfTwoRealmsMountOneServer`).
+
 ## Stopping / resetting
 
 ```bash
