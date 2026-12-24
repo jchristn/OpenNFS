@@ -6,7 +6,7 @@ OpenNFS is an NFS server and client written entirely in C#. It speaks NFSv3, NFS
 
 ## What's new in 0.3.1
 
-- Tested on Windows, Linux and macOS CI. On Windows the local file system now reports real link counts and stable file IDs, and directory change information is always correct. A client cancellation during a blocked send now closes the connection at once on every platform.
+- Tested on Windows, Linux and macOS CI. On Windows the local file system now reports real link counts and stable file IDs, and directory change information is always correct. Renaming a symbolic link renames the link itself on every platform. The client resends an idempotent call once when a server closes a pooled connection before answering, and a cancellation during a blocked send closes the connection at once.
 - Stricter to the letter of the RFCs: NFSv3 file IDs survive renames and match NFSv4, and MOUNT refuses AUTH_NONE (RFC 1813 5.2) unless an export opts in with `AllowAuthNoneMount`.
 - A complete NFSv4.1 server, with NFSv4.2 running on the same engine, and a single-port mode that serves NFSv3 and every NFSv4 minor version on 2049 the way kernel servers do.
 - Storage that is not a local disk. Every host call carries the caller's identity, and hosts can use opaque object IDs instead of paths, page large directories and keep files removed while open.
