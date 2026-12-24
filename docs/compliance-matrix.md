@@ -24,7 +24,7 @@ reports Skipped with its reason in the test run and is not marked here, so this 
 | Protocol | Suite | Entries | Server implemented | Declined | Missing | Server entries with a case | Client implemented | Client entries with a case | Entries with XDR cases | Conformance runs |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ONC RPC version 2 (RFC 5531) | `Compliance-RPC` | 12 | 12 | 0 | 0 | 12 | 10 | 10 | 0 | 0 |
-| RPCSEC_GSS version 1 (RFC 2203) | `Compliance-RPCSEC-GSS` | 8 | 7 | 0 | 1 | 8 | 4 | 4 | 4 | 0 |
+| RPCSEC_GSS version 1 (RFC 2203) | `Compliance-RPCSEC-GSS` | 11 | 10 | 0 | 1 | 11 | 4 | 4 | 4 | 0 |
 | Port mapper version 2 (RFC 1833 Section 3) | `Compliance-PMAPv2` | 6 | 5 | 1 | 0 | 6 | 1 | 1 | 6 | 0 |
 | rpcbind version 3 (RFC 1833 Section 2) | `Compliance-RPCBINDv3` | 8 | 7 | 1 | 0 | 8 | 0 | 0 | 8 | 0 |
 | rpcbind version 4 (RFC 1833 Section 2) | `Compliance-RPCBINDv4` | 12 | 10 | 2 | 0 | 12 | 0 | 0 | 12 | 0 |
@@ -121,25 +121,28 @@ Suite `Compliance-RPCSEC-GSS`.
 
 | Entry | No. | Kind | Level | Spec | Server | Client | Cases (S/C/X) | Errors tested | Existing wire cases |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `RPCSEC_GSS_DATA` | 0 | procedure | REQ | RFC 2203 5.3 | yes | yes | 6/1/2 | 4/4 | - |
-| `RPCSEC_GSS_INIT` | 1 | procedure | REQ | RFC 2203 5.2.2, 5.2.3 | yes | yes | 4/1/2 | 2/2 | `SecuritySuites.RpcSecGssContextEstablishment`, `SecuritySuites.InitArgumentsAndResultRoundTrip` |
+| `RPCSEC_GSS_DATA` | 0 | procedure | REQ | RFC 2203 5.3 | yes | yes | 7/1/2 | 4/4 | - |
+| `RPCSEC_GSS_INIT` | 1 | procedure | REQ | RFC 2203 5.2.2, 5.2.3 | yes | yes | 6/1/2 | 2/2 | `SecuritySuites.RpcSecGssContextEstablishment`, `SecuritySuites.InitArgumentsAndResultRoundTrip` |
 | `RPCSEC_GSS_CONTINUE_INIT` | 2 | procedure | REQ | RFC 2203 5.2.2, 5.2.3.1.1 | yes | yes | 2/1/2 | 1/1 | - |
-| `RPCSEC_GSS_DESTROY` | 3 | procedure | REQ | RFC 2203 5.4 | yes | yes | 1/1/2 | 1/1 | - |
-| `SEQUENCE_WINDOW` | - | rule | REQ | RFC 2203 5.3.3.1 | yes | - | 1/0/0 | 0/0 | `SecuritySuites.RpcSecGssSequenceWindow`, `SecuritySuites.SequenceWindowAcceptsAndRejectsExpectedValues` |
-| `INTEGRITY_SERVICE` | - | rule | REQ | RFC 2203 5.3.2.2 | yes | MISSING | 2/0/0 | 0/0 | - |
-| `PRIVACY_SERVICE` | - | rule | REQ | RFC 2203 5.3.2.3 | yes | MISSING | 2/0/0 | 0/0 | - |
+| `RPCSEC_GSS_DESTROY` | 3 | procedure | REQ | RFC 2203 5.4 | yes | yes | 2/1/2 | 1/1 | - |
+| `SEQUENCE_WINDOW` | - | rule | REQ | RFC 2203 5.3.3.1 | yes | - | 2/0/0 | 0/0 | `SecuritySuites.RpcSecGssSequenceWindow`, `SecuritySuites.SequenceWindowAcceptsAndRejectsExpectedValues` |
+| `INTEGRITY_SERVICE` | - | rule | REQ | RFC 2203 5.3.2.2 | yes | MISSING | 3/0/0 | 0/0 | - |
+| `PRIVACY_SERVICE` | - | rule | REQ | RFC 2203 5.3.2.3 | yes | MISSING | 3/0/0 | 0/0 | - |
+| `KRB5_CONTEXT_ACCEPTANCE` | - | rule | REQ | RFC 4121 4.1, RFC 4120 3.2.3, RFC 2743 2.2.2 | yes | - | 6/0/0 | 8/8 | - |
+| `KRB5_PER_MESSAGE_TOKENS` | - | rule | REQ | RFC 4121 4.2 | yes | - | 3/0/0 | 2/2 | - |
+| `KRB5_KEY_SELECTION` | - | rule | REQ | RFC 4120 3.2.3 | yes | - | 2/0/0 | 0/0 | - |
 | `CONTEXT_CLEANUP` | - | rule | REC | RFC 2203 5.4 | MISSING | - | 1/0/0 | 0/0 | - |
 
 <details><summary>Cases and errors per entry</summary>
 
 - `RPCSEC_GSS:RPCSEC_GSS_DATA`
-  - server cases: `Compliance-RPCSEC-GSS.DataWithServiceNoneIsAnsweredWithSequenceMic`, `Compliance-RPCSEC-GSS.DataWithIntegrityProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.DataWithPrivacyProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`, `Compliance-RPCSEC-GSS.DataCredentialProblemsAreRejected`, `Compliance-RPCSEC-GSS.ReplayedAndBelowWindowRequestsAreSilentlyDiscarded`
+  - server cases: `Compliance-RPCSEC-GSS.DataWithServiceNoneIsAnsweredWithSequenceMic`, `Compliance-RPCSEC-GSS.DataWithIntegrityProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.DataWithPrivacyProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`, `Compliance-RPCSEC-GSS.DataCredentialProblemsAreRejected`, `Compliance-RPCSEC-GSS.ReplayedAndBelowWindowRequestsAreSilentlyDiscarded`, `Compliance-RPCSEC-GSS.KerberosSequenceWindowAndHeaderChecksum`
   - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.IntegrityAndPrivacyDataRoundTrip`
   - errors: `RPCSEC_GSS_CREDPROBLEM` (tested), `RPCSEC_GSS_CTXPROBLEM` (tested), `AUTH_BADCRED` (tested), `GARBAGE_ARGS` (tested)
   - notes: The server checks version, service, handle, the header MIC and the sequence window, unprotects integrity and privacy arguments, and answers with the MIC of seq_num and protected results. The server runs RPCSEC_GSS on every listener (one shared authenticator) when a mechanism is registered (OpenNfsServerBuilder.UseRpcSecGssMechanism); without one, RPCSEC_GSS calls get AUTH_ERROR AUTH_TOOWEAK. These cases run on the MOUNTv3 and NFSv3 listeners; HardeningGssSuites run creation, sequencing and protection on NLM, NSM and NFSv4.0, 4.1 and 4.2 as well. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call. The client sends service none only, signs the header and checks the reply verifier; a retransmission by the transport pipeline reuses the sequence number although Section 5.3.3.1 asks for a new one.
 - `RPCSEC_GSS:RPCSEC_GSS_INIT`
-  - server cases: `Compliance-RPCSEC-GSS.InitCompletesWithSeqWindowMicVerifier`, `Compliance-RPCSEC-GSS.ContinueInitCompletesMultiRoundContext`, `Compliance-RPCSEC-GSS.FailedCreationReturnsNullHandleAndToken`, `Compliance-RPCSEC-GSS.MalformedCreationRequestsAreRejected`
+  - server cases: `Compliance-RPCSEC-GSS.InitCompletesWithSeqWindowMicVerifier`, `Compliance-RPCSEC-GSS.ContinueInitCompletesMultiRoundContext`, `Compliance-RPCSEC-GSS.FailedCreationReturnsNullHandleAndToken`, `Compliance-RPCSEC-GSS.MalformedCreationRequestsAreRejected`, `Compliance-RPCSEC-GSS.KerberosContextCompletesWithApRepAndSeqWindowMic`, `Compliance-RPCSEC-GSS.KerberosBadTicketsGetRfc2743MajorStatus`
   - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.InitArgumentsAndResultRoundTrip`
   - errors: `AUTH_REJECTEDCRED` (tested), `AUTH_BADCRED` (tested)
@@ -151,20 +154,31 @@ Suite `Compliance-RPCSEC-GSS`.
   - errors: `AUTH_BADCRED` (tested)
   - notes: Continues a context the mechanism answered with GSS_S_CONTINUE_NEEDED; the handle does not change. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call.
 - `RPCSEC_GSS:RPCSEC_GSS_DESTROY`
-  - server cases: `Compliance-RPCSEC-GSS.DestroyAnswersAndDeletesTheContext`
+  - server cases: `Compliance-RPCSEC-GSS.DestroyAnswersAndDeletesTheContext`, `Compliance-RPCSEC-GSS.KerberosContextEndsWithTicketOrDestroy`
   - client cases: `Compliance-RPCSEC-GSS.ClientRunsKerberosContextAgainstOpenNfsServer`
   - XDR cases: `Compliance-RPCSEC-GSS.CredentialRoundTripsForEveryProcedure`, `Compliance-RPCSEC-GSS.DestroyArgumentsAndResultsAreVoid`
   - errors: `RPCSEC_GSS_CREDPROBLEM` (tested)
   - notes: DESTROY is checked like a data request (header MIC, sequence window), answered with the MIC of seq_num, and then deletes the context from the store and the mechanism. OpenNfsClient (WithRpcSecGssKerberos) is Kerberos-only through NegotiateAuthentication and needs the net10.0 build, because .NET 8 exposes no GSS_GetMIC or GSS_VerifyMIC; it creates one context per call. The client destroys its context after each call.
 - `RPCSEC_GSS:SEQUENCE_WINDOW`
-  - server cases: `Compliance-RPCSEC-GSS.ReplayedAndBelowWindowRequestsAreSilentlyDiscarded`
+  - server cases: `Compliance-RPCSEC-GSS.ReplayedAndBelowWindowRequestsAreSilentlyDiscarded`, `Compliance-RPCSEC-GSS.KerberosSequenceWindowAndHeaderChecksum`
   - notes: A window of seq_window sequence numbers per context (the value advertised in rpc_gss_init_res, default 128) moves forward only after the header MIC verifies; replays and numbers below the window are discarded without a reply.
 - `RPCSEC_GSS:INTEGRITY_SERVICE`
-  - server cases: `Compliance-RPCSEC-GSS.DataWithIntegrityProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`
+  - server cases: `Compliance-RPCSEC-GSS.DataWithIntegrityProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`, `Compliance-RPCSEC-GSS.KerberosProtectedArgumentsAndResults`
   - notes: The server verifies rpc_gss_integ_data arguments and returns integrity-protected results. The client sends service none only (OpenNfsRpcGssService.Integrity is refused as unsupported).
 - `RPCSEC_GSS:PRIVACY_SERVICE`
-  - server cases: `Compliance-RPCSEC-GSS.DataWithPrivacyProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`
+  - server cases: `Compliance-RPCSEC-GSS.DataWithPrivacyProtectsArgumentsAndResults`, `Compliance-RPCSEC-GSS.TamperedOrMissequencedArgumentsGetGarbageArgs`, `Compliance-RPCSEC-GSS.KerberosProtectedArgumentsAndResults`
   - notes: The server unwraps rpc_gss_priv_data arguments and wraps the results. The client sends service none only (OpenNfsRpcGssService.Privacy is refused as unsupported).
+- `RPCSEC_GSS:KRB5_CONTEXT_ACCEPTANCE`
+  - server cases: `Compliance-RPCSEC-GSS.KerberosContextCompletesWithApRepAndSeqWindowMic`, `Compliance-RPCSEC-GSS.KerberosBadTicketsGetRfc2743MajorStatus`, `Compliance-RPCSEC-GSS.KerberosWrongKeysGetNoCredOrBadSig`, `Compliance-RPCSEC-GSS.KerberosClockSkewGetsFailure`, `Compliance-RPCSEC-GSS.KerberosReplayedAuthenticatorGetsDuplicateToken`, `Compliance-RPCSEC-GSS.KerberosKeysChosenPerRealmConnectionAndExport`
+  - errors: `GSS_S_DEFECTIVE_TOKEN` (tested), `GSS_S_BAD_MECH` (tested), `GSS_S_NO_CRED` (tested), `GSS_S_BAD_SIG` (tested), `GSS_S_DEFECTIVE_CREDENTIAL` (tested), `GSS_S_CREDENTIALS_EXPIRED` (tested), `GSS_S_FAILURE` (tested), `GSS_S_DUPLICATE_TOKEN` (tested)
+  - notes: OpenNfsManagedKerberosMechanism (OpenNfsServerBuilder.UseManagedKerberos) accepts the KRB_AP_REQ in managed code: it decrypts the ticket with a key from the host's IOpenNfsKerberosAcceptor, checks the authenticator (client name, the 0x8003 checksum, clock skew within MaximumClockSkew, default five minutes, and replay through IOpenNfsKerberosReplayCache) and answers a mutual request with a KRB_AP_REP. A refusal reports the RFC 2743 Section 2.2.2 major status with the MIT krb5 error code (ERROR_TABLE_BASE_krb5 plus the RFC 4120 Section 7.5.9 number) as gss_minor; clock skew and a principal the host refuses are GSS_S_FAILURE, a replay GSS_S_FAILURE | GSS_S_DUPLICATE_TOKEN. The system-GSSAPI OpenNfsKerberosMechanism stays the default for hosts that register it.
+- `RPCSEC_GSS:KRB5_PER_MESSAGE_TOKENS`
+  - server cases: `Compliance-RPCSEC-GSS.KerberosSequenceWindowAndHeaderChecksum`, `Compliance-RPCSEC-GSS.KerberosProtectedArgumentsAndResults`, `Compliance-RPCSEC-GSS.KerberosContextEndsWithTicketOrDestroy`
+  - errors: `RPCSEC_GSS_CREDPROBLEM` (tested), `GARBAGE_ARGS` (tested)
+  - notes: The managed mechanism's GSS_GetMIC, GSS_VerifyMIC, GSS_Wrap and GSS_Unwrap are the RFC 4121 MIC (04 04) and Wrap (05 04) tokens with the RFC 3962 and RFC 8009 AES types, keyed by the initiator subkey (no acceptor subkey is sent) and the Section 2 key usages; acceptor tokens carry SentByAcceptor and SND_SEQ starting at the AP-REP's sequence number, EC 0 and RRC 0, and received Wrap tokens may use any RRC. Privacy needs a sealed token. A header MIC that does not verify is RPCSEC_GSS_CREDPROBLEM and a body that does not verify or unwrap GARBAGE_ARGS (RFC 2203 Section 5.3.3.3, 5.3.3.4).
+- `RPCSEC_GSS:KRB5_KEY_SELECTION`
+  - server cases: `Compliance-RPCSEC-GSS.KerberosWrongKeysGetNoCredOrBadSig`, `Compliance-RPCSEC-GSS.KerberosKeysChosenPerRealmConnectionAndExport`
+  - notes: The service key is the host's choice: IOpenNfsKerberosAcceptor.GetServiceKeysAsync gets the ticket's realm, service principal, encryption type and key version, the connection (endpoints, TLS, client certificate) and, when the client sent MOUNT MNT, SECINFO or SECINFO_NO_NAME on that connection first, the export. OpenNfsKerberosKeytabAcceptor matches keytab entries of several realms by realm and principal. NfsCallerContext carries GssPrincipal, GssPrincipalName, GssRealm and GssServicePrincipal.
 - `RPCSEC_GSS:CONTEXT_CLEANUP`
   - server cases: `Compliance-RPCSEC-GSS.ContextTheMechanismForgotGetsCredProblem`
   - notes: RpcSecGssInMemoryContextStore keeps a context until DESTROY; it has no LRU or aging. A mechanism that forgets a context (OpenNfsKerberosMechanism ages idle ones by IdleContextLifetime) makes its calls fail with RPCSEC_GSS_CREDPROBLEM, but the store entry stays.
