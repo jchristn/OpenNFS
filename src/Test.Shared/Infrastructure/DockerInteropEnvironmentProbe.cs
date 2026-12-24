@@ -4,8 +4,19 @@ namespace Test.Shared.Infrastructure
     using System.Collections.Generic;
     using System.Threading;
 
+    /// <summary>
+    /// Whether the Docker-backed cases can run: a Linux Docker engine answers, and <see cref="SkipVariable"/> is not set.
+    /// Every Docker-backed case takes its skip decision from <see cref="Current"/>.
+    /// </summary>
     internal sealed class DockerInteropEnvironmentProbe
     {
+        /// <summary>
+        /// Environment variable that turns the Docker-backed cases off for one run (<c>1</c> or <c>true</c>): they report
+        /// Skipped with a reason that names the variable, and every other case runs. CI sets it on the net8.0 step so each
+        /// Docker case runs in the net10.0 step and the AOT job, not a third time.
+        /// </summary>
+        internal const string SkipVariable = "OPENNFS_SKIP_DOCKER";
+
         private DockerInteropEnvironmentProbe(bool isAvailable, string? dockerServerVersion, string? skipReason)
         {
             IsAvailable = isAvailable;
@@ -23,6 +34,15 @@ namespace Test.Shared.Infrastructure
 
         private static DockerInteropEnvironmentProbe Create()
         {
+            string? disabled = Environment.GetEnvironmentVariable(SkipVariable);
+            if (string.Equals(disabled, "1", StringComparison.Ordinal) || string.Equals(disabled, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                return new DockerInteropEnvironmentProbe(
+                    isAvailable: false,
+                    dockerServerVersion: null,
+                    skipReason: SkipVariable + " is set, so the Docker-backed cases do not run in this run (CI runs them in the net10.0 step and the AOT job).");
+            }
+
             try
             {
                 DockerCommandResult result = DockerCli.RunCheckedAsync(

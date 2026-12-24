@@ -6,10 +6,17 @@ name: Tests
 # docs/release-checklist.md and the "AOT support" section of README.md.
 #
 # Docker-backed cases (Linux kernel NFS client and knfsd in privileged containers,
-# nfs-ganesha, unfs3, libnfs, the packed server image, the Kerberos KDC) run on
-# ubuntu-latest, which has a Linux Docker engine. On macos-latest (no Docker) and
-# windows-latest (Docker in Windows-container mode) the same cases report Skipped
-# with the probe's reason; nothing is filtered out.
+# nfs-ganesha, unfs3, libnfs, pynfs, Connectathon, nfstest, the packed server image,
+# the Kerberos KDC) run on ubuntu-latest, which has a Linux Docker engine. On
+# macos-latest (no Docker) and windows-latest (Docker in Windows-container mode) the
+# same cases report Skipped with the probe's reason; nothing is filtered out.
+#
+# Each Docker case runs twice per run on ubuntu: in the net10.0 step of the Full job
+# and in the AOT job. The net8.0 step sets OPENNFS_SKIP_DOCKER=1, so there every
+# Docker case reports Skipped with that reason and every other case (unit,
+# integration, the in-process interop cases) still runs. The Docker cases take about
+# 2 h 40 min per pass, and running them a third time on net8.0 made the ubuntu Full
+# job take over 5 hours. See README.md ("Tests") and docs/known-limitations.md.
 #
 # The framework hosts (Test.Xunit3, Test.Nunit) are compiled by the solution build
 # but not run: they execute the same descriptors as Test.Automated.
@@ -52,7 +59,10 @@ jobs:
         if: runner.os == 'Linux'
         run: docker compose -f scripts/interop/kerberos/docker-compose.yaml up -d --build --wait
 
+      # Docker cases skip here (OPENNFS_SKIP_DOCKER); the net10.0 step and the AOT job run them.
       - name: Run console tests (net8.0)
+        env:
+          OPENNFS_SKIP_DOCKER: "1"
         run: dotnet run --project src/Test.Automated -c Release --no-build -f net8.0 -- --no-color --results results-net8.0.json
 
       # Runs after a net8.0 failure too, so both frameworks always report.

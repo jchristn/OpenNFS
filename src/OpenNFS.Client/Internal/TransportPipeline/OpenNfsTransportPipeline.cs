@@ -31,6 +31,8 @@ namespace OpenNFS.Client.Internal.TransportPipeline
             long startTimestamp = Stopwatch.GetTimestamp();
             Activity? activity = OpenNfsClientInstrumentation.StartRpc(request.OperationName);
             int attemptsMade = 0;
+            bool resentAfterServerClose = false;
+            bool resendNow = false;
 
             try
             {
@@ -38,10 +40,12 @@ namespace OpenNFS.Client.Internal.TransportPipeline
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (attemptNumber > 1)
+                    if (attemptNumber > 1 && !resendNow)
                     {
                         await _delayAsync(request.RetryPolicy.GetDelayForRetry(attemptNumber - 1), cancellationToken).ConfigureAwait(false);
                     }
+
+                    resendNow = false;
 
                     OpenNfsTransportPipelineAttempt attempt = request.CreateAttempt(attemptNumber);
                     attemptsMade = attemptNumber;
@@ -62,6 +66,17 @@ namespace OpenNFS.Client.Internal.TransportPipeline
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         throw;
+                    }
+                    catch (OpenNfsReusedConnectionClosedException exception) when (!resentAfterServerClose
+                        && request.Idempotency == OpenNfsTransportPipelineIdempotency.Idempotent)
+                    {
+                        // A pooled connection the server closed as the call was sent: the server did not answer it, so it
+                        // is sent once more at once on a new connection, without using up an attempt of the retry policy.
+                        resentAfterServerClose = true;
+                        resendNow = true;
+                        lastException = exception;
+                        OpenNfsClientInstrumentation.RecordRetry(activity, request.OperationName, attemptNumber, exception);
+                        attemptNumber--;
                     }
                     catch (Exception exception) when (CanRetry(request, attemptNumber, exception))
                     {

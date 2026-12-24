@@ -502,14 +502,24 @@ namespace OpenNFS.Server.FileSystems
             switch (request.SourcePathKind)
             {
                 case NfsPathKind.File:
-                case NfsPathKind.SymbolicLink:
-                case NfsPathKind.Other when sourcePathInfo.SpecialFileKind.HasValue:
                     if (replacedExistingDestination && request.ReplaceExistingDestination && File.Exists(destinationSourcePath))
                     {
                         ClearWindowsReadOnlyAttribute(destinationSourcePath);
                     }
 
                     File.Move(sourceSourcePath, destinationSourcePath, request.ReplaceExistingDestination);
+                    break;
+
+                case NfsPathKind.SymbolicLink:
+                case NfsPathKind.Other when sourcePathInfo.SpecialFileKind.HasValue:
+                    // RENAME renames the link itself (RFC 8881 18.26). File.Move follows the link to check its source
+                    // and refuses a link to a directory as missing.
+                    if (replacedExistingDestination && request.ReplaceExistingDestination && File.Exists(destinationSourcePath))
+                    {
+                        ClearWindowsReadOnlyAttribute(destinationSourcePath);
+                    }
+
+                    LocalNfsFileSystemNoFollow.RenameEntry(sourceSourcePath, destinationSourcePath, request.ReplaceExistingDestination);
                     break;
 
                 case NfsPathKind.Directory:

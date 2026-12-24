@@ -75,8 +75,18 @@ namespace Test.Shared
             // The link itself can be renamed and removed; its target stays.
             await fileSystem.RenamePathAsync(new NfsRenamePathRequest(export, "canarylink", export, "renamed-link", NfsPathKind.SymbolicLink, false, cancellationToken)).ConfigureAwait(false);
             await fileSystem.DeletePathAsync(new NfsDeletePathRequest(export, "renamed-link", NfsPathKind.SymbolicLink, cancellationToken)).ConfigureAwait(false);
-            await fileSystem.DeletePathAsync(new NfsDeletePathRequest(export, "up", NfsPathKind.SymbolicLink, cancellationToken)).ConfigureAwait(false);
-            Expect(!File.Exists(Path.Combine(export, "renamed-link")) && !Directory.Exists(up) && !File.Exists(up), "The symbolic links themselves must be renamed and removed.");
+
+            // RFC 8881 18.26: RENAME of a symbolic link to a directory renames the link, not the directory it points to,
+            // and is not refused as missing (File.Move follows the link and sees a directory).
+            string renamedUp = Path.Combine(export, "renamed-up");
+            await ExpectRefusedAsync(() => fileSystem.RenamePathAsync(new NfsRenamePathRequest(export, "up", export, "hello.txt", NfsPathKind.SymbolicLink, false, cancellationToken)), "RenamePathAsync of a symbolic link onto an existing name without replace").ConfigureAwait(false);
+            await fileSystem.RenamePathAsync(new NfsRenamePathRequest(export, "up", export, "renamed-up", NfsPathKind.SymbolicLink, false, cancellationToken)).ConfigureAwait(false);
+            Expect(
+                new DirectoryInfo(renamedUp).LinkTarget is not null && !Directory.Exists(up) && !File.Exists(up),
+                "RenamePathAsync of a symbolic link to a directory must rename the link itself.");
+            tree.ExpectCanariesUntouched("renaming a symbolic link to a directory");
+            await fileSystem.DeletePathAsync(new NfsDeletePathRequest(export, "renamed-up", NfsPathKind.SymbolicLink, cancellationToken)).ConfigureAwait(false);
+            Expect(!File.Exists(Path.Combine(export, "renamed-link")) && !Directory.Exists(renamedUp) && !File.Exists(renamedUp), "The symbolic links themselves must be renamed and removed.");
             tree.ExpectCanariesUntouched("renaming and removing symbolic links");
         }
 

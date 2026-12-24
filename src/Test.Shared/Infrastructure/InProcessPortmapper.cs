@@ -15,7 +15,9 @@ namespace Test.Shared.Infrastructure
 
     /// <summary>
     /// Minimal loopback portmapper (program 100000, version 2) that answers <c>PMAPPROC_GETPORT</c> over TCP from a fixed table.
-    /// Unregistered programs are answered with port <c>0</c>, as a real portmapper does.
+    /// Unregistered programs are answered with port <c>0</c>, as a real portmapper does. Each connection answers one call and
+    /// is then closed; with <c>closeWhenTheNextCallArrives</c> the connection stays open after the reply and is closed, without
+    /// an answer, when the next call arrives on it, the way a server's idle close crosses a call the client just sent.
     /// </summary>
     internal sealed class InProcessPortmapper : IAsyncDisposable
     {
@@ -24,11 +26,14 @@ namespace Test.Shared.Infrastructure
         private readonly Task _acceptLoop;
         private readonly Dictionary<(uint Program, uint Version, uint Protocol), uint> _registrations;
         private readonly ConcurrentQueue<(uint Program, uint Version, uint Protocol)> _queries = new ConcurrentQueue<(uint Program, uint Version, uint Protocol)>();
+        private readonly bool _closeWhenTheNextCallArrives;
+        private int _unansweredCalls;
 
-        private InProcessPortmapper(TcpListener listener, Dictionary<(uint Program, uint Version, uint Protocol), uint> registrations)
+        private InProcessPortmapper(TcpListener listener, Dictionary<(uint Program, uint Version, uint Protocol), uint> registrations, bool closeWhenTheNextCallArrives)
         {
             _listener = listener;
             _registrations = registrations;
+            _closeWhenTheNextCallArrives = closeWhenTheNextCallArrives;
             _acceptLoop = AcceptLoopAsync(_cancellationTokenSource.Token);
         }
 
@@ -36,11 +41,18 @@ namespace Test.Shared.Infrastructure
 
         internal IReadOnlyCollection<(uint Program, uint Version, uint Protocol)> Queries => _queries.ToArray();
 
+        internal int UnansweredCalls => Volatile.Read(ref _unansweredCalls);
+
         internal static InProcessPortmapper Start(IReadOnlyDictionary<(uint Program, uint Version, uint Protocol), uint> registrations)
+        {
+            return Start(registrations, closeWhenTheNextCallArrives: false);
+        }
+
+        internal static InProcessPortmapper Start(IReadOnlyDictionary<(uint Program, uint Version, uint Protocol), uint> registrations, bool closeWhenTheNextCallArrives)
         {
             TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
-            return new InProcessPortmapper(listener, new Dictionary<(uint Program, uint Version, uint Protocol), uint>(registrations));
+            return new InProcessPortmapper(listener, new Dictionary<(uint Program, uint Version, uint Protocol), uint>(registrations), closeWhenTheNextCallArrives);
         }
 
         public async ValueTask DisposeAsync()
@@ -100,6 +112,11 @@ namespace Test.Shared.Infrastructure
                         RpcAuthenticationCodec.CreateNone(),
                         writer.ToArray());
                     await transport.SendAsync(reply, cancellationToken).ConfigureAwait(false);
+                    if (_closeWhenTheNextCallArrives)
+                    {
+                        _ = await transport.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                        Interlocked.Increment(ref _unansweredCalls);
+                    }
                 }
                 catch (Exception)
                 {
