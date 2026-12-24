@@ -5,6 +5,7 @@ namespace Test.Shared.Compliance
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.FileHandles;
     using Test.Shared.Infrastructure;
 
@@ -59,7 +60,15 @@ namespace Test.Shared.Compliance
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The running server.</returns>
         /// <exception cref="ArgumentOutOfRangeException">The protocol is not an NFS version.</exception>
-        internal static async Task<ConformanceOpenNfsServer> StartAsync(ComplianceProtocol protocol, string scenario, CancellationToken cancellationToken)
+        internal static Task<ConformanceOpenNfsServer> StartAsync(ComplianceProtocol protocol, string scenario, CancellationToken cancellationToken)
+        {
+            return StartAsync(protocol, scenario, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Starts the server with <paramref name="delegations"/> as its delegation settings when not null.
+        /// </summary>
+        internal static async Task<ConformanceOpenNfsServer> StartAsync(ComplianceProtocol protocol, string scenario, NfsDelegationSettings? delegations, CancellationToken cancellationToken)
         {
             if (protocol != ComplianceProtocol.NfsV3 && protocol != ComplianceProtocol.NfsV40
                 && protocol != ComplianceProtocol.NfsV41 && protocol != ComplianceProtocol.NfsV42)
@@ -86,12 +95,17 @@ namespace Test.Shared.Compliance
                 Nfs42Port = protocol == ComplianceProtocol.NfsV42 ? ConformancePorts.Allocate() : 0,
             };
 
-            OpenNfsServerApplication application = new OpenNfsServerBuilder()
+            OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
                 .WithServerName("onfs-comp-conf")
                 .UseLocalFileSystem()
                 .UseFileHandleProvider(new PersistentMappingHandleProvider(Path.Combine(rootDirectory, "handles.json")))
-                .AddExport("/export", exportRoot)
-                .BuildApplication(options);
+                .AddExport("/export", exportRoot);
+            if (delegations is not null)
+            {
+                builder.UseDelegationSettings(delegations);
+            }
+
+            OpenNfsServerApplication application = builder.BuildApplication(options);
             ConformanceOpenNfsServer server = new ConformanceOpenNfsServer(application, rootDirectory, protocol);
             try
             {

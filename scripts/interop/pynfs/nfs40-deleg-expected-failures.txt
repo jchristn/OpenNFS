@@ -1,0 +1,6 @@
+# pynfs nfs4.0/testserver.py --minorversion=0 delegations writedelegations tests that are expected to fail against the OpenNFS
+# NFSv4.0 listener with delegations enabled (NfsDelegationSettings.Enabled = true).
+#
+# Same format as nfs41-expected-failures.txt. A failure not listed here fails the run, and so does a listed test that
+# passes. Compared by Compliance-NFSv4-0.PynfsNfs40DelegationsAgainstOpenNfs.
+# Every entry names the RFC text that permits our behaviour, or says plainly that it is an open gap.

@@ -54,6 +54,7 @@ namespace Test.Shared
                     TelemetrySuites.Create(),
                     NfsSeamSuites.Create(),
                     ClusterStateSuites.Create(),
+                    DelegationSuites.Create(),
                     NfsV40SeqidSuites.Create(),
                     ServerIdentitySuites.Create(),
                     SinglePortSuites.Create(),
