@@ -25,6 +25,7 @@ namespace Sample.OpenNfsServer
             int nfs42Port,
             string mappingPath,
             bool denyMounts,
+            bool enableDelegations,
             string? kerberosTargetSpn,
             string? kerberosKeytab,
             SampleTelemetrySettings telemetry)
@@ -47,12 +48,15 @@ namespace Sample.OpenNfsServer
             Nfs42Port = nfs42Port;
             MappingPath = mappingPath;
             DenyMounts = denyMounts;
+            EnableDelegations = enableDelegations;
             KerberosTargetSpn = kerberosTargetSpn;
             KerberosKeytab = kerberosKeytab;
             Telemetry = telemetry;
         }
 
         internal bool DenyMounts { get; }
+
+        internal bool EnableDelegations { get; }
 
         internal string ExportPath { get; }
 
@@ -101,6 +105,7 @@ namespace Sample.OpenNfsServer
             string defaultSourcePath = Path.Combine(Path.GetTempPath(), "OpenNFS.Sample", "Export");
             bool showHelp = false;
             bool denyMounts = false;
+            bool enableDelegations = false;
             string serverName = "OpenNFS Sample";
             string exportPath = "/exports/sample";
             string sourcePath = defaultSourcePath;
@@ -153,6 +158,7 @@ namespace Sample.OpenNfsServer
                 nfs42Port = ReadConfiguredPort(fileConfiguration.Nfs42Port, nfs42Port, "nfs42Port");
                 mappingPath = ResolveConfiguredPath(fileConfiguration.MappingPath, configDirectory) ?? mappingPath;
                 denyMounts = fileConfiguration.DenyMounts ?? denyMounts;
+                enableDelegations = fileConfiguration.EnableDelegations ?? enableDelegations;
                 kerberosTargetSpn = fileConfiguration.KerberosTargetSpn ?? kerberosTargetSpn;
                 kerberosKeytab = ResolveConfiguredPath(fileConfiguration.KerberosKeytab, configDirectory) ?? kerberosKeytab;
                 telemetry = fileConfiguration.Telemetry ?? telemetry;
@@ -170,6 +176,10 @@ namespace Sample.OpenNfsServer
 
                     case "--deny-mounts":
                         denyMounts = true;
+                        break;
+
+                    case "--enable-delegations":
+                        enableDelegations = true;
                         break;
 
                     case "--server-name":
@@ -296,6 +306,7 @@ namespace Sample.OpenNfsServer
                 nfs42Port,
                 normalizedMappingPath,
                 denyMounts,
+                enableDelegations,
                 kerberosTargetSpn,
                 normalizedKerberosKeytab,
                 telemetry);
@@ -324,6 +335,7 @@ namespace Sample.OpenNfsServer
                 "  --nfs42-port <port>        NFSv4.2 TCP port. Use 0 for an ephemeral port. Default: 5049",
                 "  --mapping-path <path>      Persistent filehandle mapping path. Default: <source-path>.handles.json",
                 "  --deny-mounts              Deny all mount requests while still starting the sample host.",
+                "  --enable-delegations       Grant NFSv4 read and write delegations (off by default).",
                 "  --kerberos-spn <spn>       Optional RPCSEC_GSS Kerberos target SPN (e.g. nfs/sample.example.test@EXAMPLE.TEST).",
                 "  --kerberos-keytab <path>   Optional path to a server keytab. Sets KRB5_KTNAME for the process.",
                 "  --no-telemetry             Do not start the Radiant telemetry host (OTLP export and Prometheus endpoint).",

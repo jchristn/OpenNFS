@@ -6,6 +6,7 @@ namespace Sample.OpenNfsServer
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Server;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.FileHandles;
     using Radiant;
     using Sample.OpenNfsServer.Providers;
@@ -52,6 +53,11 @@ namespace Sample.OpenNfsServer
 
                     OpenNfsKerberosMechanismOptions kerberosOptions = new OpenNfsKerberosMechanismOptions(configuration.KerberosTargetSpn);
                     builder.UseRpcSecGssMechanism(new OpenNfsKerberosMechanism(kerberosOptions));
+                }
+
+                if (configuration.EnableDelegations)
+                {
+                    builder.UseDelegationSettings(new NfsDelegationSettings { Enabled = true });
                 }
 
                 if (configuration.NfsPort > 0)

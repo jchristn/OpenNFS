@@ -80,35 +80,21 @@ namespace Test.Shared
                     });
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
                 await NfsV41DockerImages.EnsureLinuxClientAsync(cancellationToken).ConfigureAwait(false);
-                await StartClientAsync(readerName, port, cancellationToken).ConfigureAwait(false);
-                await StartClientAsync(writerName, port, cancellationToken).ConfigureAwait(false);
-
-                // The server grants once the backchannel answered CB_NULL; read until the reader holds a delegation.
-                ulong? reader = null;
-                DateTimeOffset deadline = DateTimeOffset.UtcNow + _StepTimeout;
-                while (reader is null)
+                try
                 {
-                    string first = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
-                    Require(first == FirstContent, "The reader reads the original content, got '" + first + "'.", recorder);
-                    reader = recorder.FirstReadGrantClient();
-                    if (reader is null)
-                    {
-                        Require(DateTimeOffset.UtcNow < deadline, "The reader was never granted a read delegation.", recorder);
-                        await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
-                    }
+                    await StartClientAsync(readerName, port, cancellationToken).ConfigureAwait(false);
+                    await StartClientAsync(writerName, port, cancellationToken).ConfigureAwait(false);
+                    await RunStepsAsync(readerName, writerName, exportRoot, recorder, cancellationToken).ConfigureAwait(false);
                 }
-
-                string cached = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
-                Require(cached == FirstContent, "The reader reads again under its delegation, got '" + cached + "'.", recorder);
-
-                string written = await ExecAsync(writerName, "printf '%s' '" + SecondContent + "' > /mnt/o/" + FileName + " && sync && echo WRITTEN", cancellationToken).ConfigureAwait(false);
-                Require(written == "WRITTEN", "The writer's write completes, got '" + written + "'.", recorder);
-                Require(File.ReadAllText(Path.Combine(exportRoot, FileName)) == SecondContent, "The server's file holds the writer's data.", recorder);
-                Require(recorder.RecallsOf(reader.Value) > 0, "The writer's OPEN for write recalled the reader's read delegation.", recorder);
-                Require(recorder.ReturnsOf(reader.Value) > 0, "The reader returned its delegation with DELEGRETURN.", recorder);
-
-                string after = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
-                Require(after == SecondContent, "After the recall the reader sees the writer's data, got '" + after + "'.", recorder);
+                finally
+                {
+                    // Unmount and remove the clients while the server still answers: a kernel client with a hard mount of
+                    // a server that is gone cannot be stopped.
+                    await UnmountAsync(readerName).ConfigureAwait(false);
+                    await UnmountAsync(writerName).ConfigureAwait(false);
+                    await DockerContainerCleanup.RemoveAsync(readerName).ConfigureAwait(false);
+                    await DockerContainerCleanup.RemoveAsync(writerName).ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -124,6 +110,54 @@ namespace Test.Shared
                 catch (UnauthorizedAccessException)
                 {
                 }
+            }
+        }
+
+        private static async Task RunStepsAsync(string readerName, string writerName, string exportRoot, RecordingNfsDelegations recorder, CancellationToken cancellationToken)
+        {
+
+            // The server grants once the backchannel answered CB_NULL; read until the reader holds a delegation.
+            ulong? reader = null;
+            DateTimeOffset deadline = DateTimeOffset.UtcNow + _StepTimeout;
+            while (reader is null)
+            {
+                string first = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
+                Require(first == FirstContent, "The reader reads the original content, got '" + first + "'.", recorder);
+                reader = recorder.FirstReadGrantClient();
+                if (reader is null)
+                {
+                    Require(DateTimeOffset.UtcNow < deadline, "The reader was never granted a read delegation.", recorder);
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            string cached = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
+            Require(cached == FirstContent, "The reader reads again under its delegation, got '" + cached + "'.", recorder);
+
+            string written = await ExecAsync(writerName, "printf '%s' '" + SecondContent + "' > /mnt/o/" + FileName + " && sync && echo WRITTEN", cancellationToken).ConfigureAwait(false);
+            Require(written == "WRITTEN", "The writer's write completes, got '" + written + "'.", recorder);
+            Require(File.ReadAllText(Path.Combine(exportRoot, FileName)) == SecondContent, "The server's file holds the writer's data.", recorder);
+            Require(recorder.RecallsOf(reader.Value) > 0, "The writer's OPEN for write recalled the reader's read delegation.", recorder);
+            Require(recorder.ReturnsOf(reader.Value) > 0, "The reader returned its delegation with DELEGRETURN.", recorder);
+
+            string after = await ExecAsync(readerName, "cat /mnt/o/" + FileName, cancellationToken).ConfigureAwait(false);
+            Require(after == SecondContent, "After the recall the reader sees the writer's data, got '" + after + "'.", recorder);
+        }
+
+        private static async Task UnmountAsync(string containerName)
+        {
+            try
+            {
+                _ = await DockerCli.RunAsync(
+                    new List<string> { "exec", containerName, "sh", "-c", "umount -f /mnt/o || umount -l /mnt/o || true" },
+                    CancellationToken.None,
+                    timeout: TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (TimeoutException)
+            {
             }
         }
 
