@@ -559,12 +559,15 @@ namespace Test.Shared
             const string scenario = "CancelDuringBlockedWrite";
             await RunGuardedAsync(scenario, async () =>
             {
+                // Set once the caller has cancelled. Until then the first connection is not read, so the client's large write
+                // fills the socket buffers and blocks; afterwards the server drains it and sees the client's close. A fixed
+                // stall either ended before the cancel or outlasted the three seconds the server gets to see the close.
+                TaskCompletionSource<bool> callCancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 await using MisbehavingRpcServer server = MisbehavingRpcServer.Start(async (connection, token) =>
                 {
                     if (connection.Index == 0)
                     {
-                        // Do not read: the client's large write fills the socket buffers and blocks.
-                        await Task.Delay(TimeSpan.FromMilliseconds(6000), token).ConfigureAwait(false);
+                        await callCancelled.Task.WaitAsync(token).ConfigureAwait(false);
                         return;
                     }
 
@@ -583,6 +586,7 @@ namespace Test.Shared
                             new OpenNfsV3ProcedureRequest(0, payload, OpenNfsRetryMode.UseClientPolicy),
                             OpenNfsOperationIdempotency.Idempotent,
                             token)).ConfigureAwait(false);
+                    callCancelled.TrySetResult(true);
 
                     System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
                     while (OpenPooledConnections(client) != 0 && waited.Elapsed < TimeSpan.FromMilliseconds(800))
@@ -599,6 +603,7 @@ namespace Test.Shared
                 }
                 catch
                 {
+                    callCancelled.TrySetResult(true);
                     await client.DisposeAsync().ConfigureAwait(false);
                     throw;
                 }
