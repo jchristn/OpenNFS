@@ -204,6 +204,32 @@ namespace Test.Shared
             Require(portmapper.Queries.Count == 2, "Expected discovery to query the portmapper once per program, but observed " + portmapper.Queries.Count + " queries.");
         }
 
+        internal static async Task ExecutePortmapperDiscoveryResendsAfterServerCloseAsync(CancellationToken cancellationToken)
+        {
+            await using EphemeralOpenNfsServer server = await EphemeralOpenNfsServer.StartAsync(cancellationToken).ConfigureAwait(false);
+            await using InProcessPortmapper portmapper = InProcessPortmapper.Start(
+                new Dictionary<(uint Program, uint Version, uint Protocol), uint>
+                {
+                    [(100005, 3, 6)] = (uint)server.MountPort,
+                    [(100003, 3, 6)] = (uint)server.NfsPort,
+                },
+                closeWhenTheNextCallArrives: true);
+
+            await using OpenNfsClient client = new OpenNfsClientBuilder()
+                .WithServer("127.0.0.1")
+                .WithPortmapperDiscovery()
+                .WithPortmapperPort(portmapper.Port)
+                .Build();
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            // The NFSv3 GETPORT goes out on the pooled connection that answered the MOUNT GETPORT; the portmapper closes that
+            // connection when it arrives, and the client sends it again on a new connection.
+            Require(portmapper.UnansweredCalls == 1, "Expected the NFSv3 GETPORT to reach the reused connection that the portmapper then closed, but " + portmapper.UnansweredCalls + " calls went unanswered.");
+            Require(client.DiscoveredMountEndpoint?.Port == server.MountPort, "Expected ConnectAsync to discover the MOUNT v3 port through the portmapper.");
+            Require(client.DiscoveredNfsEndpoint?.Port == server.NfsPort, "Expected the NFSv3 GETPORT that crossed the portmapper's close to be sent again on a new connection.");
+            Require(portmapper.Queries.Count == 2, "Expected one answered query per program, but observed " + portmapper.Queries.Count + " queries.");
+        }
+
         internal static async Task ExecutePortmapperExplicitEndpointsWinAsync(CancellationToken cancellationToken)
         {
             await using EphemeralOpenNfsServer server = await EphemeralOpenNfsServer.StartAsync(cancellationToken).ConfigureAwait(false);

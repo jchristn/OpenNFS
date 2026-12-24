@@ -5,6 +5,7 @@ namespace OpenNFS.Client.Internal
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
+    using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.RpcMessages;
@@ -136,6 +137,15 @@ namespace OpenNFS.Client.Internal
                 catch (OpenNfsConnectionUnavailableException) when (attempt < 4 && !cancellationToken.IsCancellationRequested)
                 {
                     // Nothing was sent on the selected connection; pick or open another one.
+                }
+                catch (IOException exception) when (reused && !cancellationToken.IsCancellationRequested && IsClosedByServer(exception))
+                {
+                    // The reused connection was closed by the server before it answered: the call may have crossed the
+                    // server's close of an idle connection. The pipeline decides whether the call can be sent again.
+                    throw new OpenNfsReusedConnectionClosedException(
+                        "The pooled connection to " + endpoint.Host + ":" + endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + " was closed by the server before it answered '" + operationName + "'.",
+                        exception);
                 }
             }
         }
@@ -316,6 +326,29 @@ namespace OpenNFS.Client.Internal
                     connection.Retire(OpenNfsTelemetryNames.ReasonIdle);
                 }
             }
+        }
+
+        private static bool IsClosedByServer(Exception exception)
+        {
+            // A graceful close at a record boundary, or a reset (a server that closes a socket with an unread call resets
+            // the connection, and on Windows a reset also discards a close that had not been read yet).
+            for (Exception? current = exception; current is not null; current = current.InnerException)
+            {
+                if (current is OpenNfsConnectionClosedByPeerException)
+                {
+                    return true;
+                }
+
+                if (current is SocketException socketException
+                    && (socketException.SocketErrorCode == SocketError.ConnectionReset
+                        || socketException.SocketErrorCode == SocketError.ConnectionAborted
+                        || socketException.SocketErrorCode == SocketError.Shutdown))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void ThrowIfDisposed()
