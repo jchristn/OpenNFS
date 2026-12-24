@@ -1,7 +1,9 @@
 namespace OpenNFS.Server.FileSystems
 {
     using System;
+    using System.Globalization;
     using System.IO;
+    using System.Runtime.InteropServices;
 
     /// <summary>
     /// Host calls of <see cref="LocalNfsFileSystem"/> that never follow a symbolic link in the last component of a path,
@@ -12,6 +14,14 @@ namespace OpenNFS.Server.FileSystems
     /// </summary>
     internal static class LocalNfsFileSystemNoFollow
     {
+        private const int UnixErrorNotPermitted = 1;
+        private const int UnixErrorNotFound = 2;
+        private const int UnixErrorAccessDenied = 13;
+        private const int WindowsErrorFileNotFound = 2;
+        private const int WindowsErrorPathNotFound = 3;
+        private const int WindowsErrorAccessDenied = 5;
+        private const uint WindowsMoveFileReplaceExisting = 0x1U;
+
         /// <summary>
         /// Reports whether the path names a directory itself (not a symbolic link to one), without following a link.
         /// </summary>
@@ -82,6 +92,58 @@ namespace OpenNFS.Server.FileSystems
             return stream;
         }
 
+        /// <summary>
+        /// Renames an entry itself, never the object a symbolic link points to (RFC 8881 18.26: RENAME renames the
+        /// link). <see cref="File.Move(string, string, bool)"/> follows a link to check that its source is a file, so it
+        /// refuses a link to a directory as missing; this uses rename(2) on Linux and macOS and MoveFileExW on Windows,
+        /// neither of which follows a link in either path.
+        /// </summary>
+        /// <exception cref="FileNotFoundException">Thrown when the source is missing.</exception>
+        /// <exception cref="UnauthorizedAccessException">Thrown when the host denied the rename.</exception>
+        /// <exception cref="IOException">Thrown when the destination exists and may not be replaced, or the host call failed.</exception>
+        internal static void RenameEntry(string sourcePath, string destinationPath, bool replaceExistingDestination)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(sourcePath);
+            ArgumentException.ThrowIfNullOrEmpty(destinationPath);
+            if (!EntryExists(sourcePath))
+            {
+                throw new FileNotFoundException("The source path does not exist.", sourcePath);
+            }
+
+            if (!replaceExistingDestination && EntryExists(destinationPath))
+            {
+                throw new IOException("The destination '" + destinationPath + "' already exists.");
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                uint flags = replaceExistingDestination ? WindowsMoveFileReplaceExisting : 0U;
+                if (!MoveFileExW(sourcePath, destinationPath, flags))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    throw error switch
+                    {
+                        WindowsErrorFileNotFound or WindowsErrorPathNotFound => new FileNotFoundException("The source path does not exist.", sourcePath),
+                        WindowsErrorAccessDenied => new UnauthorizedAccessException("The host denied renaming '" + sourcePath + "' to '" + destinationPath + "'."),
+                        _ => new IOException("Renaming '" + sourcePath + "' to '" + destinationPath + "' failed with Windows error " + error.ToString(CultureInfo.InvariantCulture) + "."),
+                    };
+                }
+
+                return;
+            }
+
+            if (rename(sourcePath, destinationPath) != 0)
+            {
+                int errno = Marshal.GetLastWin32Error();
+                throw errno switch
+                {
+                    UnixErrorNotFound => new FileNotFoundException("The source path does not exist.", sourcePath),
+                    UnixErrorNotPermitted or UnixErrorAccessDenied => new UnauthorizedAccessException("The host denied renaming '" + sourcePath + "' to '" + destinationPath + "'."),
+                    _ => new IOException("Renaming '" + sourcePath + "' to '" + destinationPath + "' failed with errno " + errno.ToString(CultureInfo.InvariantCulture) + ".", errno),
+                };
+            }
+        }
+
         private static bool TryGetAttributes(string path, out FileAttributes attributes)
         {
             try
@@ -106,5 +168,12 @@ namespace OpenNFS.Server.FileSystems
                 return false;
             }
         }
+
+        [DllImport("libc", EntryPoint = "rename", SetLastError = true, CharSet = CharSet.Ansi)]
+        private static extern int rename(string oldPath, string newPath);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool MoveFileExW(string existingFileName, string newFileName, uint flags);
     }
 }
