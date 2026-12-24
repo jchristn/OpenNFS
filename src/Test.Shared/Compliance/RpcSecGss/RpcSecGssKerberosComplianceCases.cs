@@ -12,6 +12,7 @@ namespace Test.Shared.Compliance
     using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Server;
+    using Test.Shared.Infrastructure;
     using Test.Shared.Kerberos;
     using Touchstone.Core;
 
@@ -62,7 +63,7 @@ namespace Test.Shared.Compliance
                     new[] { "INTEGRITY_SERVICE", "PRIVACY_SERVICE", "KRB5_PER_MESSAGE_TOKENS" }, ProtectedDataAsync,
                     errors: new[] { "KRB5_PER_MESSAGE_TOKENS:GARBAGE_ARGS" }),
                 ComplianceCases.Server(p, "KerberosKeysChosenPerRealmConnectionAndExport",
-                    "One server accepts principals of two realms with a key set per realm: the host's acceptor is asked for the ticket's realm, service principal, encryption type and key version with the connection and, after MOUNT MNT on that connection, the export; NfsCallerContext carries the client principal, realm and service principal; a principal the acceptor refuses gets GSS_S_FAILURE (RFC 4120 3.2.3, RFC 2203 5.2.3.1)",
+                    "One server accepts principals of two realms with a key set per realm: the host's acceptor is asked for the ticket's realm, service principal, encryption type and key version with the connection and, after MOUNT MNT or NFSv4.0 SECINFO on that connection, the export; NfsCallerContext carries the client principal, realm and service principal; a principal the acceptor refuses gets GSS_S_FAILURE (RFC 4120 3.2.3, RFC 2203 5.2.3.1)",
                     new[] { "KRB5_KEY_SELECTION", "KRB5_CONTEXT_ACCEPTANCE" }, KeySelectionAsync),
                 ComplianceCases.Server(p, "KerberosContextEndsWithTicketOrDestroy",
                     "A Kerberos context ends when its ticket expires and when it is destroyed; its calls then get RPCSEC_GSS_CREDPROBLEM so the client creates a new one (RFC 2203 5.3.3.3, 5.4, RFC 4121 4.1)",
@@ -432,6 +433,15 @@ namespace Test.Shared.Compliance
 
                 // A principal the host refuses.
                 await RequireRefusedAsync(wire, KerberosTestContext.Create(realmA.Issue(RecordingKerberosAcceptor.RefusedPrincipal)).Token, RpcSecGssMajorStatus.Failure, 0, "a principal the acceptor refuses", cancellationToken).ConfigureAwait(false);
+
+                // NFSv4.0 SECINFO (RFC 7530 Section 16.31) names the export too: a context created after it on that connection gets the hint.
+                await using RpcComplianceWire v40 = await RpcComplianceWire.ConnectAsync(server.Nfs40Port, cancellationToken).ConfigureAwait(false);
+                RpcMessageEnvelope secinfo = await v40.CallAsync(RpcMessageFactory.CreateCall(KerberosRpcTestClient.NextXid(), 100003U, 4U, HardeningGssNfs40Payloads.CompoundProcedure, HardeningDecodeHarness.CreateAuthSys(), RpcAuthenticationCodec.CreateNone(), HardeningGssNfs40Payloads.SecurityInfo("hello.txt")), cancellationToken).ConfigureAwait(false);
+                TransportSuiteSupport.RequireAccepted(secinfo, accept_stat.SUCCESS, "NFSv4.0 PUTROOTFH, SECINFO hello.txt with AUTH_SYS");
+                HardeningGssNfs40Payloads.ReadSecurityInfo(secinfo.ProcedurePayload.ToArray());
+                await KerberosRpcTestClient.EstablishAsync(v40, 100003U, 4U, KerberosTestContext.Create(realmB.Issue("carol")), cancellationToken).ConfigureAwait(false);
+                OpenNfsKerberosKeyRequest afterSecinfo = acceptor.KeyRequests.ToArray().Last();
+                Require(afterSecinfo.ExportHint == "/data" && afterSecinfo.LocalEndPoint?.Port == server.Nfs40Port, "After NFSv4.0 PUTROOTFH (the /data root), SECINFO hello.txt the key request must name /data on the NFSv4.0 connection; got '" + afterSecinfo.ExportHint + "' on port " + afterSecinfo.LocalEndPoint?.Port + ".");
 
                 // A fresh connection has no export hint.
                 await using RpcComplianceWire fresh = await RpcComplianceWire.ConnectAsync(server.MountPort, cancellationToken).ConfigureAwait(false);

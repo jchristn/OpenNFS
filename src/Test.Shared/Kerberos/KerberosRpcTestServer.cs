@@ -29,6 +29,8 @@ namespace Test.Shared.Kerberos
 
         internal int NfsPort => _Application.NfsPort;
 
+        internal int Nfs40Port => _Application.Nfs40Port;
+
         internal int Nfs41Port => _Application.Nfs41Port;
 
         internal OpenNfsManagedKerberosMechanism Mechanism { get; }
@@ -40,6 +42,7 @@ namespace Test.Shared.Kerberos
             string rootDirectory = Path.Combine(Path.GetTempPath(), "OpenNFS.KerberosAcceptor", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(rootDirectory, "data"));
             Directory.CreateDirectory(Path.Combine(rootDirectory, "other"));
+            File.WriteAllText(Path.Combine(rootDirectory, "data", "hello.txt"), "hello");
             OpenNfsManagedKerberosMechanism mechanism = new OpenNfsManagedKerberosMechanism(options);
             TransportSecurityRecordingFileSystem fileSystem = new TransportSecurityRecordingFileSystem();
             OpenNfsServerApplication application = new OpenNfsServerBuilder()
@@ -51,7 +54,7 @@ namespace Test.Shared.Kerberos
                 {
                     ListenerAddress = "127.0.0.1",
                     EnableNfsV3 = true,
-                    EnableNfs40 = false,
+                    EnableNfs40 = true,
                     EnableNfs41 = enableNfs41,
                     MountPort = 0,
                     NfsPort = 0,
