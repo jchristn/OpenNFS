@@ -5,7 +5,7 @@ OpenNFS 0.3.1 is alpha. This page lists what it does not do, and what has not be
 ## Platforms
 
 - **Windows is tested in CI, not in production.** The full and AOT suites pass on GitHub `windows-latest` since 0.3.1 (the 0.3.0 run 51374275428 found the gaps fixed in 0.3.1 or listed on this page). Docker-backed interop cases do not run on Windows (below), and no Windows-hosted server has been exercised by real NFS clients. Development and verification have been on macOS (Apple silicon) and on Linux in Docker.
-- `.github/workflows/tests.yaml` runs the suite on Ubuntu, Windows and macOS. The hosted macOS and Windows runners have no Linux Docker engine, so every Docker-backed case (kernel client, knfsd, nfs-ganesha, pynfs, Connectathon, the Kerberos KDC) reports Skipped there with the probe's reason; only `ubuntu-latest` runs them.
+- `.github/workflows/tests.yaml` runs the suite on Ubuntu, Windows and macOS. The hosted macOS and Windows runners have no Linux Docker engine, so every Docker-backed case (kernel client, knfsd, nfs-ganesha, pynfs, Connectathon, the Kerberos KDC) reports Skipped there with the probe's reason; only `ubuntu-latest` runs them. On Ubuntu each Docker case runs twice per run, in the net10.0 step and in the AOT job; the net8.0 step sets `OPENNFS_SKIP_DOCKER=1`, so they report Skipped there and are not run on net8.0 in CI. Every other case runs on net8.0, net10.0 and AOT on all three runners.
 - RPC-with-TLS needs TLS 1.3, which the .NET TLS stack on macOS lacks, so TLS handshakes need Linux. The Docker Desktop kernel has no kernel TLS, so the Linux kernel client's `xprtsec=tls` and `xprtsec=mtls` mounts have not been run; those cases skip. See [rpc-with-tls.md](rpc-with-tls.md).
 
 ## Protocol

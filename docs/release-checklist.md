@@ -6,7 +6,7 @@ Use this checklist before any branch claims that a protocol version or security 
 
 - `dotnet build src/OpenNFS.sln -c Release -m:1` passes with no warnings promoted to errors and no failed projects.
 - `pwsh ./scripts/Generate-Xdr.ps1 -Check` passes with no generator drift.
-- `dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework <tfm> -- --results artifacts/touchstone-results-<tfm>.json` passes on both `net8.0` and `net10.0` (the runner multi-targets, so `--framework` is required), including `MountSessionSuites` and the Docker-backed `InteropMountSessionSuites`.
+- `dotnet run --project src/Test.Automated/Test.Automated.csproj -c Release --no-build --framework <tfm> -- --results artifacts/touchstone-results-<tfm>.json` passes on both `net8.0` and `net10.0` (the runner multi-targets, so `--framework` is required), including `MountSessionSuites` and the Docker-backed `InteropMountSessionSuites`. Do not set `OPENNFS_SKIP_DOCKER` for this gate; CI sets it on its net8.0 step only, because the net10.0 step and the AOT job run the Docker cases there.
 - The framework hosts `Test.Xunit3` and `Test.Nunit` build as part of the solution build. They run the same `Test.Shared` descriptors as `Test.Automated` for IDE test explorers; `dotnet test src/Test.Xunit3` and `dotnet test src/Test.Nunit` are optional local runs, not release gates.
 - The `Tests` GitHub Actions workflow (`.github/workflows/tests.yaml`) is green for the release commit.
 - `pwsh ./scripts/release/Assert-NoSkippedTests.ps1` passes on the release branch.
