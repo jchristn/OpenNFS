@@ -69,6 +69,7 @@ namespace Test.Shared
                     HardeningConfineSuites.Create(),
                     HardeningV42Suites.Create(),
                     HardeningGssSuites.Create(),
+                    KerberosAcceptorSuites.Create(),
                     HardeningLimitSuites.Create(),
                     HardeningIoLimitSuites.Create()
                 };

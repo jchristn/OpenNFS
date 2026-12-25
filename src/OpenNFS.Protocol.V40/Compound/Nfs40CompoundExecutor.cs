@@ -1578,6 +1578,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 return CreateSecurityInfoResult(nfsstat4.NFS4ERR_NOTSUPP);
             }
 
+            // Recorded so an RPCSEC_GSS context created next on this connection can have its keys chosen per export.
+            NfsCallerContextScope.Current?.Connection?.NoteSecurityExport(refreshedHandle.Target.ExportPath);
             return CreateSecurityInfoResult(
                 nfsstat4.NFS4_OK,
                 new SECINFO4resok

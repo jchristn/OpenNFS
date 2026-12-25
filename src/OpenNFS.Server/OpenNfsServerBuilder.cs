@@ -4,6 +4,7 @@ namespace OpenNFS.Server
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
@@ -422,6 +423,23 @@ namespace OpenNFS.Server
             ArgumentNullException.ThrowIfNull(options);
             _RpcSecGssMechanism = mechanism;
             _RpcSecGssOptions = new RpcSecGssServerOptions { SequenceWindowSize = options.SequenceWindowSize, MaximumContexts = options.MaximumContexts };
+            return this;
+        }
+
+        /// <summary>
+        /// Registers the managed Kerberos V5 RPCSEC_GSS mechanism (<see cref="OpenNfsManagedKerberosMechanism"/>), whose
+        /// service keys come from <see cref="OpenNfsManagedKerberosMechanismOptions.Acceptor"/>, so one server accepts
+        /// principals of several realms with a key set per realm, connection or export. Equivalent to
+        /// <c>UseRpcSecGssMechanism(new OpenNfsManagedKerberosMechanism(options))</c>. The system-GSSAPI
+        /// <c>OpenNfsKerberosMechanism</c> stays available through <see cref="UseRpcSecGssMechanism(IRpcSecGssMechanism)"/>.
+        /// </summary>
+        /// <param name="options">The mechanism options; read once.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseManagedKerberos(OpenNfsManagedKerberosMechanismOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            _RpcSecGssMechanism = new OpenNfsManagedKerberosMechanism(options);
             return this;
         }
 

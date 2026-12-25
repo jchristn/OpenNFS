@@ -183,7 +183,7 @@ Point several instances at the same `INfsStateStore` and give them one filehandl
 
 ### Security
 
-The server runs RPCSEC_GSS on every listener once a mechanism is registered (`UseRpcSecGssMechanism`). `OpenNfsKerberosMechanism` provides Kerberos V5 through `NegotiateAuthentication`, and the Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` against an MIT KDC in Docker. Integrity and privacy need the net10.0 build, because .NET 8 exposes no GSS MIC functions. `UseTls` adds RPC-with-TLS: every listener answers the `AUTH_TLS` probe and upgrades the connection to TLS 1.3, optionally with mutual TLS, and can refuse cleartext. [docs/hardening-gss.md](docs/hardening-gss.md) and [docs/rpc-with-tls.md](docs/rpc-with-tls.md) have the setup.
+The server runs RPCSEC_GSS on every listener once a mechanism is registered (`UseRpcSecGssMechanism`). `OpenNfsKerberosMechanism` provides Kerberos V5 through `NegotiateAuthentication`, and the Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` against an MIT KDC in Docker. Integrity and privacy need the net10.0 build, because .NET 8 exposes no GSS MIC functions. To accept several realms with a keytab per realm (or keys chosen per connection), `UseManagedKerberos` registers a managed Kerberos V5 acceptor that takes its keys from a host callback and runs on both frameworks. `UseTls` adds RPC-with-TLS: every listener answers the `AUTH_TLS` probe and upgrades the connection to TLS 1.3, optionally with mutual TLS, and can refuse cleartext. [docs/hardening-gss.md](docs/hardening-gss.md) and [docs/rpc-with-tls.md](docs/rpc-with-tls.md) have the setup.
 
 MOUNT v3 follows RFC 1813 5.1.1 and 5.2: `MNT`, `UMNT` and `UMNTALL` need AUTH_SYS or RPCSEC_GSS, and with AUTH_NONE they get `AUTH_ERROR` `AUTH_TOOWEAK`, whether or not the path is exported. `NULL`, `DUMP` and `EXPORT` (`showmount`) still answer AUTH_NONE. An export meant for anonymous clients opts in with `AllowAuthNoneMount`:
 
@@ -227,7 +227,7 @@ dotnet run --project src/Sample.OpenNfsServer -c Release -- --config src/Sample.
 dotnet run --project src/Sample.OpenNfsServer -c Release -- --help
 ```
 
-The sample config serves `/exports/sample` from `sample-data/export` next to the file, with MOUNT on 20048, NFSv3 on 2049 and NFSv4.0 on 3049. Other options set the listener ports, owner and group mapping, Kerberos (`--kerberos-spn`, `--kerberos-keytab`) and telemetry (`--otlp-endpoint`, `--prometheus-port`, `--no-telemetry`).
+The sample config serves `/exports/sample` from `sample-data/export` next to the file, with MOUNT on 20048, NFSv3 on 2049 and NFSv4.0 on 3049. Other options set the listener ports, owner and group mapping, Kerberos (`--kerberos-spn`, `--kerberos-keytab`, or `--kerberos-managed-keytab` once per realm) and telemetry (`--otlp-endpoint`, `--prometheus-port`, `--no-telemetry`).
 
 `src/OpenNFS.TestServer` and `src/OpenNFS.TestClient` are menu-driven consoles for poking at a server or client by hand. [docs/manual-testing.md](docs/manual-testing.md) walks through them.
 

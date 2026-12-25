@@ -1,6 +1,7 @@
 namespace Sample.OpenNfsServer
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Text.Json;
 
@@ -28,7 +29,8 @@ namespace Sample.OpenNfsServer
             bool enableDelegations,
             string? kerberosTargetSpn,
             string? kerberosKeytab,
-            SampleTelemetrySettings telemetry)
+            SampleTelemetrySettings telemetry,
+            IReadOnlyList<string>? kerberosManagedKeytabs = null)
         {
             ShowHelp = showHelp;
             ServerName = serverName;
@@ -52,6 +54,7 @@ namespace Sample.OpenNfsServer
             KerberosTargetSpn = kerberosTargetSpn;
             KerberosKeytab = kerberosKeytab;
             Telemetry = telemetry;
+            KerberosManagedKeytabs = kerberosManagedKeytabs ?? Array.Empty<string>();
         }
 
         internal bool DenyMounts { get; }
@@ -96,6 +99,11 @@ namespace Sample.OpenNfsServer
 
         internal string? KerberosKeytab { get; }
 
+        /// <summary>
+        /// Gets the keytabs of the managed Kerberos acceptor (one or more per realm), or an empty list when it is off.
+        /// </summary>
+        internal IReadOnlyList<string> KerberosManagedKeytabs { get; }
+
         internal SampleTelemetrySettings Telemetry { get; }
 
         internal static SampleServerConfiguration Parse(string[] args)
@@ -125,6 +133,7 @@ namespace Sample.OpenNfsServer
             string? configPath = null;
             string? kerberosTargetSpn = null;
             string? kerberosKeytab = null;
+            List<string> kerberosManagedKeytabs = new List<string>();
             SampleTelemetrySettings telemetry = new SampleTelemetrySettings();
 
             for (int index = 0; index < args.Length; index++)
@@ -258,6 +267,10 @@ namespace Sample.OpenNfsServer
                         kerberosKeytab = ReadRequiredValue(args, ref index, "--kerberos-keytab");
                         break;
 
+                    case "--kerberos-managed-keytab":
+                        kerberosManagedKeytabs.Add(Path.GetFullPath(ReadRequiredValue(args, ref index, "--kerberos-managed-keytab")));
+                        break;
+
                     case "--no-telemetry":
                         telemetry.Enabled = false;
                         break;
@@ -309,7 +322,8 @@ namespace Sample.OpenNfsServer
                 enableDelegations,
                 kerberosTargetSpn,
                 normalizedKerberosKeytab,
-                telemetry);
+                telemetry,
+                kerberosManagedKeytabs);
         }
 
         internal static string GetUsage()
@@ -338,6 +352,8 @@ namespace Sample.OpenNfsServer
                 "  --enable-delegations       Grant NFSv4 read and write delegations (off by default).",
                 "  --kerberos-spn <spn>       Optional RPCSEC_GSS Kerberos target SPN (e.g. nfs/sample.example.test@EXAMPLE.TEST).",
                 "  --kerberos-keytab <path>   Optional path to a server keytab. Sets KRB5_KTNAME for the process.",
+                "  --kerberos-managed-keytab <path>  Serve RPCSEC_GSS with the managed Kerberos acceptor and the keys of this keytab;",
+                "                             repeat once per realm. Needs no system GSSAPI. Overrides --kerberos-spn.",
                 "  --no-telemetry             Do not start the Radiant telemetry host (OTLP export and Prometheus endpoint).",
                 "  --otlp-endpoint <url>      OTLP collector endpoint for traces and metrics. Default: http://127.0.0.1:4317",
                 "  --prometheus-port <port>   Serve Prometheus metrics in-process on this port (enables the endpoint).",
