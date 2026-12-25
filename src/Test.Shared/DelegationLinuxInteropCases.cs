@@ -4,8 +4,6 @@ namespace Test.Shared
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
-    using System.Net;
-    using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
@@ -22,12 +20,10 @@ namespace Test.Shared
     /// </summary>
     internal static class DelegationLinuxInteropCases
     {
-        private const string ContainerPrefix = "onfs-deleg-";
+        private const string ContainerPrefix = "onfs-v41-deleg-";
         private const string FileName = "coherence.txt";
         private const string FirstContent = "version-1-from-host";
         private const string SecondContent = "version-2-from-client-b";
-        private const int FirstListenerPort = 23100;
-        private const int LastListenerPort = 23149;
         private static readonly TimeSpan _StepTimeout = TimeSpan.FromSeconds(90);
 
         internal static IReadOnlyList<TestCaseDescriptor> CreateCases()
@@ -57,7 +53,7 @@ namespace Test.Shared
             RecordingNfsDelegations recorder = new RecordingNfsDelegations();
             try
             {
-                int port = AllocatePort();
+                int port = NfsV41DockerEnvironment.AllocateListenerPort();
                 await using OpenNfsServerApplication application = new OpenNfsServerBuilder()
                     .WithServerName("onfs-deleg-interop")
                     .UseLocalFileSystem()
@@ -213,28 +209,6 @@ namespace Test.Shared
             {
                 throw new InvalidOperationException(message + " Delegation events: " + string.Join("; ", recorder.Events));
             }
-        }
-
-        private static int AllocatePort()
-        {
-            for (int port = FirstListenerPort; port <= LastListenerPort; port++)
-            {
-                TcpListener probe = new TcpListener(IPAddress.Loopback, port);
-                try
-                {
-                    probe.Start();
-                    return port;
-                }
-                catch (SocketException)
-                {
-                }
-                finally
-                {
-                    probe.Stop();
-                }
-            }
-
-            throw new InvalidOperationException("No free TCP port in the delegation interop range " + FirstListenerPort + "-" + LastListenerPort + ".");
         }
     }
 }

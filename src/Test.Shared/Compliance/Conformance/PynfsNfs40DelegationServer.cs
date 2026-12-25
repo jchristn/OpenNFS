@@ -55,7 +55,7 @@ namespace Test.Shared.Compliance
         /// Starts the server.
         /// </summary>
         /// <param name="lease">The lease clients get.</param>
-        /// <param name="helperPort">The fixed port of the server helper endpoint.</param>
+        /// <param name="helperPort">The port of the server helper endpoint, from <see cref="ConformancePorts"/>.</param>
         /// <returns>The running server.</returns>
         internal static PynfsNfs40DelegationServer Start(TimeSpan lease, int helperPort)
         {

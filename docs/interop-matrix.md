@@ -116,18 +116,21 @@ Run on 2026-12-23 against servers built with `NfsDelegationSettings { Enabled = 
 | `nfs4.1/testserver.py --minorversion=1 deleg callback` | `Compliance-NFSv4-1.PynfsNfs41DelegationsAgainstOpenNfs` | 14 tests run, 11 passed, 3 failed, all listed in `nfs41-deleg-expected-failures.txt`: `DELEG24` and `DELEG25` need `FATTR4_OPEN_ARGUMENTS` (RFC 9754), and `CALLBACK1` closes a file with a lock held (`NFS4ERR_LOCKS_HELD`, RFC 8881 9.8) and expects `CB_NOTIFY_LOCK`, which is OPTIONAL. |
 | `nfs4.1/testserver.py --minorversion=2 deleg callback` | `Compliance-NFSv4-2.PynfsMinorVersion2DelegationsAgainstOpenNfs` | Same 14 tests and result as minor version 1 (`nfs42-deleg-expected-failures.txt`). |
 
-The NFSv4.0 run uses a 45 second lease (pynfs waits one lease for each revocation test) and publishes host ports 23150
-to 23165 for the pynfs callback servers, because Docker Desktop does not route the server's callback connections to the
-container's own address. pynfs `DELEG16` to `DELEG20` change a file on the server outside NFS through
-`--serverhelper`; the helper calls `OpenNfsServer.RecallDelegationsAsync` until the file is clear and then changes it,
-on host port 23166.
+The NFSv4.0 run uses a 45 second lease (pynfs waits one lease for each revocation test) and publishes a block of 16
+host loopback ports for the pynfs callback servers, because Docker Desktop does not route the server's callback
+connections to the container's own address. The block is the first free one of the two in the range reserved for it,
+21400 to 21431. pynfs `DELEG16` to `DELEG20` change a file on the server outside NFS through `--serverhelper`; the
+helper calls `OpenNfsServer.RecallDelegationsAsync` until the file is clear and then changes it. The helper endpoint and
+the OpenNFS listener take their ports from the conformance range (21370 to 21399), and the pynfs containers are named
+`onfs-comp-conf-pynfs-deleg-*`, like the other conformance containers (`onfs-comp-conf-<tool>-*`).
 
 ### Linux kernel client with delegations
 
 `DelegationSuites.LinuxKernelClientsReadDelegationRecalledByWrite` (Docker, privileged): two Linux kernel clients mount
 the NFSv4.1 listener with `vers=4.1`. The first reads a file and holds a read delegation; the second writes it, which
 recalls the delegation (`CB_RECALL`, then `DELEGRETURN`); the server's file holds the new data and the first client then
-reads the new data. Passed on 2026-12-23.
+reads the new data. The clients run in containers named `onfs-v41-deleg-*`, and the listener takes its port from the
+NFSv4.1 interop range (21100 to 21149), as the other NFSv4.1 Docker interop cases do. Passed on 2026-12-23.
 
 To rerun (any case id from the tables; knfsd self-checks serialize on `OPENNFS_KNFSD_LOCK_DIRECTORY`):
 
@@ -136,3 +139,23 @@ dotnet build src/Test.Automated -c Release
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --test Compliance-NFSv4-1.Cthon04AgainstOpenNfs
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --suite Compliance-NFSv3,Compliance-NFSv4-0,Compliance-NFSv4-1,Compliance-NFSv4-2 --tag interop
 ```
+
+## Docker names and host ports
+
+Every Docker object a test creates starts with `onfs-`, followed by the area that owns it, so a leftover container
+says where it came from and the cleanup code can remove its own objects by name without touching anyone else's. Host
+listeners use ports reserved for their area, and where the area has a range the code probes for a free port in it, so
+a busy port or a second run on the same host moves to the next one instead of failing. The ranges in use:
+
+| Area | Container prefix | Host ports |
+| --- | --- | --- |
+| Seam interop (`NfsSeamSupport`) | `onfs-seam-` | 21000 to 21099 |
+| NFSv4.1 interop, including the delegation case | `onfs-v41-*`, `onfs-v41-deleg-` | 21100 to 21149 |
+| RPC-with-TLS transport | `onfs-tls-` | 21200 to 21299 |
+| State, cluster and local file system interop | `onfs-state-` | 21301, 21302, 21311, 21312, 21320 to 21339 |
+| knfsd peers and durable handles | `onfs-comp-v41-knfsd-`, `onfs-comp-v3-knfsd-` | 21345 to 21369 |
+| External conformance suites | `onfs-comp-conf-<tool>-`, `onfs-comp-conf-pynfs-deleg-` | 21370 to 21399 |
+| pynfs nfs4.0 callback servers (published) | `onfs-comp-conf-pynfs-deleg-` | 21400 to 21431, blocks of 16 |
+| NFSv4.2 hardening | `onfs-hard-v42-` | 46560 to 46579, 46610 |
+| Stress hardening | `onfs-hard-stress-` | 46800 to 46999 |
+| Kerberos labs | `onfs-hard-gss-`, `onfs-krb-realms-` | none; private Docker networks only |

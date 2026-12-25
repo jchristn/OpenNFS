@@ -4,6 +4,8 @@ namespace Test.Shared.Compliance
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Net;
+    using System.Net.Sockets;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -18,15 +20,19 @@ namespace Test.Shared.Compliance
     /// </summary>
     /// <remarks>
     /// An NFSv4.0 server connects to the client's callback address (RFC 7530 3.3.1). pynfs runs in a container whose
-    /// address the host cannot reach on Docker Desktop, so the container publishes its callback ports on host loopback
-    /// (<see cref="FirstCallbackPort"/> on) and pynfs is told, through a small patch applied in the container, to listen
-    /// on those ports and name 127.0.0.1 in SETCLIENTID. NFSv4.1 and NFSv4.2 callbacks use the client's own connection
+    /// address the host cannot reach on Docker Desktop, so the container publishes a block of
+    /// <see cref="CallbackPortCount"/> callback ports on host loopback, taken from the range reserved for them
+    /// (<see cref="FirstCallbackPort"/> to <see cref="LastCallbackPort"/>), and pynfs is told, through a small patch
+    /// applied in the container, to listen on those ports and name 127.0.0.1 in SETCLIENTID. NFSv4.1 and NFSv4.2 callbacks use the client's own connection
     /// as the backchannel and need nothing of the kind.
     /// </remarks>
     internal static class PynfsDelegationRun
     {
-        /// <summary>First host loopback port published for the pynfs nfs4.0 callback servers.</summary>
-        internal const int FirstCallbackPort = 23150;
+        /// <summary>First port of the host range reserved for the pynfs nfs4.0 callback servers.</summary>
+        internal const int FirstCallbackPort = 21400;
+
+        /// <summary>Last port of the host range reserved for the pynfs nfs4.0 callback servers (two blocks).</summary>
+        internal const int LastCallbackPort = 21431;
 
         /// <summary>Number of callback ports published, one per pynfs client object.</summary>
         internal const int CallbackPortCount = 16;
@@ -39,9 +45,6 @@ namespace Test.Shared.Compliance
         // NFS4ERR_DELAY nine times a second apart before the test sees it, and DELEG6 then sleeps half a lease before the
         // holder renews, so the lease must exceed 9 s plus half a lease.
         private static readonly TimeSpan Nfs40Lease = TimeSpan.FromSeconds(45);
-
-        // The pynfs --serverhelper endpoint for DELEG16 to DELEG20 (in the onfs-l8 host port range).
-        private const int HelperPort = 23166;
 
         /// <summary>
         /// Creates the delegation conformance case for <paramref name="protocol"/>, or none for protocols without
@@ -89,7 +92,7 @@ namespace Test.Shared.Compliance
             string listName,
             CancellationToken cancellationToken)
         {
-            await using PynfsNfs40DelegationServer? nfs40Server = minorVersion == 0 ? PynfsNfs40DelegationServer.Start(Nfs40Lease, HelperPort) : null;
+            await using PynfsNfs40DelegationServer? nfs40Server = minorVersion == 0 ? PynfsNfs40DelegationServer.Start(Nfs40Lease, ConformancePorts.Allocate()) : null;
             await using ConformanceOpenNfsServer? server = minorVersion == 0
                 ? null
                 : await ConformanceOpenNfsServer.StartAsync(protocol, "pynfs-deleg", new NfsDelegationSettings { Enabled = true }, cancellationToken).ConfigureAwait(false);
@@ -134,10 +137,12 @@ namespace Test.Shared.Compliance
         {
             await NfsV41DockerImages.EnsurePynfsAsync(cancellationToken).ConfigureAwait(false);
             string containerName = ContainerPrefix + "v40-" + Guid.NewGuid().ToString("N");
+            int callbackBase = AllocateCallbackPorts();
+            string callbackRange = callbackBase.ToString(CultureInfo.InvariantCulture) + "-" + (callbackBase + CallbackPortCount - 1).ToString(CultureInfo.InvariantCulture);
             StringBuilder command = new StringBuilder();
             command.Append("echo ").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(CreateCallbackPatch()))).Append(" | base64 -d > /tmp/onfs-cb-patch.py && ");
             command.Append("echo ").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(PynfsNfs40DelegationServer.CreateHelperScript()))).Append(" | base64 -d > /tmp/onfs-serverhelper.py && ");
-            command.Append("python3 /tmp/onfs-cb-patch.py && cd nfs4.0 && ONFS_CB_PORT_BASE=").Append(FirstCallbackPort.ToString(CultureInfo.InvariantCulture));
+            command.Append("python3 /tmp/onfs-cb-patch.py && cd nfs4.0 && ONFS_CB_PORT_BASE=").Append(callbackBase.ToString(CultureInfo.InvariantCulture));
             command.Append(" ONFS_CB_ADDRESS=127.0.0.1 ONFS_HELPER_HOST=").Append(target.ServerHost);
             command.Append(" ONFS_HELPER_PORT=").Append(helperPort.ToString(CultureInfo.InvariantCulture));
             command.Append(" python3 -u testserver.py ").Append(Quote(target.ToPynfsUrl()));
@@ -147,8 +152,7 @@ namespace Test.Shared.Compliance
                 command.Append(' ').Append(Quote(selection[index]));
             }
 
-            string ports = "127.0.0.1:" + FirstCallbackPort.ToString(CultureInfo.InvariantCulture) + "-" + (FirstCallbackPort + CallbackPortCount - 1).ToString(CultureInfo.InvariantCulture)
-                + ":" + FirstCallbackPort.ToString(CultureInfo.InvariantCulture) + "-" + (FirstCallbackPort + CallbackPortCount - 1).ToString(CultureInfo.InvariantCulture);
+            string ports = "127.0.0.1:" + callbackRange + ":" + callbackRange;
             string localResultsPath = Path.Combine(Path.GetTempPath(), containerName + ".json");
             try
             {
@@ -176,6 +180,48 @@ namespace Test.Shared.Compliance
                 {
                     File.Delete(localResultsPath);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Finds <see cref="CallbackPortCount"/> consecutive free host ports, aligned to a block of the reserved callback
+        /// range, so two runs on one host (or a port Docker has not released yet) never collide.
+        /// </summary>
+        private static int AllocateCallbackPorts()
+        {
+            for (int first = FirstCallbackPort; first + CallbackPortCount - 1 <= LastCallbackPort; first += CallbackPortCount)
+            {
+                bool free = true;
+                for (int port = first; port < first + CallbackPortCount && free; port++)
+                {
+                    free = IsLoopbackPortFree(port);
+                }
+
+                if (free)
+                {
+                    return first;
+                }
+            }
+
+            throw new InvalidOperationException("No free block of " + CallbackPortCount + " TCP ports in the pynfs callback range " + FirstCallbackPort + "-" + LastCallbackPort + ".");
+        }
+
+        private static bool IsLoopbackPortFree(int port)
+        {
+            TcpListener? probe = null;
+            try
+            {
+                probe = new TcpListener(IPAddress.Loopback, port);
+                probe.Start();
+                return true;
+            }
+            catch (SocketException)
+            {
+                return false;
+            }
+            finally
+            {
+                probe?.Stop();
             }
         }
 
