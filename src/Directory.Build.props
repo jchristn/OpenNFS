@@ -13,7 +13,7 @@
     <Authors>OpenNFS Contributors</Authors>
     <Company>OpenNFS</Company>
     <Copyright>(c)2026 Joel Christner</Copyright>
-    <Version>0.3.1</Version>
+    <Version>0.4.0</Version>
     <PackageProjectUrl>https://github.com/jchristn/OpenNFS</PackageProjectUrl>
     <RepositoryUrl>https://github.com/jchristn/OpenNFS</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

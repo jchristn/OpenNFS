@@ -1,6 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
+
+Package version `0.4.0` for `OpenNFS.Server` and `OpenNFS.Client`; the libraries are still alpha and the 0.x API can change between releases. The release adds read and write file delegations with their callbacks on NFSv4.0, 4.1 and 4.2, off by default, and a managed RPCSEC_GSS Kerberos V5 acceptor that takes a service key per realm, connection or export from the host. There are no public API removals. One behavior change: two `RpcSecGssMajorStatus` values now carry their RFC 2744 numbers (see Changed). Hosts that implemented `INfsDelegations` on 0.3.x get no NFSv4.0 delegations until they set `NfsDelegationSettings.Enabled` (see Fixed).
+
+### Changed
+
+- **Behavior change:** `RpcSecGssMajorStatus.DefectiveToken` is now `0x00090000` and `DefectiveCredential` `0x000A0000`, the RFC 2744 3.9.1 values of GSS_S_DEFECTIVE_TOKEN (routine error 9) and GSS_S_DEFECTIVE_CREDENTIAL (10). They were `0x000A0000` and `0x000B0000`, so a mechanism returning `DefectiveToken` put GSS_S_DEFECTIVE_CREDENTIAL in `rpc_gss_init_res` (RFC 2203 5.2.3.1), and `DefectiveCredential` put GSS_S_CREDENTIALS_EXPIRED. Code that uses the names needs no change; a host that compared or stored the numbers sees the new values.
 
 ### Added
 
@@ -26,7 +32,10 @@
 - NFSv4.0 `OPEN` renews the client's lease whenever it names a valid client ID, also when it fails (for example with `NFS4ERR_DELAY` while a delegation is recalled, or `NFS4ERR_SHARE_DENIED`), and so does a retransmitted seqid-bearing request answered from the replay cache (RFC 7530 9.5). Only a successful `OPEN` renewed it, so a client that kept retrying a delayed `OPEN` could expire.
 - NFSv4.0 delegations carried a permissions ACE that granted `EVERYONE@` every access, which let clients skip `ACCESS` checks (RFC 7530 10.4). The ACE now grants nothing, as it does on NFSv4.1 and NFSv4.2.
 - `OPEN` with `CLAIM_PREVIOUS` and `delegate_type` `OPEN_DELEGATE_READ` or `OPEN_DELEGATE_WRITE` was refused, with `NFS4ERR_NOTSUPP` on NFSv4.0 and `NFS4ERR_RECLAIM_BAD` on NFSv4.1. It now reclaims the open with that delegation (RFC 7530 9.6.2 and 10.2.1, RFC 8881 10.2.1).
-- `RpcSecGssMajorStatus.DefectiveToken` is now `0x00090000` and `DefectiveCredential` `0x000A0000`, the RFC 2744 3.9.1 values of GSS_S_DEFECTIVE_TOKEN (routine error 9) and GSS_S_DEFECTIVE_CREDENTIAL (10). They were `0x000A0000` and `0x000B0000`, so a mechanism returning `DefectiveToken` put GSS_S_DEFECTIVE_CREDENTIAL in `rpc_gss_init_res`, and `DefectiveCredential` put GSS_S_CREDENTIALS_EXPIRED. A host that compared the numbers rather than the names sees the change.
+
+### Tests
+
+- The Docker-backed delegation cases follow the repository's naming and port conventions: the Linux kernel client case names its containers `onfs-v41-deleg-*` and takes its listener port from the NFSv4.1 interop range (21100 to 21149), and the pynfs NFSv4.0 delegation run publishes its callback ports from a reserved, probed range (21400 to 21431) and takes its server helper port from the conformance range, instead of fixed ports. `docs/interop-matrix.md` lists every container prefix and host port range.
 
 ## [0.3.1] - 2026-12-23
 

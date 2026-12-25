@@ -146,6 +146,11 @@ The sequence window moves only after the header checksum verifies, so a forged r
 number. The authenticated principal and service reach the file system as `NfsCallerContext.GssPrincipal` and `GssService`
 (tested for NFSv3, NFSv4.0 and NFSv4.1).
 
+The major status in a rejected `rpc_gss_init_res` is the `RpcSecGssMajorStatus` the mechanism returns, and its values
+are the RFC 2744 3.9.1 routine-error codes shifted into bits 16 to 23: GSS_S_DEFECTIVE_TOKEN is `0x00090000` and
+GSS_S_DEFECTIVE_CREDENTIAL `0x000A0000`. Before 0.4.0 those two were one code high, so a defective token was reported
+to the client as a defective credential and a defective credential as an expired one.
+
 ## Tests
 
 `HardeningGssSuites` (src/Test.Shared/HardeningGssSuites.cs) runs every case against an in-process server with a

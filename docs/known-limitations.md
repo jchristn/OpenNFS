@@ -1,6 +1,6 @@
 # Known limitations
 
-OpenNFS 0.3.1 is alpha. This page lists what it does not do, and what has not been verified, so nobody has to find out from a hung mount. Where the RFC allows the behavior, the section is cited; where it does not, the item says so. Per-test detail lives in the expected-failure lists under `scripts/interop/` and in the [interop matrix](interop-matrix.md).
+OpenNFS 0.4.0 is alpha. This page lists what it does not do, and what has not been verified, so nobody has to find out from a hung mount. Where the RFC allows the behavior, the section is cited; where it does not, the item says so. Per-test detail lives in the expected-failure lists under `scripts/interop/` and in the [interop matrix](interop-matrix.md).
 
 ## Platforms
 
