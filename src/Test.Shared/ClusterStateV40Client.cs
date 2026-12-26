@@ -93,6 +93,14 @@ namespace Test.Shared
             _LockOwnerSequence[lockOwner] = sequence;
         }
 
+        /// <summary>
+        /// Drops the lock stateid, so the owner's next LOCK starts from the open again.
+        /// </summary>
+        internal void ForgetLock(string lockOwner)
+        {
+            _LockStateIds.Remove(lockOwner);
+        }
+
         internal async Task<nfsstat4> RenewAsync(CancellationToken cancellationToken)
         {
             COMPOUND4res result = await SendAsync(

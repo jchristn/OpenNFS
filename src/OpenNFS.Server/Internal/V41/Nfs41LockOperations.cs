@@ -189,6 +189,15 @@ namespace OpenNFS.Server.Internal.V41
                 }
             }
 
+            if (_Services.State.IsRevoked(granted))
+            {
+                // Revoked while the host was asked: give the host's lock back.
+                await ReleaseHostLocksAsync(
+                    new[] { new Nfs41HostLockRelease(current.Target, client.ClientId, granted.Owner.Owner, arguments.offset.Value, arguments.length.Value, exclusive) },
+                    cancellationToken).ConfigureAwait(false);
+                return CreateLockResult(nfsstat4.NFS4ERR_ADMIN_REVOKED, null, null);
+            }
+
             environment.State.SetCurrentStateId(outcome.StateId);
             return CreateLockResult(nfsstat4.NFS4_OK, outcome.StateId, null);
         }

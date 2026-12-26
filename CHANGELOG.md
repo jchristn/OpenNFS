@@ -34,8 +34,9 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 - `OpenNfsServerApplicationOptions.EnableRpcBind` (default false) and `RpcBindPort` (default 111): the application answers rpcbind versions 2, 3 and 4 over TCP and UDP for the programs it serves. `OpenNfsServerApplication.RpcBindPort` is the bound port. Linux NFSv3 clients need it for locks.
 - PROXY protocol versions 1 and 2 on every TCP listener: `OpenNfsServerBuilder.UseProxyProtocol(RpcProxyProtocolOptions)`. The header is read from the peers in `TrustedNetworks` only; the host, mount authorization, locks and logs then see the client's address, and `NfsCallerContext.LocalEndPoint` is the address the client connected to. Connections closed for a bad header have the close reason `proxy_header`.
 - `OpenNfsServerBuilder.UseStateStoreLocking()`: NLM without a host lock manager. The state store alone decides, for NFSv3 and NFSv4 and across the instances that share it.
+- `OpenNfsServer.RevokeOpenAsync`, `RevokeLocksAsync` and `RevokeClientAsync` take state away from an NFSv4 client, in memory, in the state store and with the host's lock manager, and return `NfsStateRevocationResult`. The client gets `NFS4ERR_ADMIN_REVOKED`, and over NFSv4.1 and 4.2 `SEQ4_STATUS_ADMIN_STATE_REVOKED` until `FREE_STATEID`. `NfsStateSettings.ReportRevokedState` (default true) turns that flag off, which hosts with Linux clients should do; see "Taking state away from an NFSv4 client" in `docs/clustering.md`.
 - `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`; the `opennfs.capability` values `access_control`, `space` and `special_files`.
-- Tests: `StatusMonitorSuites`, `HostHooksSuites`, `ProxyProtocolSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
+- Tests: `StatusMonitorSuites`, `HostHooksSuites`, `StateRevocationSuites`, `ProxyProtocolSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
 
 ## [0.4.0] - 2026-12-25
 

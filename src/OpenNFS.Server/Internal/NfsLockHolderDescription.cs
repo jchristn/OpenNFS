@@ -36,6 +36,14 @@ namespace OpenNFS.Server.Internal
         }
 
         /// <summary>
+        /// Returns the key the NFSv4 state managers give the owner inside its client.
+        /// </summary>
+        internal static string CreateOwnerKey(NfsLockOwner owner)
+        {
+            return Convert.ToHexString(Create(owner).Owner);
+        }
+
+        /// <summary>
         /// Cuts an owner to the length every NFSv4.1 client can read. The NFSv4.0 client of Linux reads a longer one.
         /// </summary>
         internal static byte[] Shorten(ReadOnlySpan<byte> owner)

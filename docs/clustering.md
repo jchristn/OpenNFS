@@ -174,6 +174,29 @@ NFSv4.1 client IDs, stateids, and session IDs begin with a random 32-bit epoch, 
 
 The NFSv4.1 lease and the optional local grace period at start (`OpenNfsServerApplicationOptions.Nfs41LeaseTimeSeconds` and `Nfs41GracePeriodSeconds`) are per instance; a cluster grace period begun through the coordinator applies to NFSv4.1 on every instance.
 
+## Taking state away from an NFSv4 client
+
+An administrator can end an open, a lock, or all of a client's state (RFC 7530 Section 9.8, RFC 8881 Section 8.5). `OpenNfsServer` does it by the keys the host sees in its state store:
+
+```csharp
+// One open, and the locks taken through it.
+await server.RevokeOpenAsync(open.OpenKey, cancellationToken);
+
+// The locks of one owner on one file. They share a stateid, so every range goes.
+await server.RevokeLocksAsync(held.ClientKey, held.Owner, held.FileKey, cancellationToken);
+
+// Every open, lock and delegation of a client. Its client ID and sessions stay.
+NfsStateRevocationResult result = await server.RevokeClientAsync(client.ClientKey, cancellationToken);
+```
+
+- Call it on the instance that serves the client: `InstanceId` of the `NfsStateOpen`, `NfsStateLock` or `NfsStateClient`. On another instance the result is empty and nothing changes. If the instance is gone, its state is not revoked but recovered; see [Grace periods](#grace-periods).
+- The records leave the state store and the locks leave the host's lock manager before the call returns. The host has nothing to clean up. An `InvalidOperationException` means the store could not be written; the client has lost the state all the same.
+- The client gets `NFS4ERR_ADMIN_REVOKED` for the stateid. It may open the file and lock again at once, since revocation does not lock anybody out.
+- Over NFSv4.1 and 4.2 `SEQUENCE` also carries `SEQ4_STATUS_ADMIN_STATE_REVOKED` until the client has freed every revoked stateid with `FREE_STATEID`. Freeing an open frees its locks.
+- NFSv3 locks are not found here. Release them in the store and in the host's lock manager; NLM has no way to tell the client.
+
+**Linux clients: set `NfsStateSettings.ReportRevokedState` to false.** A Linux NFSv4.1 or 4.2 client that gets the `SEQUENCE` flag gives up every lock it holds on the server, including locks on other files that were not revoked. It does not free the revoked lock, so the flag stays and the client loses the locks it takes later, too (kernel 7.0, `nfs4_state_start_reclaim_nograce` and `nfs4_clear_open_state`). With the setting off it finds out from `NFS4ERR_ADMIN_REVOKED` when it uses the state, frees the stateid and keeps the rest. The default is true because RFC 8881 Section 18.46.3 defines the flag that way. A program that wrote under a revoked lock gets `EIO` until it closes the file, in both cases.
+
 ## Limitations
 
 - A process that restarts with the default in-memory store has no reclaim records and starts no grace period of its own. Only a grace period begun through the store (`NfsClusterGraceCoordinator`) refuses I/O.

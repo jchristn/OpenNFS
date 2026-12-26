@@ -56,6 +56,7 @@ namespace Test.Shared
                     ClusterStateSuites.Create(),
                     StatusMonitorSuites.Create(),
                     HostHooksSuites.Create(),
+                    StateRevocationSuites.Create(),
                     ProxyProtocolSuites.Create(),
                     DelegationSuites.Create(),
                     NfsV40SeqidSuites.Create(),

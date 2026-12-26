@@ -8,6 +8,7 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.Delegations;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using OpenNFS.Telemetry;
@@ -52,6 +53,85 @@ namespace OpenNFS.Server
         /// Gets the protocol listeners that hold delegations for this server.
         /// </summary>
         internal NfsDelegationListenerRegistry DelegationListeners => _DelegationListeners;
+
+        /// <summary>
+        /// Gets the protocol services that hold NFSv4 opens and locks for this server.
+        /// </summary>
+        internal NfsRevocableStateRegistry RevocableStates { get; } = new NfsRevocableStateRegistry();
+
+        /// <summary>
+        /// Takes one open away from an NFSv4 client, with the locks taken through it, as an administrator may (RFC 7530 Section
+        /// 9.8, RFC 8881 Section 8.5): in this server's memory, in the state store, and with the host's lock manager.
+        /// </summary>
+        /// <remarks>
+        /// The client is told when it next uses the state: with <c>NFS4ERR_ADMIN_REVOKED</c>, and over NFSv4.1 and 4.2 also with
+        /// <c>SEQ4_STATUS_ADMIN_STATE_REVOKED</c> in every <c>SEQUENCE</c> reply until it has freed the stateids. It may open the
+        /// file again at once: revocation does not lock a client out. Call it on the instance that serves the client
+        /// (<see cref="State.NfsStateOpen.InstanceId"/>); on another it finds nothing. Thread safe.
+        /// </remarks>
+        /// <param name="openKey">The open's key in the state store (<see cref="State.NfsStateOpen.OpenKey"/>).</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>What was revoked; nothing when this server does not hold the open.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="openKey"/> is null or empty.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the state store could not be written; the client has lost the state.</exception>
+        public Task<NfsStateRevocationResult> RevokeOpenAsync(string openKey, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(openKey);
+            return RevokeAsync(NfsStateRevocation.Open(openKey), cancellationToken);
+        }
+
+        /// <summary>
+        /// Takes the byte-range locks of one lock owner on one file away from an NFSv4 client, every range of them: they share one
+        /// stateid. The open stays. See <see cref="RevokeOpenAsync"/> for what the client is told. Locks of NFSv3 clients (NLM) are
+        /// not found here; NLM cannot tell a client that a lock is gone.
+        /// </summary>
+        /// <param name="clientKey">The client's key in the state store (<see cref="State.NfsStateLock.ClientKey"/>).</param>
+        /// <param name="owner">The lock owner (<see cref="State.NfsStateLock.Owner"/>).</param>
+        /// <param name="fileKey">The file's key (<see cref="State.NfsStateLock.FileKey"/>).</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>What was revoked; nothing when this server does not hold such a lock.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="owner"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when a key is null or empty.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the state store could not be written; the client has lost the state.</exception>
+        public Task<NfsStateRevocationResult> RevokeLocksAsync(string clientKey, NfsLockOwner owner, string fileKey, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(clientKey);
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentException.ThrowIfNullOrEmpty(fileKey);
+            return RevokeAsync(NfsStateRevocation.Locks(clientKey, NfsLockHolderDescription.CreateOwnerKey(owner), fileKey), cancellationToken);
+        }
+
+        /// <summary>
+        /// Takes every open, lock and delegation away from an NFSv4 client. Its client ID, sessions and lease stay, so it can go on
+        /// and open files again. See <see cref="RevokeOpenAsync"/> for what the client is told.
+        /// </summary>
+        /// <param name="clientKey">The client's key in the state store (<see cref="State.NfsStateClient.ClientKey"/>).</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>What was revoked; nothing when this server does not serve the client.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="clientKey"/> is null or empty.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the state store could not be written; the client has lost the state.</exception>
+        public Task<NfsStateRevocationResult> RevokeClientAsync(string clientKey, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(clientKey);
+            return RevokeAsync(NfsStateRevocation.Client(clientKey), cancellationToken);
+        }
+
+        private async Task<NfsStateRevocationResult> RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int opens = 0;
+            int locks = 0;
+            int delegations = 0;
+            foreach (INfsRevocableState service in RevocableStates.Snapshot())
+            {
+                NfsStateRevocationResult result = await service.RevokeAsync(revocation, cancellationToken).ConfigureAwait(false);
+                opens += result.Opens;
+                locks += result.Locks;
+                delegations += result.Delegations;
+            }
+
+            return new NfsStateRevocationResult(opens, locks, delegations);
+        }
 
         /// <summary>
         /// Recalls the delegations held on a file before the host changes it outside this server: through another

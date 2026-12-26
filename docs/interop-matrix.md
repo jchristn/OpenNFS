@@ -148,6 +148,7 @@ Run on 2026-12-26 with the Alpine client image on the Docker Desktop kernel (lin
 |---|---|---|
 | `HostHooksSuites.LinuxKernelClientV3`, `V40`, `V41`: try again later, `EPERM` and `EACCES`, access checks, owner | 3, 4.0, 4.1 | Pass. The NFSv3 client repeats after 5 seconds, the NFSv4 clients within a second |
 | `HostHooksSuites.LinuxLockHeldElsewhereV40`, `V41`: a lock held through another instance by an NLM client with a 64 byte owner | 4.0, 4.1 | Pass. With the whole owner in `LOCK4denied` the NFSv4.1 client reported an I/O error |
+| `StateRevocationSuites.LinuxKernelClientV40`, `V41`, `V42`: locks, an open, and all state revoked, with `ReportRevokedState` false | 4.0, 4.1, 4.2 | Pass. A write under the revoked lock is `EIO`, a lock on another file stays, the client frees the stateids and keeps the lock it takes next. With the `SEQUENCE` flag on, the 4.1 and 4.2 client loses all its locks and never frees the revoked one |
 | `ProxyProtocolSuites.LinuxClientsThroughHaproxy`: haproxy 3.2 with `send-proxy-v2` to NFS and `send-proxy` to MOUNT | 3, 4.0, 4.1 | Pass. The host sees the client's addresses |
 
 ## NFSv3 lock recovery with Linux clients (NSM)

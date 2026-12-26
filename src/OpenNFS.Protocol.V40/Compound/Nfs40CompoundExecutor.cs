@@ -17,11 +17,12 @@ namespace OpenNFS.Protocol.V40.Compound
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using OpenNFS.Server.State;
 
-    internal sealed partial class Nfs40CompoundExecutor
+    internal sealed partial class Nfs40CompoundExecutor : INfsRevocableState
     {
         private const string MinorVersionName = "0";
         private const int MaximumOpenNameLockAttempts = 3;
@@ -56,6 +57,7 @@ namespace OpenNFS.Protocol.V40.Compound
             _stateManager = new Nfs40StateManager(leaseWindow ?? server.Settings.Nfs40LeaseTime, gracePeriodDuration, utcNow, server.Settings.State);
             server.Settings.RemovedFiles?.Register(_stateManager);
             _delegations = new OpenNFS.Protocol.V40.Callbacks.Nfs40DelegationService(server, _stateManager);
+            server.RevocableStates.Register(this);
             _seqidReplay = new Nfs40CompoundSeqidReplay(_stateManager);
             _writeState = Nfs40WriteStateTracker.ForServer(server);
         }
@@ -91,12 +93,32 @@ namespace OpenNFS.Protocol.V40.Compound
         internal async Task SweepExpiredStateAsync(CancellationToken cancellationToken)
         {
             _stateManager.ExpireLeases();
+            await ReleaseHeldElsewhereAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Writes what the state manager let go to the state store and the host, and releases files kept for it.
+        /// </summary>
+        private async Task ReleaseHeldElsewhereAsync(CancellationToken cancellationToken)
+        {
             await ReleaseExpiredLocksAsync(cancellationToken).ConfigureAwait(false);
             await ReleaseUnreferencedObjectsAsync(cancellationToken).ConfigureAwait(false);
             if (_server.Settings.RemovedFiles is not null)
             {
                 await _server.Settings.RemovedFiles.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <inheritdoc />
+        async Task<NfsStateRevocationResult> INfsRevocableState.RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
+        {
+            NfsStateRevocationResult result = _stateManager.Revoke(revocation);
+            if (result.Any)
+            {
+                await ReleaseHeldElsewhereAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
         }
 
         internal void SimulateRecovery()

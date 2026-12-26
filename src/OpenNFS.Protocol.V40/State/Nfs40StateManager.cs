@@ -515,14 +515,16 @@ namespace OpenNFS.Protocol.V40.State
 
         private Nfs40SeqidOwnerReference? FindLockSeqidOwnerUnlocked(stateid4? stateId, seqid4? sequenceId)
         {
-            if (sequenceId is null
-                || stateId?.other is not { Length: 12 } tokenBytes
-                || !_lockStatesByToken.TryGetValue(Convert.ToHexString(tokenBytes), out LockStateRecord? state))
+            if (sequenceId is null || stateId?.other is not { Length: 12 } tokenBytes)
             {
                 return null;
             }
 
-            return new Nfs40SeqidOwnerReference(state.Owner, sequenceId.Value);
+            string tokenKey = Convert.ToHexString(tokenBytes);
+            LockOwnerRecord? owner = _lockStatesByToken.TryGetValue(tokenKey, out LockStateRecord? state)
+                ? state.Owner
+                : _revokedStates.GetValueOrDefault(tokenKey);
+            return owner is null ? null : new Nfs40SeqidOwnerReference(owner, sequenceId.Value);
         }
 
         private void RememberClosedStateUnlocked(OpenStateRecord stateRecord)
@@ -1385,7 +1387,7 @@ namespace OpenNFS.Protocol.V40.State
                     }
                     else
                     {
-                        status = nfsstat4.NFS4ERR_BAD_STATEID;
+                        status = _revokedStates.ContainsKey(tokenKey) ? nfsstat4.NFS4ERR_ADMIN_REVOKED : nfsstat4.NFS4ERR_BAD_STATEID;
                     }
                 }
 
@@ -1678,6 +1680,14 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
+                string stateToken = pendingOperation.ExistingLockState?.TokenKey ?? pendingOperation.OpenState.TokenKey;
+                if (_revokedStates.ContainsKey(stateToken))
+                {
+                    // Revoked while the host was asked: give the host's lock back.
+                    QueueLockReleaseUnlocked(pendingOperation);
+                    return new Nfs40LockTransitionResult(nfsstat4.NFS4ERR_ADMIN_REVOKED);
+                }
+
                 if (pendingOperation.ExistingLockState is not null && pendingOperation.ExistingLockOwner is not null)
                 {
                     ApplyHeldRange(
@@ -1722,9 +1732,8 @@ namespace OpenNFS.Protocol.V40.State
                     pendingOperation.OwnerBytes);
                 pendingOperation.Client.LockOwners.Add(lockOwner.OwnerKey, lockOwner);
 
-                byte[] stateToken = CreateStateTokenUnlocked(_nextStateToken++);
                 LockStateRecord lockState = new LockStateRecord(
-                    stateToken,
+                    CreateStateTokenUnlocked(_nextStateToken++),
                     pendingOperation.FileKey,
                     pendingOperation.Target,
                     pendingOperation.Offset,
@@ -2799,25 +2808,7 @@ namespace OpenNFS.Protocol.V40.State
             {
                 if (_lockStatesByToken.TryGetValue(stateKey, out LockStateRecord? lockState))
                 {
-                    // Release every range the stateid still holds, not only the first one it locked: none of them may
-                    // outlive the lease (RFC 7530 Section 9.6.3). A range that runs to the end of the file is released
-                    // with the all-ones length the client used (RFC 7530 Section 9.2).
-                    for (int rangeIndex = 0; rangeIndex < lockState.Ranges.Count; rangeIndex++)
-                    {
-                        Nfs40HeldLockRange range = lockState.Ranges[rangeIndex];
-                        ulong length = range.LastByte == ulong.MaxValue
-                            ? ulong.MaxValue
-                            : range.LastByte - range.FirstByte + 1UL;
-                        _pendingExpiredLockCleanups.Add(
-                            new Nfs40ExpiredLockCleanup(
-                                lockState.Target,
-                                client.ClientId,
-                                lockState.Owner.OwnerBytes,
-                                range.FirstByte,
-                                length,
-                                range.Exclusive));
-                    }
-
+                    QueueLockReleasesUnlocked(lockState);
                     _lockStatesByToken.Remove(stateKey);
                 }
             }
@@ -2844,6 +2835,28 @@ namespace OpenNFS.Protocol.V40.State
 
             string storeKey = client.StoreKey;
             EnqueueStoreWorkUnlocked(token => _store.RemoveClientAsync(storeKey, token));
+        }
+
+        private void QueueLockReleasesUnlocked(LockStateRecord lockState)
+        {
+            // Release every range the stateid still holds, not only the first one it locked: none of them may
+            // outlive the lease (RFC 7530 Section 9.6.3). A range that runs to the end of the file is released
+            // with the all-ones length the client used (RFC 7530 Section 9.2).
+            for (int rangeIndex = 0; rangeIndex < lockState.Ranges.Count; rangeIndex++)
+            {
+                Nfs40HeldLockRange range = lockState.Ranges[rangeIndex];
+                ulong length = range.LastByte == ulong.MaxValue
+                    ? ulong.MaxValue
+                    : range.LastByte - range.FirstByte + 1UL;
+                _pendingExpiredLockCleanups.Add(
+                    new Nfs40ExpiredLockCleanup(
+                        lockState.Target,
+                        lockState.Owner.Client.ClientId,
+                        lockState.Owner.OwnerBytes,
+                        range.FirstByte,
+                        length,
+                        range.Exclusive));
+            }
         }
 
         private void RemoveOpenStateUnlocked(OpenStateRecord stateRecord)
@@ -2942,6 +2955,11 @@ namespace OpenNFS.Protocol.V40.State
 
         private nfsstat4 UnknownStateTokenStatusUnlocked(string tokenKey)
         {
+            if (_revokedStates.ContainsKey(tokenKey))
+            {
+                return nfsstat4.NFS4ERR_ADMIN_REVOKED;
+            }
+
             return _expiredStateTokens.Contains(tokenKey)
                 ? nfsstat4.NFS4ERR_EXPIRED
                 : nfsstat4.NFS4ERR_BAD_STATEID;

@@ -31,6 +31,25 @@ namespace Test.Shared
         /// </summary>
         internal Func<Task>? AfterNextOpenCheck { get; set; }
 
+        /// <summary>
+        /// Runs once after the next lock is granted, before the server learns of it.
+        /// </summary>
+        internal Func<Task>? AfterNextLockGrant { get; set; }
+
+        /// <summary>
+        /// Gets the last open recorded, as a host's own store sees it.
+        /// </summary>
+        internal NfsStateOpen? LastOpen { get; private set; }
+
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, NfsStateOpen> _LastOpens = new System.Collections.Concurrent.ConcurrentDictionary<string, NfsStateOpen>(StringComparer.Ordinal);
+
+        internal NfsStateOpen? LastOpenOf(string fileKey) => _LastOpens.GetValueOrDefault(fileKey);
+
+        /// <summary>
+        /// Gets the last lock granted, as a host's own store sees it.
+        /// </summary>
+        internal NfsStateLock? LastLock { get; private set; }
+
         internal int InjectedOpenConflicts { get; private set; }
 
         internal void InjectOpenConflicts(int count)
@@ -66,6 +85,8 @@ namespace Test.Shared
                 remaining = Volatile.Read(ref _OpenConflictsToInject);
             }
 
+            LastOpen = open;
+            _LastOpens[open.FileKey] = open;
             return _Inner.TryAddOpenAsync(open, scope, now, cancellationToken);
         }
 
@@ -85,7 +106,21 @@ namespace Test.Shared
 
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken) => _Inner.RemoveOpenAsync(openKey, cancellationToken);
 
-        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.TryAcquireLockAsync(lockRequest, scope, now, cancellationToken);
+        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateLockResult result = await _Inner.TryAcquireLockAsync(lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
+            if (result.Granted)
+            {
+                LastLock = lockRequest;
+                if (AfterNextLockGrant is Func<Task> after)
+                {
+                    AfterNextLockGrant = null;
+                    await after().ConfigureAwait(false);
+                }
+            }
+
+            return result;
+        }
 
         public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.TestLockAsync(lockRequest, scope, now, cancellationToken);
 

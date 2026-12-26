@@ -154,7 +154,7 @@ namespace OpenNFS.Server.Internal.V41
             {
                 // RFC 8881 18.6.3: returning a revoked delegation is NFS4ERR_DELEG_REVOKED; the client frees it with
                 // FREE_STATEID.
-                return nfsstat4.NFS4ERR_DELEG_REVOKED;
+                return revoked.RevokedStatus;
             }
 
             if (lookup.Status != nfsstat4.NFS4_OK || lookup.State is not Nfs41DelegationStateRecord delegation)

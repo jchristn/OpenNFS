@@ -137,6 +137,20 @@ namespace OpenNFS.Server.State
         }
 
         /// <summary>
+        /// Gets a value indicating whether NFSv4.1 and 4.2 <c>SEQUENCE</c> replies carry <c>SEQ4_STATUS_ADMIN_STATE_REVOKED</c>
+        /// while a client has not freed all state revoked with <see cref="OpenNfsServer.RevokeOpenAsync"/>,
+        /// <see cref="OpenNfsServer.RevokeLocksAsync"/> or <see cref="OpenNfsServer.RevokeClientAsync"/> (RFC 8881 Section 18.46.3).
+        /// Default value: true, as the specification has it.
+        /// </summary>
+        /// <remarks>
+        /// Set it to false for Linux clients. A Linux client (seen with 7.0) that gets the flag gives up every lock it holds on the
+        /// server, not only the revoked one, and never frees the revoked lock, so the flag stays and it loses the locks it takes
+        /// later as well. Without the flag it learns of the revocation from <c>NFS4ERR_ADMIN_REVOKED</c> when it uses the state,
+        /// frees the stateid, and keeps everything else.
+        /// </remarks>
+        public bool ReportRevokedState { get; init; } = true;
+
+        /// <summary>
         /// Gets the bounds on the client, open, lock, session, and duplicate-request-cache state this instance keeps in
         /// memory (see <see cref="NfsStateLimits"/> and <c>docs/hardening-limits.md</c>).
         /// Default value: a new <see cref="NfsStateLimits"/> with the documented defaults.

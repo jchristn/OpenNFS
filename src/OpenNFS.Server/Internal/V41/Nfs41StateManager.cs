@@ -67,6 +67,7 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(stateSettings);
             _Options = options;
             _Limits = stateSettings.Limits;
+            _AdministrativeRevocationFlag = stateSettings.ReportRevokedState ? (uint)Nfs41Constants.SEQ4_STATUS_ADMIN_STATE_REVOKED : 0U;
             _UtcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
             _Bridge = new Nfs41StateStoreBridge(stateSettings, options.LeaseTime);
 
@@ -1373,6 +1374,11 @@ namespace OpenNFS.Server.Internal.V41
         {
             lock (_Gate)
             {
+                if (state.IsRevoked)
+                {
+                    return;
+                }
+
                 state.Locks.Clear();
                 state.Locks.AddRange(previousLocks);
             }
@@ -1436,31 +1442,7 @@ namespace OpenNFS.Server.Internal.V41
                     return nfsstat4.NFS4ERR_LOCKS_HELD;
                 }
 
-                client.States.Remove(state.OtherKey);
-                if (state is Nfs41OpenStateRecord revokedOpen)
-                {
-                    RemoveOpenUnlocked(revokedOpen, releaseHostLocks: false);
-                }
-                else if (state is Nfs41LockStateRecord revokedLock)
-                {
-                    RemoveLockStateUnlocked(revokedLock, releaseHostLocks: false);
-                }
-
-                bool anyRevoked = false;
-                foreach (Nfs41StateRecord remaining in client.States.Values)
-                {
-                    if (remaining.IsRevoked)
-                    {
-                        anyRevoked = true;
-                        break;
-                    }
-                }
-
-                if (!anyRevoked)
-                {
-                    client.RevocationFlags = 0U;
-                }
-
+                FreeRevokedUnlocked(client, state);
                 return nfsstat4.NFS4_OK;
             }
         }
@@ -1644,10 +1626,11 @@ namespace OpenNFS.Server.Internal.V41
             {
                 bool stillTracked = _ClientsById.ContainsKey(client.ClientId)
                     && client.States.TryGetValue(record.OtherKey, out Nfs41StateRecord? current)
-                    && ReferenceEquals(current, record);
+                    && ReferenceEquals(current, record)
+                    && !record.IsRevoked;
                 if (!stillTracked)
                 {
-                    // A CLOSE or a lease expiry ran while the store was being written: take the open out again.
+                    // A CLOSE, a revocation or a lease expiry ran while the store was being written: take the open out again.
                     string openKey = open.OpenKey;
                     _Bridge.Enqueue(token => _Bridge.Store.RemoveOpenAsync(openKey, token));
                 }
@@ -1883,37 +1866,6 @@ namespace OpenNFS.Server.Internal.V41
                 {
                     RemoveClientUnlocked(localClients[index], releaseHostLocks: true);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Revokes every lock of a client for administrative reasons (RFC 8881 8.5); used by tests and hosts.
-        /// </summary>
-        internal void RevokeClientState(ulong clientId)
-        {
-            lock (_Gate)
-            {
-                if (!_ClientsById.TryGetValue(clientId, out Nfs41ClientRecord? client))
-                {
-                    return;
-                }
-
-                foreach (Nfs41StateRecord state in client.States.Values)
-                {
-                    state.RevokedStatus = nfsstat4.NFS4ERR_ADMIN_REVOKED;
-                    if (state is Nfs41OpenStateRecord open)
-                    {
-                        DetachOpenFromFileUnlocked(open);
-                    }
-                    else if (state is Nfs41LockStateRecord lockState)
-                    {
-                        QueueHostReleasesUnlocked(lockState);
-                        lockState.Locks.Clear();
-                        DetachLockFromFileUnlocked(lockState);
-                    }
-                }
-
-                client.RevocationFlags |= (uint)Nfs41Constants.SEQ4_STATUS_ADMIN_STATE_REVOKED;
             }
         }
 

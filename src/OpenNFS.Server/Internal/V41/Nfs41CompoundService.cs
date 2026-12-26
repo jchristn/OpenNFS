@@ -11,12 +11,13 @@ namespace OpenNFS.Server.Internal.V41
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server.Internal.SinglePort;
+    using OpenNFS.Server.Internal.State;
 
     /// <summary>
     /// The NFSv4 program (100003, version 4) dispatcher for minor version 1, and for minor version 2 when it is built with
     /// the NFSv4.2 extension (RFC 7862 Section 1.2): NULL and COMPOUND.
     /// </summary>
-    internal sealed class Nfs41CompoundService
+    internal sealed class Nfs41CompoundService : INfsRevocableState
     {
         private const uint AuthNoneFlavor = 0U;
         private const uint AuthSysFlavor = 1U;
@@ -37,6 +38,7 @@ namespace OpenNFS.Server.Internal.V41
         {
             ArgumentNullException.ThrowIfNull(services);
             _Executor = new Nfs41CompoundExecutor(services, extension, servesMinorVersion1);
+            services.Server.RevocableStates.Register(this);
         }
 
         internal Nfs41OperationServices Services => _Executor.Services;
@@ -149,6 +151,20 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             await _Executor.Services.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        async Task<NfsStateRevocationResult> INfsRevocableState.RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
+        {
+            NfsStateRevocationResult result = _Executor.Services.State.Revoke(revocation);
+            if (result.Any)
+            {
+                // Here a failed write to the store must reach the caller, who asked for the state to be gone everywhere.
+                await _Executor.Services.State.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+                await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
         }
 
         private async Task FlushStoreAsync(CancellationToken cancellationToken)
