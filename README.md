@@ -4,18 +4,15 @@ OpenNFS is an NFS server and client written entirely in C#. It speaks NFSv3, NFS
 
 **Status:** alpha. The 0.x API can still change between releases; breaking changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-## What's new in 0.3.1
+## What's new in 0.4.0
 
-- Tested on Windows, Linux and macOS CI. On Windows the local file system now reports real link counts and stable file IDs, and directory change information is always correct. Renaming a symbolic link renames the link itself on every platform. The client resends an idempotent call once when a server closes a pooled connection before answering, and a cancellation during a blocked send closes the connection at once.
-- Stricter to the letter of the RFCs: NFSv3 file IDs survive renames and match NFSv4, and MOUNT refuses AUTH_NONE (RFC 1813 5.2) unless an export opts in with `AllowAuthNoneMount`.
-- A complete NFSv4.1 server, with NFSv4.2 running on the same engine, and a single-port mode that serves NFSv3 and every NFSv4 minor version on 2049 the way kernel servers do.
-- Storage that is not a local disk. Every host call carries the caller's identity, and hosts can use opaque object IDs instead of paths, page large directories and keep files removed while open.
-- Several server instances, one server to the client. Opens, share reservations, byte-range locks and the grace period live in a pluggable `INfsStateStore`, so a lock taken through one node holds on every other.
-- Filehandles that can be trusted. They are authenticated with HMAC-SHA256, confined to the exports, and with `DurableFileHandleProvider` they survive restarts and renames at any path length.
-- RPCSEC_GSS (`krb5`, `krb5i`, `krb5p`) on every listener, verified with Linux kernel mounts against an MIT KDC, and RPC-with-TLS (RFC 9289) with optional mutual TLS.
-- Hardened and measured: per-version compliance suites, pynfs, Connectathon and nfstest in Docker, seeded fuzzing of every procedure argument, and enforced limits on records, connections and state.
+**Delegations.** A client can now hold a read or write delegation on a file and work from its own cache until the server needs the file back, over NFSv4.0, NFSv4.1 and NFSv4.2. When another client opens, writes, renames or removes that file, the server recalls the delegation over the callback channel (`CB_RECALL`, then `DELEGRETURN`) and holds the conflicting call with `NFS4ERR_DELAY` until it is returned. That works across listeners and across instances that share an `INfsStateStore`, so a cluster recalls a delegation granted by another node. A host that changes files behind the server's back calls `RecallDelegationsAsync` first. Two Linux kernel clients in Docker prove the loop end to end: the reader serves from its cache, the writer's write recalls it, and the reader then sees the new data. Delegations are off by default; one line, `UseDelegationSettings(new NfsDelegationSettings { Enabled = true })`, turns them on. See [docs/delegations.md](docs/delegations.md).
 
-The 0.3 releases break code and deployments built on 0.2.x: filehandles issued by 0.2.x are stale after the upgrade, decoding is strict, and the transport and state limits are now enforced. The [CHANGELOG](CHANGELOG.md) lists every breaking change first.
+**A managed Kerberos acceptor, one keytab per realm.** `UseManagedKerberos` registers an RPCSEC_GSS Kerberos V5 acceptor written in C#, with no system GSSAPI underneath. Your code supplies the service keys through a callback that sees the ticket's realm, the service principal, the connection and the export the client is mounting, so one server can accept users of several realms or hand different exports different keys. It runs `krb5`, `krb5i` and `krb5p` on net8.0 as well as net10.0, and Linux kernel clients of two separate MIT KDC realms mount one server with it. The system-GSSAPI mechanism is still the default and is unchanged. See [docs/hardening-gss.md](docs/hardening-gss.md).
+
+**Hooks for hosts with a store of their own.** After a node dies, `NfsStatusNotifier` tells its NFSv3 clients to reclaim their locks, from any process that shares the state store. A host can decide `ACCESS`, NFSv4 `OPEN` and `MOUNT` itself (`INfsAccessControl.CheckAccessAsync`), answer any call with "try again later" (`NfsTryAgainLaterException`), and take opens, locks or a whole client's NFSv4 state away (`RevokeOpenAsync`, `RevokeLocksAsync`, `RevokeClientAsync`). A built-in rpcbind, PROXY protocol versions 1 and 2, and locking arbitrated by the state store alone replace code that hosts had to write. All of it is optional; see [docs/clustering.md](docs/clustering.md).
+
+**Behavior change: `RpcSecGssMajorStatus` values.** `DefectiveToken` is now `0x00090000` and `DefectiveCredential` is `0x000A0000`, the values RFC 2744 gives GSS_S_DEFECTIVE_TOKEN and GSS_S_DEFECTIVE_CREDENTIAL. Both were one step off, so a mechanism that refused a defective token told the client its credential was defective. Code that uses the enum names needs nothing; code that compares the raw numbers, or stored them, sees the new values.
 
 ## Who it is for
 
@@ -118,9 +115,9 @@ sealed class AuditingFileSystem : INfsFileSystem
 }
 ```
 
-Every request carries a `Caller` with the transport, the AUTH_SYS or Kerberos identity, the TLS client certificate when there is one, the protocol version and a cancellation token; throw `UnauthorizedAccessException` to refuse a caller. Optional capabilities are separate interfaces that the server discovers on the file system or that you register: here `UseAttributeMutation` lets clients truncate files and change modes and times. `DurableFileHandleProvider` gives handles that survive restarts and renames at any path length, which NFSv3 clients need. [docs/hosting-a-custom-filesystem.md](docs/hosting-a-custom-filesystem.md) has the full contract, including opaque object identity and directory paging.
+Every request carries a `Caller` with the transport, the AUTH_SYS or Kerberos identity, the TLS client certificate when there is one, the protocol version and a cancellation token; throw `UnauthorizedAccessException` to refuse a caller. `NfsNotPermittedException` answers "not permitted" instead of "access denied", and `NfsTryAgainLaterException` makes the client wait and repeat the call. Optional capabilities are separate interfaces that the server discovers on the file system or that you register: here `UseAttributeMutation` lets clients truncate files and change modes and times. `DurableFileHandleProvider` gives handles that survive restarts and renames at any path length, which NFSv3 clients need. [docs/hosting-a-custom-filesystem.md](docs/hosting-a-custom-filesystem.md) has the full contract, including opaque object identity and directory paging.
 
-From a Linux machine. NFSv4 needs nothing but port 2049; NFSv3 names both ports because the server does not register with rpcbind:
+From a Linux machine. NFSv4 needs nothing but port 2049; NFSv3 names both ports because the server does not register with rpcbind (set `EnableRpcBind` in `OpenNfsServerApplicationOptions` to have it answer rpcbind itself, which NFSv3 locks need):
 
 ```bash
 sudo mount -t nfs -o vers=4.2 server:/data /mnt/data
@@ -167,7 +164,7 @@ Point it at the server above, or at knfsd or NFS-Ganesha. The mounted session is
 
 ### Protocols
 
-The server implements NFSv3 with MOUNT v3, NLM v4 and NSM, NFSv4.0, NFSv4.1 and NFSv4.2, each on its own port or all of them on one (`UseSingleNfsPort`), routed on the RPC version and the COMPOUND minor version. NFSv4.1 has sessions with slot tables and a reply cache, `EXCHANGE_ID` and `CREATE_SESSION` with their full case tables, open and lock state, leases renewed by `SEQUENCE`, and grace and reclaim. NFSv4.2 runs on the same engine and adds `SEEK`, `READ_PLUS`, `ALLOCATE`, `DEALLOCATE`, `COPY` and `CLONE` when the host implements `INfsSparse` or `INfsCopyClone`. Every RFC-optional operation the server declines returns the error its RFC names, `NFS4ERR_NOTSUPP` for `WANT_DELEGATION` on NFSv4.1, for example.
+The server implements NFSv3 with MOUNT v3, NLM v4 and NSM, NFSv4.0, NFSv4.1 and NFSv4.2, each on its own port or all of them on one (`UseSingleNfsPort`), routed on the RPC version and the COMPOUND minor version. NFSv4.1 has sessions with slot tables and a reply cache, `EXCHANGE_ID` and `CREATE_SESSION` with their full case tables, open and lock state, leases renewed by `SEQUENCE`, and grace and reclaim. NFSv4.2 runs on the same engine and adds `SEEK`, `READ_PLUS`, `ALLOCATE`, `DEALLOCATE`, `COPY` and `CLONE` when the host implements `INfsSparse` or `INfsCopyClone`. Every RFC-optional operation the server declines returns the error its RFC names, `NFS4ERR_NOTSUPP` for `GET_DIR_DELEGATION`, for example. Read and write file delegations, with their callbacks, are available on NFSv4.0, 4.1 and 4.2 once a host turns them on ([docs/delegations.md](docs/delegations.md)).
 
 pNFS and RDMA are not implemented. pNFS is a permanent non-goal: OpenNFS is a server and client over standard ONC RPC transports, not a metadata server with separate data servers.
 
@@ -183,7 +180,7 @@ Point several instances at the same `INfsStateStore` and give them one filehandl
 
 ### Security
 
-The server runs RPCSEC_GSS on every listener once a mechanism is registered (`UseRpcSecGssMechanism`). `OpenNfsKerberosMechanism` provides Kerberos V5 through `NegotiateAuthentication`, and the Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` against an MIT KDC in Docker. Integrity and privacy need the net10.0 build, because .NET 8 exposes no GSS MIC functions. `UseTls` adds RPC-with-TLS: every listener answers the `AUTH_TLS` probe and upgrades the connection to TLS 1.3, optionally with mutual TLS, and can refuse cleartext. [docs/hardening-gss.md](docs/hardening-gss.md) and [docs/rpc-with-tls.md](docs/rpc-with-tls.md) have the setup.
+The server runs RPCSEC_GSS on every listener once a mechanism is registered (`UseRpcSecGssMechanism`). `OpenNfsKerberosMechanism` provides Kerberos V5 through `NegotiateAuthentication`, and the Linux kernel client mounts with `sec=krb5`, `krb5i` and `krb5p` against an MIT KDC in Docker. Integrity and privacy need the net10.0 build, because .NET 8 exposes no GSS MIC functions. To accept several realms with a keytab per realm (or keys chosen per connection), `UseManagedKerberos` registers a managed Kerberos V5 acceptor that takes its keys from a host callback and runs on both frameworks. `UseTls` adds RPC-with-TLS: every listener answers the `AUTH_TLS` probe and upgrades the connection to TLS 1.3, optionally with mutual TLS, and can refuse cleartext. [docs/hardening-gss.md](docs/hardening-gss.md) and [docs/rpc-with-tls.md](docs/rpc-with-tls.md) have the setup.
 
 MOUNT v3 follows RFC 1813 5.1.1 and 5.2: `MNT`, `UMNT` and `UMNTALL` need AUTH_SYS or RPCSEC_GSS, and with AUTH_NONE they get `AUTH_ERROR` `AUTH_TOOWEAK`, whether or not the path is exported. `NULL`, `DUMP` and `EXPORT` (`showmount`) still answer AUTH_NONE. An export meant for anonymous clients opts in with `AllowAuthNoneMount`:
 
@@ -193,7 +190,7 @@ builder.AddExport(new OpenNfsExportDefinition("/public", "/srv/public", readOnly
 
 Such mounts are recorded under the host name `anonymous`, and `INfsMountAuthorization` still decides whether they are allowed.
 
-Hostile input meets a limit before it meets an allocation. Records, connections, idle and slow peers, NFSv4 clients, owners, opens, locks, sessions and cache sizes all have documented bounds that a host can change ([docs/transport-limits.md](docs/transport-limits.md), [docs/hardening-limits.md](docs/hardening-limits.md)).
+Hostile input meets a limit before it meets an allocation. Records, connections, idle and slow peers, NFSv4 clients, owners, opens, locks, sessions and cache sizes all have documented bounds that a host can change ([docs/transport-limits.md](docs/transport-limits.md), [docs/hardening-limits.md](docs/hardening-limits.md)). Behind a layer 4 load balancer, `UseProxyProtocol` reads the client's address from the PROXY protocol header of the balancers you trust.
 
 ### The client
 
@@ -227,7 +224,7 @@ dotnet run --project src/Sample.OpenNfsServer -c Release -- --config src/Sample.
 dotnet run --project src/Sample.OpenNfsServer -c Release -- --help
 ```
 
-The sample config serves `/exports/sample` from `sample-data/export` next to the file, with MOUNT on 20048, NFSv3 on 2049 and NFSv4.0 on 3049. Other options set the listener ports, owner and group mapping, Kerberos (`--kerberos-spn`, `--kerberos-keytab`) and telemetry (`--otlp-endpoint`, `--prometheus-port`, `--no-telemetry`).
+The sample config serves `/exports/sample` from `sample-data/export` next to the file, with MOUNT on 20048, NFSv3 on 2049 and NFSv4.0 on 3049. Other options set the listener ports, owner and group mapping, Kerberos (`--kerberos-spn`, `--kerberos-keytab`, or `--kerberos-managed-keytab` once per realm) and telemetry (`--otlp-endpoint`, `--prometheus-port`, `--no-telemetry`).
 
 `src/OpenNFS.TestServer` and `src/OpenNFS.TestClient` are menu-driven consoles for poking at a server or client by hand. [docs/manual-testing.md](docs/manual-testing.md) walks through them.
 
@@ -240,7 +237,7 @@ dotnet run --project src/Test.Automated -c Release --no-build -f net10.0 -- --re
 
 Every suite lives once in `src/Test.Shared` and runs under four hosts: `Test.Automated` (the Touchstone console runner), `Test.Aot`, `Test.Xunit3` and `Test.Nunit`. `Test.Automated` targets net8.0 and net10.0, so `dotnet run` needs `-f`, and it takes the standard Touchstone options (`--suite`, `--test`, `--tag`, `--exclude-tag`, `--parallel`, `--results`). Cases that need Docker (the Linux kernel client and knfsd in privileged containers, NFS-Ganesha, pynfs, Connectathon, nfstest, the Kerberos KDC) skip with a reason when Docker is unavailable. The script-driven cases need PowerShell 7 as `pwsh`. On Docker Desktop, `IdMapSuites/LinuxMountedOwnerMappingRoundTrip` fails because the VM maps NFSv4 owner strings itself; see [Known limitations](docs/known-limitations.md).
 
-`.github/workflows/tests.yaml` builds the solution and runs `Test.Automated` on both frameworks and `Test.Aot` on Ubuntu, Windows and macOS, with the Kerberos KDC started on Ubuntu. The Docker-backed cases run on Ubuntu in the net10.0 step and the AOT job; the net8.0 step sets `OPENNFS_SKIP_DOCKER=1`, which makes every Docker-backed case report Skipped with that reason while all other cases run, because a third pass of the Docker cases took close to three hours. Set the same variable locally to run everything but the Docker cases. Development and verification so far have been on macOS (Apple silicon) and Linux in Docker; Windows has not been tested.
+`.github/workflows/tests.yaml` builds the solution and runs `Test.Automated` on both frameworks and `Test.Aot` on Ubuntu, Windows and macOS, with the Kerberos KDC started on Ubuntu. The Docker-backed cases run on Ubuntu in the net10.0 step and the AOT job; the net8.0 step sets `OPENNFS_SKIP_DOCKER=1`, which makes every Docker-backed case report Skipped with that reason while all other cases run, because a third pass of the Docker cases took close to three hours. Set the same variable locally to run everything but the Docker cases. The full and AOT suites pass on all three runners; no Windows-hosted server has yet served real NFS clients outside the tests.
 
 | Project | What it is |
 | --- | --- |

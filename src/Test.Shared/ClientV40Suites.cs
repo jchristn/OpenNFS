@@ -2001,6 +2001,10 @@ namespace Test.Shared
                                     OpenNfsV40SetClientIdResult clientA = await client.Sessions.SetClientIdV40Async(
                                         "delegation-client-a",
                                         new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 },
+                                        Test.Shared.Infrastructure.TestNfs40CallbackListener.Program,
+                                        "tcp",
+                                        Test.Shared.Infrastructure.TestNfs40CallbackListener.Shared.UniversalAddress,
+                                        1U,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40SessionResult clientAConfirm = await client.Sessions.ConfirmClientIdV40Async(
                                         clientA.ClientId,
@@ -2032,6 +2036,10 @@ namespace Test.Shared
                                     OpenNfsV40SetClientIdResult clientB = await client.Sessions.SetClientIdV40Async(
                                         "delegation-client-b",
                                         new byte[] { 8, 7, 6, 5, 4, 3, 2, 1 },
+                                        Test.Shared.Infrastructure.TestNfs40CallbackListener.Program,
+                                        "tcp",
+                                        Test.Shared.Infrastructure.TestNfs40CallbackListener.Shared.UniversalAddress,
+                                        1U,
                                         cancellationToken).ConfigureAwait(false);
                                     OpenNfsV40SessionResult clientBConfirm = await client.Sessions.ConfirmClientIdV40Async(
                                         clientB.ClientId,

@@ -103,8 +103,34 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 | `nfs4.1/testserver.py --minorversion=1 all` | `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs` | Same run and list as the NFSv4.1 section above (`nfs41-expected-failures.txt`). |
 | `nfs4.1/testserver.py --minorversion=2 all` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` and `HardeningV42Suites.PynfsMinorVersion2` | 266 tests: 162 passed, 36 failed (all listed in `nfs42-expected-failures.txt` with their RFC citation: no delegations, block and character devices, `CSESS29`, the RFC 8276 `XATT` tests, and `ALLOC1` to `ALLOC3` because ALLOCATE is OPTIONAL and the host has no sparse-file capability), 68 not run. Minor version 2 runs on the NFSv4.1 engine. |
 
-The NFSv4.0 listener advertises a fixed 300 second lease, and the lease tests sleep up to twice that, so the nfs4.0 run
+The NFSv4.0 listener advertises a 300 second lease by default (`Nfs40LeaseTimeSeconds`), and the lease tests sleep up to twice that, so the nfs4.0 run
 takes about an hour (case timeout 120 minutes).
+
+### pynfs with delegations enabled
+
+Run on 2026-12-23 against servers built with `NfsDelegationSettings { Enabled = true }`. Each list must match exactly.
+
+| Suite | Case | Result |
+| --- | --- | --- |
+| `nfs4.0/testserver.py --minorversion=0 delegations writedelegations` | `Compliance-NFSv4-0.PynfsNfs40DelegationsAgainstOpenNfs` | 32 tests run, 32 passed, 0 failed (`nfs40-deleg-expected-failures.txt` is empty). `DELEG5` can pass with a pynfs warning ("Could not get any read delegations") when its 100 new clients' callback probes do not answer within the 1 second the server waits at `SETCLIENTID_CONFIRM`; the server may decline any delegation (RFC 7530 10.2). |
+| `nfs4.1/testserver.py --minorversion=1 deleg callback` | `Compliance-NFSv4-1.PynfsNfs41DelegationsAgainstOpenNfs` | 14 tests run, 11 passed, 3 failed, all listed in `nfs41-deleg-expected-failures.txt`: `DELEG24` and `DELEG25` need `FATTR4_OPEN_ARGUMENTS` (RFC 9754), and `CALLBACK1` closes a file with a lock held (`NFS4ERR_LOCKS_HELD`, RFC 8881 9.8) and expects `CB_NOTIFY_LOCK`, which is OPTIONAL. |
+| `nfs4.1/testserver.py --minorversion=2 deleg callback` | `Compliance-NFSv4-2.PynfsMinorVersion2DelegationsAgainstOpenNfs` | Same 14 tests and result as minor version 1 (`nfs42-deleg-expected-failures.txt`). |
+
+The NFSv4.0 run uses a 45 second lease (pynfs waits one lease for each revocation test) and publishes a block of 16
+host loopback ports for the pynfs callback servers, because Docker Desktop does not route the server's callback
+connections to the container's own address. The block is the first free one of the two in the range reserved for it,
+21400 to 21431. pynfs `DELEG16` to `DELEG20` change a file on the server outside NFS through `--serverhelper`; the
+helper calls `OpenNfsServer.RecallDelegationsAsync` until the file is clear and then changes it. The helper endpoint and
+the OpenNFS listener take their ports from the conformance range (21370 to 21399), and the pynfs containers are named
+`onfs-comp-conf-pynfs-deleg-*`, like the other conformance containers (`onfs-comp-conf-<tool>-*`).
+
+### Linux kernel client with delegations
+
+`DelegationSuites.LinuxKernelClientsReadDelegationRecalledByWrite` (Docker, privileged): two Linux kernel clients mount
+the NFSv4.1 listener with `vers=4.1`. The first reads a file and holds a read delegation; the second writes it, which
+recalls the delegation (`CB_RECALL`, then `DELEGRETURN`); the server's file holds the new data and the first client then
+reads the new data. The clients run in containers named `onfs-v41-deleg-*`, and the listener takes its port from the
+NFSv4.1 interop range (21100 to 21149), as the other NFSv4.1 Docker interop cases do. Passed on 2026-12-23.
 
 To rerun (any case id from the tables; knfsd self-checks serialize on `OPENNFS_KNFSD_LOCK_DIRECTORY`):
 
@@ -113,3 +139,45 @@ dotnet build src/Test.Automated -c Release
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --test Compliance-NFSv4-1.Cthon04AgainstOpenNfs
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --suite Compliance-NFSv3,Compliance-NFSv4-0,Compliance-NFSv4-1,Compliance-NFSv4-2 --tag interop
 ```
+
+## Host hooks and load balancers with Linux clients
+
+Run on 2026-12-26 with the Alpine client image on the Docker Desktop kernel (linuxkit, arm64).
+
+| Case | Versions | Result |
+|---|---|---|
+| `HostHooksSuites.LinuxKernelClientV3`, `V40`, `V41`: try again later, `EPERM` and `EACCES`, access checks, owner | 3, 4.0, 4.1 | Pass. The NFSv3 client repeats after 5 seconds, the NFSv4 clients within a second |
+| `HostHooksSuites.LinuxLockHeldElsewhereV40`, `V41`: a lock held through another instance by an NLM client with a 64 byte owner | 4.0, 4.1 | Pass. With the whole owner in `LOCK4denied` the NFSv4.1 client reported an I/O error |
+| `StateRevocationSuites.LinuxKernelClientV40`, `V41`, `V42`: locks, an open, and all state revoked, with `ReportRevokedState` false | 4.0, 4.1, 4.2 | Pass. A write under the revoked lock is `EIO`, a lock on another file stays, the client frees the stateids and keeps the lock it takes next. With the `SEQUENCE` flag on, the 4.1 and 4.2 client loses all its locks and never frees the revoked one |
+| `ProxyProtocolSuites.LinuxClientsThroughHaproxy`: haproxy 3.2 with `send-proxy-v2` to NFS and `send-proxy` to MOUNT | 3, 4.0, 4.1 | Pass. The host sees the client's addresses |
+
+## NFSv3 lock recovery with Linux clients (NSM)
+
+`scripts/interop/nsm/run-nsm-lab.sh` mounts a floating address on two Linux kernel NFSv3 clients (Ubuntu 24.04 nfs-utils, each with its own rpcbind and `rpc.statd`), lets one hold a lock, kills the server container, and starts a server process in another container on the same state journal. Run on 2026-12-25 on Docker Desktop:
+
+| Case | Result |
+| --- | --- |
+| `takeover`: the survivor takes the address, begins grace, and sends `SM_NOTIFY` | Pass: the holder reclaimed within a second; the other client waited out the 40 s grace period and was refused |
+| `early-notify`: `SM_NOTIFY` from the survivor's own address, 10 s before the floating address moves | Pass: the holder reclaimed when the address had moved |
+| `no-notify`: the control, without `SM_NOTIFY` | As expected, the other client was granted the lock the first still believed it held |
+| `client-reboot`: `sm-notify -f` on the holder, over UDP | Pass: the server released its locks at once |
+
+## Docker names and host ports
+
+Every Docker object a test creates starts with `onfs-`, followed by the area that owns it, so a leftover container
+says where it came from and the cleanup code can remove its own objects by name without touching anyone else's. Host
+listeners use ports reserved for their area, and where the area has a range the code probes for a free port in it, so
+a busy port or a second run on the same host moves to the next one instead of failing. The ranges in use:
+
+| Area | Container prefix | Host ports |
+| --- | --- | --- |
+| Seam interop (`NfsSeamSupport`) | `onfs-seam-` | 21000 to 21099 |
+| NFSv4.1 interop, including the delegation case | `onfs-v41-*`, `onfs-v41-deleg-` | 21100 to 21149 |
+| RPC-with-TLS transport | `onfs-tls-` | 21200 to 21299 |
+| State, cluster and local file system interop | `onfs-state-` | 21301, 21302, 21311, 21312, 21320 to 21339 |
+| knfsd peers and durable handles | `onfs-comp-v41-knfsd-`, `onfs-comp-v3-knfsd-` | 21345 to 21369 |
+| External conformance suites | `onfs-comp-conf-<tool>-`, `onfs-comp-conf-pynfs-deleg-` | 21370 to 21399 |
+| pynfs nfs4.0 callback servers (published) | `onfs-comp-conf-pynfs-deleg-` | 21400 to 21431, blocks of 16 |
+| NFSv4.2 hardening | `onfs-hard-v42-` | 46560 to 46579, 46610 |
+| Stress hardening | `onfs-hard-stress-` | 46800 to 46999 |
+| Kerberos labs | `onfs-hard-gss-`, `onfs-krb-realms-` | none; private Docker networks only |

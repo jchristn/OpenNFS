@@ -16,6 +16,7 @@ namespace Test.Shared.Compliance
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(RpcSecGssServerComplianceCases.Create());
+            cases.AddRange(RpcSecGssKerberosComplianceCases.Create());
             cases.AddRange(RpcSecGssClientComplianceCases.Create());
             cases.AddRange(RpcSecGssXdrComplianceCases.Create());
             return cases;

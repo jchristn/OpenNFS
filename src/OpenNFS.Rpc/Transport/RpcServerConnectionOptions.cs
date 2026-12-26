@@ -48,6 +48,11 @@ namespace OpenNFS.Rpc.Transport
 
         internal RpcTransportOptions TransportOptions { get; }
 
+        /// <summary>
+        /// Gets the settings for reading PROXY protocol headers, or <c>null</c> when the listener reads none.
+        /// </summary>
+        internal RpcProxyProtocolOptions? ProxyProtocol { get; init; }
+
         internal static RpcTransportOptions CreateDefaultTransportOptions()
         {
             return new RpcServerLimits().CreateTransportOptions(TimeSpan.Zero, 0);
@@ -61,7 +66,8 @@ namespace OpenNFS.Rpc.Transport
             RpcConnectionGate? connectionGate,
             TimeSpan minimumIdleTimeout,
             int minimumRecordLength,
-            RpcSecGssServerFilter? rpcSecGss = null)
+            RpcSecGssServerFilter? rpcSecGss = null,
+            RpcProxyProtocolOptions? proxyProtocol = null)
         {
             RpcServerLimits resolved = limits ?? new RpcServerLimits();
             return new RpcServerConnectionOptions(
@@ -70,7 +76,10 @@ namespace OpenNFS.Rpc.Transport
                 requireTls,
                 resolved.CreateTransportOptions(minimumIdleTimeout, minimumRecordLength),
                 connectionGate,
-                rpcSecGss);
+                rpcSecGss)
+            {
+                ProxyProtocol = proxyProtocol,
+            };
         }
     }
 }

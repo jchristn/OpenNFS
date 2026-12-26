@@ -33,6 +33,7 @@ namespace OpenNFS.Server.State
         private string _InstanceId = Guid.NewGuid().ToString("N");
         private TimeSpan _GracePeriod = DefaultGracePeriod;
         private NfsStateConflictScope _LockConflictScope = NfsStateConflictScope.OtherInstances;
+        private NfsNlmReclaimPolicy _NlmReclaimPolicy = NfsNlmReclaimPolicy.Accept;
         private NfsStateLimits _Limits = new NfsStateLimits();
 
         /// <summary>
@@ -115,6 +116,39 @@ namespace OpenNFS.Server.State
                 _LockConflictScope = value;
             }
         }
+
+        /// <summary>
+        /// Gets which lock reclaims of NFSv3 clients are granted.
+        /// Default value: <see cref="NfsNlmReclaimPolicy.Accept"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is not a defined policy.</exception>
+        public NfsNlmReclaimPolicy NlmReclaimPolicy
+        {
+            get => _NlmReclaimPolicy;
+            init
+            {
+                if (!Enum.IsDefined(value))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(NlmReclaimPolicy), value, "Unknown reclaim policy.");
+                }
+
+                _NlmReclaimPolicy = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether NFSv4.1 and 4.2 <c>SEQUENCE</c> replies carry <c>SEQ4_STATUS_ADMIN_STATE_REVOKED</c>
+        /// while a client has not freed all state revoked with <see cref="OpenNfsServer.RevokeOpenAsync"/>,
+        /// <see cref="OpenNfsServer.RevokeLocksAsync"/> or <see cref="OpenNfsServer.RevokeClientAsync"/> (RFC 8881 Section 18.46.3).
+        /// Default value: true, as the specification has it.
+        /// </summary>
+        /// <remarks>
+        /// Set it to false for Linux clients. A Linux client (seen with 7.0) that gets the flag gives up every lock it holds on the
+        /// server, not only the revoked one, and never frees the revoked lock, so the flag stays and it loses the locks it takes
+        /// later as well. Without the flag it learns of the revocation from <c>NFS4ERR_ADMIN_REVOKED</c> when it uses the state,
+        /// frees the stateid, and keeps everything else.
+        /// </remarks>
+        public bool ReportRevokedState { get; init; } = true;
 
         /// <summary>
         /// Gets the bounds on the client, open, lock, session, and duplicate-request-cache state this instance keeps in

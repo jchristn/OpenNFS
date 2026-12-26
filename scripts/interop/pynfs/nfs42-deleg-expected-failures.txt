@@ -1,0 +1,16 @@
+# pynfs nfs4.1/testserver.py --minorversion=2 deleg callback tests that are expected to fail against the OpenNFS
+# NFSv4.2 listener with delegations enabled (NfsDelegationSettings.Enabled = true).
+#
+# Same format as nfs41-expected-failures.txt. A failure not listed here fails the run, and so does a listed test that
+# passes. Compared by Compliance-NFSv4-2.PynfsMinorVersion2DelegationsAgainstOpenNfs.
+# Every entry names the RFC text that permits our behaviour, or says plainly that it is an open gap.
+
+# FATTR4_OPEN_ARGUMENTS is an OPTIONAL attribute of the NFSv4.2 extension in RFC 9754, which the server does not
+# support; pynfs gives up before it requests a delegation.
+DELEG24  # needs FATTR4_OPEN_ARGUMENTS, an OPTIONAL RFC 9754 attribute the server does not support
+DELEG25  # needs FATTR4_OPEN_ARGUMENTS, an OPTIONAL RFC 9754 attribute the server does not support
+
+# CALLBACK1 tests CB_NOTIFY_LOCK after a lease expired by hand on the server. It sends CLOSE while a byte-range lock is
+# held, which the server refuses with NFS4ERR_LOCKS_HELD as RFC 8881 9.8 allows ("some servers may not support the CLOSE
+# of a file that still has byte-range locks held"), and the server sends no CB_NOTIFY_LOCK (OPTIONAL, RFC 8881 20.11).
+CALLBACK1 # CLOSE with a lock held is NFS4ERR_LOCKS_HELD (RFC 8881 9.8); CB_NOTIFY_LOCK is not offered (RFC 8881 20.11)

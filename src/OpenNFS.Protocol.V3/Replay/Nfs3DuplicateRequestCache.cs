@@ -79,7 +79,8 @@ namespace OpenNFS.Protocol.V3.Replay
             ArgumentNullException.ThrowIfNull(reply);
 
             if (!CanCache(request)
-                || !TryCreateCorrelationKey(request, out RpcRequestCorrelationKey key))
+                || !TryCreateCorrelationKey(request, out RpcRequestCorrelationKey key)
+                || IsTryAgainLater(reply))
             {
                 return;
             }
@@ -118,6 +119,16 @@ namespace OpenNFS.Protocol.V3.Replay
             Span<byte> buffer = stackalloc byte[sizeof(uint)];
             BinaryPrimitives.WriteUInt32BigEndian(buffer, value);
             hash.AppendData(buffer);
+        }
+
+        /// <summary>
+        /// NFS3ERR_JUKEBOX says the request was not executed (RFC 1813 Section 2.6), so a repetition of it must be, not
+        /// answered with the old refusal.
+        /// </summary>
+        private static bool IsTryAgainLater(RpcMessageEnvelope reply)
+        {
+            return reply.ProcedurePayload.Length >= sizeof(int)
+                && BinaryPrimitives.ReadInt32BigEndian(reply.ProcedurePayload.Span) == (int)nfsstat3.NFS3ERR_JUKEBOX;
         }
 
         private static bool CanCache(RpcMessageEnvelope request)

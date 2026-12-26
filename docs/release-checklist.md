@@ -15,7 +15,7 @@ Use this checklist before any branch claims that a protocol version or security 
 
 ## Package and sample gates
 
-- The package version in `src/Directory.Build.props` matches the `CHANGELOG.md` heading being released (currently `0.3.0`).
+- The package version in `src/Directory.Build.props` matches the `CHANGELOG.md` heading being released (currently `0.4.0`), with no prerelease suffix; the README and CHANGELOG say the libraries are alpha.
 - `dotnet pack` of both public packages into `artifacts/nuget-<version>` produces a `.nupkg` and `.snupkg` per package whose nuspec carries the `MIT` license expression, `README.md`, and the `https://github.com/jchristn/OpenNFS` repository URL, and whose `lib/` folders carry the bundled internal assemblies with XML docs (PDBs in the `.snupkg`).
 - A clean console app outside the repository restores both packages from that folder and runs an in-process `OpenNfsServerApplication` plus the mounted-session client APIs.
 - `dotnet pack src/OpenNFS.Server/OpenNFS.Server.csproj -c Release` produces `.nupkg` and `.snupkg`.
@@ -46,11 +46,18 @@ Use this checklist before any branch claims that a protocol version or security 
 - The direct-peer NFSv4.1 session matrix passes for the claimed `OpenNFS.Client` surface.
 - Required `pynfs` suites for the claimed NFSv4.1 surface pass, including session-management and negative-path coverage.
 
+## Delegation gates
+
+- `Compliance-NFSv4-0.Callback.*`, `Compliance-NFSv4-1.Deleg.*` and `Compliance-NFSv4-2.Deleg.*` pass, including the two-instance and NFSv4.0-with-NFSv4.1 cases.
+- The `pynfs` delegation runs (`PynfsNfs40DelegationsAgainstOpenNfs`, `PynfsNfs41DelegationsAgainstOpenNfs`, `PynfsMinorVersion2DelegationsAgainstOpenNfs`) match `scripts/interop/pynfs/nfs4x-deleg-expected-failures.txt` exactly.
+- `DelegationSuites.LinuxKernelClientsReadDelegationRecalledByWrite` passes: a Linux mount by a second kernel client recalls the first client's read delegation.
+- Delegations stay off by default, and `docs/delegations.md` matches `NfsDelegationSettings` (defaults and ranges).
+
 ## Security-mode gates
 
 - No security mode is described as supported until its peer matrix and conformance suites pass.
-- `RPCSEC_GSS`, `krb5`, `krb5i`, and `krb5p` remain unsupported until the Kerberos sample path, client path, and CI KDC scenario all pass.
-- Sample Kerberos setup steps in `README.md` are sufficient to run the documented scenario without manual guesswork.
+- `RPCSEC_GSS` with `krb5`, `krb5i` and `krb5p` is claimed for the system-GSSAPI mechanism (`OpenNfsKerberosMechanism`, integrity and privacy on net10.0) and for the managed acceptor (`UseManagedKerberos`, both frameworks). The claim holds only while the Kerberos sample path, the client probe, the CI KDC scenario, the `Compliance-RPCSEC-GSS.Kerberos*` cases, `KerberosAcceptorSuites` and the two-realm Linux kernel Docker case all pass.
+- Sample Kerberos setup steps in `README.md` and `docs/hardening-gss.md` are sufficient to run the documented scenario without manual guesswork, for one realm (`--kerberos-keytab`) and for several (`--kerberos-managed-keytab` once per realm).
 
 ## Documentation and honesty gates
 

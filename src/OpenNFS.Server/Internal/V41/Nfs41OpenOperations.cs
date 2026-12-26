@@ -147,6 +147,7 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             Nfs41OpenTarget target;
+            stateid4? delegateStateId = null;
             switch (claim)
             {
                 case open_claim_type4.CLAIM_NULL:
@@ -169,9 +170,26 @@ namespace OpenNFS.Server.Internal.V41
                     target = await ResolveHandleTargetAsync(current, cancellationToken).ConfigureAwait(false);
                     break;
                 case open_claim_type4.CLAIM_DELEGATE_CUR:
+                    // RFC 8881 18.16.3: the current filehandle is the directory and the claim names the file and the
+                    // delegation stateid the client holds on it.
+                    if (create || arguments.claim.delegate_cur_info?.delegate_stateid is null)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, create ? nfsstat4.NFS4ERR_INVAL : nfsstat4.NFS4ERR_BADXDR);
+                    }
+
+                    target = await ResolveNamedTargetAsync(current, arguments.claim.delegate_cur_info.file, false, cancellationToken).ConfigureAwait(false);
+                    delegateStateId = arguments.claim.delegate_cur_info.delegate_stateid;
+                    break;
                 case open_claim_type4.CLAIM_DELEG_CUR_FH:
-                    // No delegation was ever granted, so no delegation stateid can be current (RFC 8881 18.16.3).
-                    return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_BAD_STATEID);
+                    // RFC 8881 18.16.3: the current filehandle is the file the delegation is on.
+                    if (create || arguments.claim.oc_delegate_stateid is null)
+                    {
+                        return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, create ? nfsstat4.NFS4ERR_INVAL : nfsstat4.NFS4ERR_BADXDR);
+                    }
+
+                    target = await ResolveHandleTargetAsync(current, cancellationToken).ConfigureAwait(false);
+                    delegateStateId = arguments.claim.oc_delegate_stateid;
+                    break;
                 case open_claim_type4.CLAIM_DELEGATE_PREV:
                 case open_claim_type4.CLAIM_DELEG_PREV_FH:
                     // RFC 8881 18.16.3 Table 19: support for these claims is OPTIONAL.
@@ -186,16 +204,33 @@ namespace OpenNFS.Server.Internal.V41
             }
 
             bool reclaim = claim == open_claim_type4.CLAIM_PREVIOUS;
-            if (reclaim && arguments.claim.delegate_type != open_delegation_type4.OPEN_DELEGATE_NONE)
+            open_delegation_type4? reclaimType = reclaim ? arguments.claim.delegate_type : null;
+            if (reclaim
+                && reclaimType != open_delegation_type4.OPEN_DELEGATE_NONE
+                && reclaimType != open_delegation_type4.OPEN_DELEGATE_READ
+                && reclaimType != open_delegation_type4.OPEN_DELEGATE_WRITE)
             {
-                // Delegations are never granted, so none can be reclaimed.
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_RECLAIM_BAD);
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_INVAL);
+            }
+
+            bool delegateCurrent = delegateStateId is not null;
+            if (delegateCurrent)
+            {
+                // RFC 8881 10.2.1 and 18.16.3: the stateid must be a delegation of this client on this file. These claims
+                // turn a delegated open into a real one, so they are allowed in the grace period too.
+                nfsstat4 delegateStatus = target.Existing is null
+                    ? nfsstat4.NFS4ERR_NOENT
+                    : _Services.State.ValidateDelegateCurrentClaim(client, environment.ResolveStateIdArgument(delegateStateId), target.Existing.FileKey);
+                if (delegateStatus != nfsstat4.NFS4_OK)
+                {
+                    return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, delegateStatus);
+                }
             }
 
             await _Services.State.RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
             nfsstat4 graceStatus = reclaim
                 ? await _Services.State.CheckReclaimAsync(client, true, owner, target.Existing, access, deny, cancellationToken).ConfigureAwait(false)
-                : _Services.State.CheckLockingAllowed(client);
+                : delegateCurrent ? nfsstat4.NFS4_OK : _Services.State.CheckLockingAllowed(client);
             if (graceStatus != nfsstat4.NFS4_OK)
             {
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, graceStatus);
@@ -241,6 +276,24 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, typeStatus);
             }
 
+            // A file this OPEN created, now or in the exclusive create it repeats, belongs to the caller whatever its mode says.
+            bool createdByCaller = create && (creation.Created || how!.mode is createmode4.EXCLUSIVE4 or createmode4.EXCLUSIVE4_1);
+            if (!createdByCaller
+                && !await NfsHostExtensionCalls.MayOpenAsync(_Services.Host.Settings, file.Target.SourcePath, file.PathInfo.Kind, access, reclaim, cancellationToken).ConfigureAwait(false))
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_ACCESS);
+            }
+
+            if (!reclaim && !delegateCurrent)
+            {
+                // RFC 8881 10.4 and 18.16.4: an OPEN that conflicts with another client's delegation waits for its recall.
+                nfsstat4 delegationStatus = await _Services.DelegationOperations.CheckOpenConflictsAsync(client, file, access, deny, cancellationToken).ConfigureAwait(false);
+                if (delegationStatus != nfsstat4.NFS4_OK)
+                {
+                    return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, delegationStatus);
+                }
+            }
+
             nfsstat4 commitStatus = _Services.State.CommitOpen(client, owner, file, access, deny, out stateid4? stateId, out Nfs41OpenCommit? commit);
             if (commitStatus != nfsstat4.NFS4_OK || stateId is null || commit is null)
             {
@@ -279,6 +332,11 @@ namespace OpenNFS.Server.Internal.V41
             environment.State.SetCurrentHandle(refreshedFile.Handle ?? file);
             environment.State.SetCurrentStateId(stateId);
 
+            // RFC 8881 18.16.3: CLAIM_DELEGATE_CUR and CLAIM_DELEG_CUR_FH never grant another delegation.
+            open_delegation4 delegation = delegateCurrent
+                ? Nfs41DelegationOperations.CreateNoDelegation(want, why_no_delegation4.WND4_NOT_WANTED)
+                : await _Services.DelegationOperations.GrantForOpenAsync(client, refreshedFile.Handle ?? file, access, deny, want, reclaimType, cancellationToken).ConfigureAwait(false);
+
             return new nfs_resop4
             {
                 resop = nfs_opnum4.OP_OPEN,
@@ -291,7 +349,7 @@ namespace OpenNFS.Server.Internal.V41
                         cinfo = Nfs41OperationSupport.CreateChangeInfo(directoryBefore, directoryAfter),
                         rflags = (uint)Nfs41Constants.OPEN4_RESULT_LOCKTYPE_POSIX,
                         attrset = Nfs41AttributeEncoder.CreateBitmap(creation.SetAttributeIds),
-                        delegation = CreateNoDelegation(want),
+                        delegation = delegation,
                     },
                 },
             };
@@ -347,59 +405,6 @@ namespace OpenNFS.Server.Internal.V41
                 {
                     status = nfsstat4.NFS4_OK,
                     resok4 = new OPEN_DOWNGRADE4resok { open_stateid = downgraded },
-                },
-            };
-        }
-
-        internal nfs_resop4 DelegationReturn(DELEGRETURN4args? arguments, Nfs41CompoundEnvironment environment)
-        {
-            Nfs41ClientRecord? client = environment.Client;
-            if (client is null)
-            {
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_OP_NOT_IN_SESSION);
-            }
-
-            Nfs41ResolvedHandle? current = environment.State.CurrentHandle;
-            if (current is null)
-            {
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_NOFILEHANDLE);
-            }
-
-            stateid4? effective = environment.ResolveStateIdArgument(arguments?.deleg_stateid);
-            if (effective is null)
-            {
-                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_DELEGRETURN, nfsstat4.NFS4ERR_BAD_STATEID);
-            }
-
-            // Only delegation stateids are acceptable and this server never grants one.
-            Nfs41StateLookup lookup = _Services.State.ResolveStateId(client, effective, current.FileKey, false, false, false, true);
-            nfsstat4 status = lookup.Status == nfsstat4.NFS4_OK ? nfsstat4.NFS4ERR_BAD_STATEID : lookup.Status;
-            return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_DELEGRETURN, status);
-        }
-
-        private static open_delegation4 CreateNoDelegation(uint want)
-        {
-            if (want == 0U)
-            {
-                return new open_delegation4 { delegation_type = open_delegation_type4.OPEN_DELEGATE_NONE };
-            }
-
-            why_no_delegation4 why = want switch
-            {
-                (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WANT_NO_DELEG => why_no_delegation4.WND4_NOT_WANTED,
-                (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WANT_CANCEL => why_no_delegation4.WND4_CANCELLED,
-                _ => why_no_delegation4.WND4_NOT_SUPP_FTYPE,
-            };
-
-            // RFC 8881 18.16.3: a client that expressed a want gets OPEN_DELEGATE_NONE_EXT with the reason.
-            return new open_delegation4
-            {
-                delegation_type = open_delegation_type4.OPEN_DELEGATE_NONE_EXT,
-                od_whynone = new open_none_delegation4
-                {
-                    ond_why = why,
-                    ond_server_will_push_deleg = false,
-                    ond_server_will_signal_avail = false,
                 },
             };
         }

@@ -32,6 +32,10 @@ namespace OpenNFS.Server.State
         private readonly HashSet<string> _ReclaimLocks = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<NfsStateReclaimLock> _ReclaimLockRanges = new List<NfsStateReclaimLock>();
         private readonly List<NfsStateSourcePathMove> _Moves = new List<NfsStateSourcePathMove>();
+        private readonly Dictionary<string, NfsStateMonitoredClient> _MonitoredClients = new Dictionary<string, NfsStateMonitoredClient>(StringComparer.Ordinal);
+        private readonly Dictionary<string, NfsStateClientNotification> _ClientNotifications = new Dictionary<string, NfsStateClientNotification>(StringComparer.Ordinal);
+        // A new process starts from the clock, so its numbers differ from the ones an earlier process sent.
+        private int _StatusMonitorState = (int)(DateTimeOffset.UtcNow.ToUnixTimeSeconds() & 0x3FFFFFFFL) * 2;
         private long _MoveSequence;
         private NfsGracePeriod? _Grace;
         private readonly int _MaximumLockRangesPerOwner;
@@ -516,6 +520,33 @@ namespace OpenNFS.Server.State
         }
 
         /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateGuard.RequireText(fileKey, nameof(fileKey));
+            NfsStateGuard.RequireText(instanceId, nameof(instanceId));
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateDelegation> conflicting = new List<NfsStateDelegation>();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateDelegation delegation in _Delegations.Values)
+                {
+                    if (string.Equals(delegation.InstanceId, instanceId, StringComparison.Ordinal)
+                        || !NfsStateFileKeys.AreSame(delegation.FileKey, fileKey)
+                        || !IsLiveUnlocked(delegation.ClientKey, now)
+                        || (kind == NfsStateIoKind.Read && delegation.Kind != NfsDelegationKind.Write))
+                    {
+                        continue;
+                    }
+
+                    _RecallRequested.Add(delegation.DelegationKey);
+                    conflicting.Add(delegation);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(conflicting);
+        }
+
+        /// <inheritdoc />
         public Task<NfsGracePeriod?> GetGracePeriodAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -696,8 +727,125 @@ namespace OpenNFS.Server.State
                     remaining.Add(key.Substring(0, key.IndexOf('\n', StringComparison.Ordinal)));
                 }
 
+                // NLM has no RECLAIM_COMPLETE. While an NLM client may still reclaim, its records keep the grace period from
+                // ending early.
+                for (int index = 0; index < _ReclaimLockRanges.Count; index++)
+                {
+                    if (_ReclaimLockRanges[index].Identity.StartsWith(NfsStateClientIdentities.NlmPrefix, StringComparison.Ordinal))
+                    {
+                        remaining.Add(_ReclaimLockRanges[index].Identity);
+                    }
+                }
+
                 return Task.FromResult(remaining.Count);
             }
+        }
+
+        /// <inheritdoc />
+        public Task UpsertMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _MonitoredClients[client.Key] = client;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateMonitoredClient>> GetMonitoredClientsAsync(string? clientName, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            List<NfsStateMonitoredClient> matches = new List<NfsStateMonitoredClient>();
+            lock (_SyncRoot)
+            {
+                foreach (NfsStateMonitoredClient client in _MonitoredClients.Values)
+                {
+                    if (clientName is null || string.Equals(client.ClientName, clientName, StringComparison.Ordinal))
+                    {
+                        matches.Add(client);
+                    }
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateMonitoredClient>>(matches);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                _MonitoredClients.Remove(client.Key);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClientNotification>> CaptureMonitoredClientsAsync(IReadOnlyList<string> instanceIds, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(instanceIds);
+            cancellationToken.ThrowIfCancellationRequested();
+            HashSet<string> captured = new HashSet<string>(instanceIds, StringComparer.Ordinal);
+            List<NfsStateClientNotification> notifications = new List<NfsStateClientNotification>();
+            lock (_SyncRoot)
+            {
+                List<NfsStateMonitoredClient> clients = new List<NfsStateMonitoredClient>();
+                foreach (NfsStateMonitoredClient client in _MonitoredClients.Values)
+                {
+                    if (captured.Contains(client.InstanceId))
+                    {
+                        clients.Add(client);
+                    }
+                }
+
+                if (clients.Count > 0)
+                {
+                    _StatusMonitorState = NfsStateClientNotification.NextState(_StatusMonitorState);
+                }
+
+                for (int index = 0; index < clients.Count; index++)
+                {
+                    NfsStateClientNotification notification = new NfsStateClientNotification(clients[index], _StatusMonitorState, now);
+                    _MonitoredClients.Remove(clients[index].Key);
+                    _ClientNotifications[clients[index].Key] = notification;
+                    notifications.Add(notification);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<NfsStateClientNotification>>(notifications);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateClientNotification>> GetClientNotificationsAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                return Task.FromResult<IReadOnlyList<NfsStateClientNotification>>(new List<NfsStateClientNotification>(_ClientNotifications.Values));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task CompleteClientNotificationAsync(NfsStateClientNotification notification, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(notification);
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_SyncRoot)
+            {
+                if (_ClientNotifications.TryGetValue(notification.Client.Key, out NfsStateClientNotification? pending)
+                    && pending.State == notification.State)
+                {
+                    _ClientNotifications.Remove(notification.Client.Key);
+                }
+            }
+
+            return Task.CompletedTask;
         }
 
         private static string CreateLockOwnerKey(string clientKey, string ownerKey, string fileKey)

@@ -4,16 +4,19 @@ namespace OpenNFS.Server
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Transport;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.FileHandles;
     using OpenNFS.Server.FileSystems;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
     using OpenNFS.Server.WriteVerifiers;
 
@@ -38,6 +41,8 @@ namespace OpenNFS.Server
         private IRpcSecGssMechanism? _RpcSecGssMechanism;
         private RpcSecGssServerOptions? _RpcSecGssOptions;
         private NfsStateSettings? _StateSettings;
+        private NfsDelegationSettings? _DelegationSettings;
+        private RpcProxyProtocolOptions? _ProxyProtocol;
         private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
         private RpcTlsServerOptions? _Tls;
@@ -151,6 +156,21 @@ namespace OpenNFS.Server
             }
 
             _MaximumIoSize = maximumIoSize;
+            return this;
+        }
+
+        /// <summary>
+        /// Reads PROXY protocol headers (versions 1 and 2) from trusted load balancers on every TCP listener, so that
+        /// <see cref="NfsCallerContext.RemoteEndPoint"/>, mount authorization, locks and logs see the client's address, and
+        /// <see cref="NfsCallerContext.LocalEndPoint"/> the address the client connected to.
+        /// </summary>
+        /// <param name="options">The settings. Name the load balancers in <see cref="RpcProxyProtocolOptions.TrustedNetworks"/>.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseProxyProtocol(RpcProxyProtocolOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            _ProxyProtocol = options;
             return this;
         }
 
@@ -283,6 +303,19 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Lets the state store alone decide on byte-range locks, for a host without a lock manager of its own. NLM, which is
+        /// served only with a locking capability, and NFSv4 then share one set of locks, across every instance that shares
+        /// the store (see <see cref="UseStateSettings"/>); <see cref="NfsStateSettings.LockConflictScope"/> is not used.
+        /// Use <see cref="UseLocking"/> instead when locks must also hold against other users of the storage.
+        /// </summary>
+        /// <returns>The current builder instance.</returns>
+        public OpenNfsServerBuilder UseStateStoreLocking()
+        {
+            _Locking = GrantAllNfsLocking.Instance;
+            return this;
+        }
+
+        /// <summary>
         /// Assigns the state-sharing and grace settings (state store, instance id, grace period). Build each server
         /// instance with its own <see cref="NfsStateSettings"/> object. See <c>docs/clustering.md</c>.
         /// </summary>
@@ -293,6 +326,20 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(stateSettings);
             _StateSettings = stateSettings;
+            return this;
+        }
+
+        /// <summary>
+        /// Assigns the open delegation settings of the NFSv4 servers (RFC 7530 Section 10 and RFC 8881 Section 10). Set
+        /// <see cref="NfsDelegationSettings.Enabled"/> to grant delegations. See <c>docs/delegations.md</c>.
+        /// </summary>
+        /// <param name="delegationSettings">Delegation settings for the server instance.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="delegationSettings"/> is null.</exception>
+        public OpenNfsServerBuilder UseDelegationSettings(NfsDelegationSettings delegationSettings)
+        {
+            ArgumentNullException.ThrowIfNull(delegationSettings);
+            _DelegationSettings = delegationSettings;
             return this;
         }
 
@@ -406,6 +453,23 @@ namespace OpenNFS.Server
             ArgumentNullException.ThrowIfNull(options);
             _RpcSecGssMechanism = mechanism;
             _RpcSecGssOptions = new RpcSecGssServerOptions { SequenceWindowSize = options.SequenceWindowSize, MaximumContexts = options.MaximumContexts };
+            return this;
+        }
+
+        /// <summary>
+        /// Registers the managed Kerberos V5 RPCSEC_GSS mechanism (<see cref="OpenNfsManagedKerberosMechanism"/>), whose
+        /// service keys come from <see cref="OpenNfsManagedKerberosMechanismOptions.Acceptor"/>, so one server accepts
+        /// principals of several realms with a key set per realm, connection or export. Equivalent to
+        /// <c>UseRpcSecGssMechanism(new OpenNfsManagedKerberosMechanism(options))</c>. The system-GSSAPI
+        /// <c>OpenNfsKerberosMechanism</c> stays available through <see cref="UseRpcSecGssMechanism(IRpcSecGssMechanism)"/>.
+        /// </summary>
+        /// <param name="options">The mechanism options; read once.</param>
+        /// <returns>The current builder instance.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseManagedKerberos(OpenNfsManagedKerberosMechanismOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            _RpcSecGssMechanism = new OpenNfsManagedKerberosMechanism(options);
             return this;
         }
 
@@ -572,7 +636,9 @@ namespace OpenNFS.Server
                 attributeMutation: ResolveAttributeMutation())
             {
                 State = _StateSettings ?? new NfsStateSettings(),
+                Delegations = _DelegationSettings ?? new NfsDelegationSettings(),
                 MaximumIoSize = _MaximumIoSize,
+                ProxyProtocol = _ProxyProtocol,
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
                 RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),
             }

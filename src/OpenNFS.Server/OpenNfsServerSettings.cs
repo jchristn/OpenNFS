@@ -7,6 +7,7 @@ namespace OpenNFS.Server
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Internal.Telemetry;
@@ -34,6 +35,7 @@ namespace OpenNFS.Server
         public const int MaximumMaximumIoSize = 16 * 1024 * 1024;
 
         private NfsStateSettings _State = new NfsStateSettings();
+        private NfsDelegationSettings _Delegations = new NfsDelegationSettings();
         private int _MaximumIoSize = DefaultMaximumIoSize;
         private RpcServerLimits _TransportLimits = new RpcServerLimits();
         private RpcSecGssAuthenticator _RpcSecGssAuthenticator = null!;
@@ -168,6 +170,8 @@ namespace OpenNFS.Server
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             SpecialFiles = fileSystem as INfsSpecialFiles;
+            AccessControl = fileSystem as INfsAccessControl;
+            SpaceInformation = fileSystem as INfsSpaceInformation;
             ServerName = serverName;
             ListenerAddress = listenerAddress;
             ListenerPort = listenerPort;
@@ -260,6 +264,29 @@ namespace OpenNFS.Server
         }
 
         /// <summary>
+        /// Gets the open delegation settings (RFC 7530 Section 10 and RFC 8881 Section 10): whether the NFSv4 servers grant
+        /// read and write delegations, the callback and recall timeouts, and the limits. See <c>docs/delegations.md</c>.
+        /// Default value: a new <see cref="NfsDelegationSettings"/>, which grants no delegations. A host that registers an
+        /// <see cref="NfsServerCapabilities.Delegations"/> capability enables delegations as well, with these settings.
+        /// </summary>
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        public NfsDelegationSettings Delegations
+        {
+            get => _Delegations;
+            init
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                _Delegations = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the NFSv4 servers may grant delegations: <see cref="NfsDelegationSettings.Enabled"/>
+        /// is set or the host registered an <see cref="INfsDelegations"/> capability.
+        /// </summary>
+        internal bool DelegationsEnabled => _Delegations.Enabled || Capabilities.Delegations is not null;
+
+        /// <summary>
         /// Gets the largest READ, WRITE, READDIR and READDIRPLUS transfer the NFSv3 and NFSv4.0 servers accept, in bytes.
         /// It is advertised as rtmax and wtmax in NFSv3 FSINFO (RFC 1813 Section 3.3.19) and as the maxread and maxwrite
         /// attributes in NFSv4.0 (RFC 7530 Section 5.8.2). A READ asking for more is answered with at most this many bytes
@@ -330,6 +357,18 @@ namespace OpenNFS.Server
         /// </summary>
         public INfsSpecialFiles? SpecialFiles { get; }
 
+        /// <summary>
+        /// Gets the access-check contract of the configured file system, or <c>null</c> when the file system does not implement
+        /// <see cref="INfsAccessControl"/>, ACCESS grants every right that fits the object, and OPEN is not checked.
+        /// </summary>
+        public INfsAccessControl? AccessControl { get; }
+
+        /// <summary>
+        /// Gets the contract that reports the size and the free space of the configured file system, or <c>null</c> when the file
+        /// system does not implement <see cref="INfsSpaceInformation"/>.
+        /// </summary>
+        public INfsSpaceInformation? SpaceInformation { get; }
+
         internal INfsObjectIdentity? InstrumentedObjectIdentity => TrackedObjectIdentity;
 
         internal TelemetryNfsObjectIdentity? TrackedObjectIdentity { get; }
@@ -392,6 +431,12 @@ namespace OpenNFS.Server
             }
         }
 
+        /// <summary>
+        /// Gets the settings for reading PROXY protocol headers on every TCP listener, or <c>null</c>, the default, when the
+        /// server reads none.
+        /// </summary>
+        public RpcProxyProtocolOptions? ProxyProtocol { get; init; }
+
         internal RpcConnectionGate ConnectionGate
         {
             get
@@ -409,6 +454,17 @@ namespace OpenNFS.Server
 
         internal int SessionListenerMinimumRecordLength { get; private set; } = RpcServerLimits.DefaultMaximumRecordLength;
 
+        /// <summary>
+        /// Gets or sets the NFSv4.0 lease time. The application sets it from its options before it starts the NFSv4.0 host, which
+        /// reads it here because the host is started through a contract that carries only the address and the port.
+        /// </summary>
+        internal TimeSpan Nfs40LeaseTime { get; set; } = TimeSpan.FromSeconds(OpenNfsServerApplicationOptions.DefaultNfs40LeaseTimeSeconds);
+
+        /// <summary>
+        /// Raises the session listener minimums to what the lease time and the maximum I/O size need.
+        /// </summary>
+        /// <param name="leaseTime">The NFSv4.1 lease time.</param>
+        /// <param name="maximumIoSize">The largest READ or WRITE.</param>
         internal void SetSessionListenerMinimums(TimeSpan leaseTime, int maximumIoSize)
         {
             // NFSv4.1 and NFSv4.2 clients keep idle connections between lease renewals (RFC 8881 2.10.11), and a session's
@@ -441,7 +497,8 @@ namespace OpenNFS.Server
                 ConnectionGate,
                 minimumIdleTimeout,
                 minimumRecordLength,
-                _RpcSecGssFilter);
+                _RpcSecGssFilter,
+                ProxyProtocol);
         }
 
         /// <summary>

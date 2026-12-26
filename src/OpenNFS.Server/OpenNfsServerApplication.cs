@@ -89,6 +89,12 @@ namespace OpenNFS.Server
         public int NsmPort { get; private set; }
 
         /// <summary>
+        /// Gets the bound rpcbind port, on TCP and UDP, or <c>0</c> when <see cref="OpenNfsServerApplicationOptions.EnableRpcBind"/>
+        /// is false or the application is not running.
+        /// </summary>
+        public int RpcBindPort { get; private set; }
+
+        /// <summary>
         /// Gets the bound NFSv4.0 TCP port.
         /// Returns <c>0</c> when the NFSv4.0 surface is disabled or the application has not been started.
         /// </summary>
@@ -169,6 +175,7 @@ namespace OpenNFS.Server
 
                 try
                 {
+                    _server.Settings.Nfs40LeaseTime = TimeSpan.FromSeconds(_options.Nfs40LeaseTimeSeconds);
                     Nfs41SessionOperationProcessor? sessionProcessor = null;
                     if (_options.EnableNfs41 || _options.EnableNfs42)
                     {
@@ -185,6 +192,11 @@ namespace OpenNFS.Server
                     else
                     {
                         StartPerVersionHosts(sessionProcessor, startedHosts);
+                    }
+
+                    if (_options.EnableRpcBind)
+                    {
+                        StartRpcBindHost(startedHosts);
                     }
 
                     _hosts = startedHosts;
@@ -366,6 +378,7 @@ namespace OpenNFS.Server
                 NfsPort = ReadRequiredIntProperty(nfsV3Host, nameof(NfsPort));
                 NlmPort = ReadRequiredIntProperty(nfsV3Host, nameof(NlmPort));
                 NsmPort = ReadRequiredIntProperty(nfsV3Host, nameof(NsmPort));
+                StartNsmUdpHost(nfsV3Host, startedHosts);
             }
 
             if (_options.EnableNfs40)
@@ -418,6 +431,47 @@ namespace OpenNFS.Server
             }
         }
 
+        private void StartRpcBindHost(List<IAsyncDisposable> startedHosts)
+        {
+            const uint nfsProgram = 100003;
+            const uint mountProgram = 100005;
+            const uint lockProgram = 100021;
+            const uint statusProgram = 100024;
+            List<(uint Program, uint Version, int Port, bool Udp)> programs = new List<(uint Program, uint Version, int Port, bool Udp)>();
+            if (_options.EnableNfsV3)
+            {
+                programs.Add((nfsProgram, 3, NfsPort, false));
+                programs.Add((mountProgram, 3, MountPort, false));
+                programs.Add((lockProgram, 4, NlmPort, false));
+                programs.Add((statusProgram, 1, NsmPort, _options.EnableNsmUdp));
+            }
+
+            // One port can be registered for NFS version 4: the one for the highest minor version, which clients try first.
+            int nfs4Port = _options.EnableNfs42 ? Nfs42Port : _options.EnableNfs41 ? Nfs41Port : _options.EnableNfs40 ? Nfs40Port : 0;
+            if (nfs4Port != 0)
+            {
+                programs.Add((nfsProgram, 4, nfs4Port, false));
+            }
+
+            Internal.RpcBind.RpcBindServerHost host = Internal.RpcBind.RpcBindServerHost.Start(_server.Settings, ListenerAddress, _options.RpcBindPort, programs);
+            startedHosts.Add(host);
+            RpcBindPort = host.Port;
+        }
+
+        private void StartNsmUdpHost(object nfsV3Host, List<IAsyncDisposable> startedHosts)
+        {
+            if (!_options.EnableNsmUdp)
+            {
+                return;
+            }
+
+            startedHosts.Add(Internal.Datagrams.RpcUdpServerHost.Start(
+                ListenerAddress,
+                NsmPort,
+                OpenNfsTelemetryNames.ListenerNsm,
+                ReadRequiredProperty<Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>>>(nfsV3Host, "NsmRequestHandler")));
+        }
+
         private void StartSingleNfsPortHosts(Nfs41SessionOperationProcessor? sessionProcessor, List<IAsyncDisposable> startedHosts)
         {
             Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>>? nfsV3Handler = null;
@@ -442,6 +496,7 @@ namespace OpenNFS.Server
                 MountPort = ReadRequiredIntProperty(nfsV3Host, nameof(MountPort));
                 NlmPort = ReadRequiredIntProperty(nfsV3Host, nameof(NlmPort));
                 NsmPort = ReadRequiredIntProperty(nfsV3Host, nameof(NsmPort));
+                StartNsmUdpHost(nfsV3Host, startedHosts);
                 nfsV3Handler = ReadRequiredProperty<Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>>>(nfsV3Host, "NfsRequestHandler");
             }
 
@@ -631,6 +686,7 @@ namespace OpenNFS.Server
             NfsPort = 0;
             NlmPort = 0;
             NsmPort = 0;
+            RpcBindPort = 0;
             Nfs40Port = 0;
             Nfs41Port = 0;
             Nfs42Port = 0;

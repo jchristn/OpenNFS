@@ -66,6 +66,14 @@ namespace OpenNFS.Server.Internal.V41
                 granted &= ~AccessExecute;
             }
 
+            granted = (uint)await NfsHostExtensionCalls.GetGrantedRightsAsync(
+                _Services.Host.Settings,
+                handle.Target.SourcePath,
+                handle.PathInfo.Kind,
+                (NfsAccessRights)granted,
+                NfsAccessCheckReason.Access,
+                environment.CancellationToken).ConfigureAwait(false);
+
             return new nfs_resop4
             {
                 resop = nfs_opnum4.OP_ACCESS,
@@ -90,12 +98,19 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_GETATTR, nfsstat4.NFS4ERR_BADXDR);
             }
 
+            // RFC 8881 10.4.3: size and change of a file another client holds a write delegation for come from CB_GETATTR.
+            Nfs41ResolvedHandle? reported = await _Services.DelegationOperations.ApplyWriteDelegationAttributesAsync(environment, current.Handle, arguments.attr_request).ConfigureAwait(false);
+            if (reported is null)
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_GETATTR, nfsstat4.NFS4ERR_DELAY);
+            }
+
             Nfs41AttributeEncodeResult encoded;
             try
             {
                 encoded = await Nfs41AttributeEncoder.EncodeAsync(
                     _Services.Host,
-                    current.Handle,
+                    reported,
                     arguments.attr_request,
                     environment.AttributeOptions,
                     environment.CancellationToken).ConfigureAwait(false);

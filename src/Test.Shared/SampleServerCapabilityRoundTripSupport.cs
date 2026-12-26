@@ -59,6 +59,7 @@ namespace Test.Shared
                         nfsPort = 2049,
                         nfs40Port = 3049,
                         denyMounts = false,
+                        enableDelegations = true,
                     },
                     cancellationToken).ConfigureAwait(false);
 
@@ -100,10 +101,16 @@ namespace Test.Shared
                         nestedHandle,
                         cancellationToken).ConfigureAwait(false);
 
+                    // RFC 7530 10.2.1: a delegation needs a callback path the server has verified, so the client names one.
+                    using TestNfs40CallbackListener callbacks = new TestNfs40CallbackListener();
                     byte[] clientVerifier = new byte[] { 0x22, 0x44, 0x66, 0x88, 0xAA, 0xCC, 0xEE, 0x10 };
                     OpenNfsV40SetClientIdResult setClientIdResult = await client.Sessions.SetClientIdV40Async(
                         "sample-capability-client",
                         clientVerifier,
+                        TestNfs40CallbackListener.Program,
+                        "tcp",
+                        callbacks.UniversalAddress,
+                        1U,
                         cancellationToken).ConfigureAwait(false);
                     OpenNfsV40SessionResult confirmClientIdResult = await client.Sessions.ConfirmClientIdV40Async(
                         setClientIdResult.ClientId,

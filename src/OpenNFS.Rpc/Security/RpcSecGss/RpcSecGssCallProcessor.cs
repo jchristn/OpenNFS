@@ -557,7 +557,9 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
                     "accept_security_context",
                     mechanism,
                     inboundToken,
-                    (host, token) => host.AcceptSecurityContextAsync(body.ContextHandle, token, cancellationToken)).ConfigureAwait(false);
+                    (host, token) => host is IRpcSecGssConnectionAwareMechanism aware
+                        ? aware.AcceptSecurityContextAsync(new RpcSecGssAcceptRequest(body.ContextHandle, token, request.Connection, request.Connection?.SecurityExportHint), cancellationToken)
+                        : host.AcceptSecurityContextAsync(body.ContextHandle, token, cancellationToken)).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -599,7 +601,11 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
                         mechanism.MechanismName,
                         acceptResult.InitiatorPrincipal ?? string.Empty,
                         new RpcSecGssSequenceWindow(window),
-                        isEstablished: true));
+                        isEstablished: true)
+                    {
+                        InitiatorRealm = acceptResult.InitiatorRealm,
+                        ServicePrincipal = acceptResult.ServicePrincipal,
+                    });
                     return CreateInitReply(
                         request,
                         new RpcSecGssInitResult(handle, major, minor, window, acceptResult.OutboundToken),

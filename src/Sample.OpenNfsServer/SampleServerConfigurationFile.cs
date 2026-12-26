@@ -4,6 +4,8 @@ namespace Sample.OpenNfsServer
     {
         public bool? DenyMounts { get; set; }
 
+        public bool? EnableDelegations { get; set; }
+
         public string? ExportPath { get; set; }
 
         public string? ListenerAddress { get; set; }

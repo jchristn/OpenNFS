@@ -11,12 +11,13 @@ namespace OpenNFS.Server.Internal.V41
     using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server.Internal.SinglePort;
+    using OpenNFS.Server.Internal.State;
 
     /// <summary>
     /// The NFSv4 program (100003, version 4) dispatcher for minor version 1, and for minor version 2 when it is built with
     /// the NFSv4.2 extension (RFC 7862 Section 1.2): NULL and COMPOUND.
     /// </summary>
-    internal sealed class Nfs41CompoundService
+    internal sealed class Nfs41CompoundService : INfsRevocableState
     {
         private const uint AuthNoneFlavor = 0U;
         private const uint AuthSysFlavor = 1U;
@@ -37,6 +38,7 @@ namespace OpenNFS.Server.Internal.V41
         {
             ArgumentNullException.ThrowIfNull(services);
             _Executor = new Nfs41CompoundExecutor(services, extension, servesMinorVersion1);
+            services.Server.RevocableStates.Register(this);
         }
 
         internal Nfs41OperationServices Services => _Executor.Services;
@@ -75,6 +77,13 @@ namespace OpenNFS.Server.Internal.V41
                     status: accept_stat.PROG_MISMATCH,
                     mismatchLowVersion: (uint)NFS4_PROGRAM_Program.Version_NFS_V4,
                     mismatchHighVersion: (uint)NFS4_PROGRAM_Program.Version_NFS_V4);
+            }
+
+            // RFC 8881 2.10.3.1: the backchannel runs on connections the client opened; remember this one's channel.
+            OpenNFS.Rpc.Transport.RpcServerConnectionChannel? channel = OpenNFS.Rpc.Transport.RpcServerConnectionChannel.Current;
+            if (channel is not null && string.Equals(channel.Identity, connectionId, StringComparison.Ordinal))
+            {
+                _Executor.Services.Delegations.RegisterChannel(connectionId, channel);
             }
 
             Nfs41RequestContext? context = CreateRequestContext(call, connectionId, request.ProcedurePayload.Length, out auth_stat authenticationStatus);
@@ -144,6 +153,38 @@ namespace OpenNFS.Server.Internal.V41
             await _Executor.Services.ReleaseUnreferencedAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        /// <inheritdoc />
+        async Task<NfsStateRevocationResult> INfsRevocableState.RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
+        {
+            Nfs41StateManager state = _Executor.Services.State;
+            await state.RevocationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                NfsStateRevocationResult result = state.Revoke(revocation, out IReadOnlyList<Nfs41HostLockRelease> releases);
+                if (result.Any)
+                {
+                    try
+                    {
+                        // Here a failed write to the store must reach the caller, who asked for the state to be gone everywhere.
+                        await state.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // The client has lost the locks by now, so nothing may keep them from being released.
+                        await _Executor.Locks.ReleaseHostLocksAsync(releases, CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                return result;
+            }
+            finally
+            {
+                state.RevocationGate.Release();
+            }
+        }
+
         private async Task FlushStoreAsync(CancellationToken cancellationToken)
         {
             try
@@ -160,6 +201,7 @@ namespace OpenNFS.Server.Internal.V41
         internal void ConnectionClosed(string connectionId)
         {
             _Executor.Services.State.ConnectionClosed(connectionId);
+            _Executor.Services.Delegations.ConnectionClosed(connectionId);
         }
 
         private static Nfs41RequestContext? CreateRequestContext(call_body call, string connectionId, int payloadSize, out auth_stat failure)

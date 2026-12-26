@@ -19,7 +19,7 @@ namespace OpenNFS.Server.Internal.V41
     /// reclaim records and the grace period are shared with other instances through the state store
     /// (<see cref="Nfs41StateStoreBridge"/>, docs/clustering.md).
     /// </summary>
-    internal sealed class Nfs41StateManager : INfsFileStateParticipant
+    internal sealed partial class Nfs41StateManager : INfsFileStateParticipant
     {
         internal const uint ExchangeIdArgumentFlagMask =
             (uint)Nfs41Constants.EXCHGID4_FLAG_SUPP_MOVED_REFER
@@ -67,6 +67,7 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(stateSettings);
             _Options = options;
             _Limits = stateSettings.Limits;
+            _AdministrativeRevocationFlag = stateSettings.ReportRevokedState ? (uint)Nfs41Constants.SEQ4_STATUS_ADMIN_STATE_REVOKED : 0U;
             _UtcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
             _Bridge = new Nfs41StateStoreBridge(stateSettings, options.LeaseTime);
 
@@ -763,6 +764,9 @@ namespace OpenNFS.Server.Internal.V41
             {
                 session.CallbackProgram = arguments.bca_cb_program;
                 session.CallbackSecurity = parameters;
+
+                // RFC 8881 18.33.3: new callback parameters; the backchannel is probed again before it is relied on.
+                session.BackchannelState = Nfs41BackchannelState.Unknown;
                 return new BACKCHANNEL_CTL4res { bcr_status = nfsstat4.NFS4_OK };
             }
         }
@@ -1032,6 +1036,28 @@ namespace OpenNFS.Server.Internal.V41
             uint needed = write ? (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_WRITE : (uint)Nfs41Constants.OPEN4_SHARE_ACCESS_READ;
             lock (_Gate)
             {
+                if (lookup.State is Nfs41DelegationStateRecord delegation)
+                {
+                    // RFC 8881 10.2: a delegation stateid may be used for I/O; a read delegation does not allow WRITE.
+                    if (write && delegation.DelegationKind != OpenNFS.Server.Delegations.NfsDelegationKind.Write)
+                    {
+                        return nfsstat4.NFS4ERR_OPENMODE;
+                    }
+
+                    if (_OpensByFile.TryGetValue(fileKey, out List<Nfs41OpenStateRecord>? otherOpens))
+                    {
+                        for (int index = 0; index < otherOpens.Count; index++)
+                        {
+                            if (otherOpens[index].Client.ClientId != delegation.Client.ClientId && (otherOpens[index].ShareDeny & needed) != 0U)
+                            {
+                                return nfsstat4.NFS4ERR_LOCKED;
+                            }
+                        }
+                    }
+
+                    return nfsstat4.NFS4_OK;
+                }
+
                 Nfs41OpenStateRecord? open = lookup.State switch
                 {
                     Nfs41OpenStateRecord openState => openState,
@@ -1348,6 +1374,11 @@ namespace OpenNFS.Server.Internal.V41
         {
             lock (_Gate)
             {
+                if (state.IsRevoked)
+                {
+                    return;
+                }
+
                 state.Locks.Clear();
                 state.Locks.AddRange(previousLocks);
             }
@@ -1411,31 +1442,7 @@ namespace OpenNFS.Server.Internal.V41
                     return nfsstat4.NFS4ERR_LOCKS_HELD;
                 }
 
-                client.States.Remove(state.OtherKey);
-                if (state is Nfs41OpenStateRecord revokedOpen)
-                {
-                    RemoveOpenUnlocked(revokedOpen, releaseHostLocks: false);
-                }
-                else if (state is Nfs41LockStateRecord revokedLock)
-                {
-                    RemoveLockStateUnlocked(revokedLock, releaseHostLocks: false);
-                }
-
-                bool anyRevoked = false;
-                foreach (Nfs41StateRecord remaining in client.States.Values)
-                {
-                    if (remaining.IsRevoked)
-                    {
-                        anyRevoked = true;
-                        break;
-                    }
-                }
-
-                if (!anyRevoked)
-                {
-                    client.RevocationFlags = 0U;
-                }
-
+                FreeRevokedUnlocked(client, state);
                 return nfsstat4.NFS4_OK;
             }
         }
@@ -1619,10 +1626,11 @@ namespace OpenNFS.Server.Internal.V41
             {
                 bool stillTracked = _ClientsById.ContainsKey(client.ClientId)
                     && client.States.TryGetValue(record.OtherKey, out Nfs41StateRecord? current)
-                    && ReferenceEquals(current, record);
+                    && ReferenceEquals(current, record)
+                    && !record.IsRevoked;
                 if (!stillTracked)
                 {
-                    // A CLOSE or a lease expiry ran while the store was being written: take the open out again.
+                    // A CLOSE, a revocation or a lease expiry ran while the store was being written: take the open out again.
                     string openKey = open.OpenKey;
                     _Bridge.Enqueue(token => _Bridge.Store.RemoveOpenAsync(openKey, token));
                 }
@@ -1861,37 +1869,6 @@ namespace OpenNFS.Server.Internal.V41
             }
         }
 
-        /// <summary>
-        /// Revokes every lock of a client for administrative reasons (RFC 8881 8.5); used by tests and hosts.
-        /// </summary>
-        internal void RevokeClientState(ulong clientId)
-        {
-            lock (_Gate)
-            {
-                if (!_ClientsById.TryGetValue(clientId, out Nfs41ClientRecord? client))
-                {
-                    return;
-                }
-
-                foreach (Nfs41StateRecord state in client.States.Values)
-                {
-                    state.RevokedStatus = nfsstat4.NFS4ERR_ADMIN_REVOKED;
-                    if (state is Nfs41OpenStateRecord open)
-                    {
-                        DetachOpenFromFileUnlocked(open);
-                    }
-                    else if (state is Nfs41LockStateRecord lockState)
-                    {
-                        QueueHostReleasesUnlocked(lockState);
-                        lockState.Locks.Clear();
-                        DetachLockFromFileUnlocked(lockState);
-                    }
-                }
-
-                client.RevocationFlags |= (uint)Nfs41Constants.SEQ4_STATUS_ADMIN_STATE_REVOKED;
-            }
-        }
-
         internal bool TryGetClient(ulong clientId, out Nfs41ClientRecord? client)
         {
             lock (_Gate)
@@ -2098,7 +2075,9 @@ namespace OpenNFS.Server.Internal.V41
         {
             Nfs41ClientRecord client = session.Client;
             uint flags = client.RevocationFlags;
-            if (session.WantsBackchannel && session.BackConnections.Count == 0)
+            // RFC 8881 18.46.3: CB_PATH_DOWN_SESSION when this session's backchannel is unusable (no connection, or the last
+            // callback on it failed); CB_PATH_DOWN when no session of the client has a usable one.
+            if (session.WantsBackchannel && (session.BackConnections.Count == 0 || session.BackchannelState == Nfs41BackchannelState.Down))
             {
                 flags |= (uint)Nfs41Constants.SEQ4_STATUS_CB_PATH_DOWN_SESSION;
             }
@@ -2108,7 +2087,7 @@ namespace OpenNFS.Server.Internal.V41
             foreach (Nfs41SessionRecord candidate in client.Sessions.Values)
             {
                 anyWants |= candidate.WantsBackchannel;
-                anyBack |= candidate.BackConnections.Count > 0;
+                anyBack |= candidate.BackConnections.Count > 0 && candidate.BackchannelState != Nfs41BackchannelState.Down;
             }
 
             if (anyWants && !anyBack)
@@ -2423,6 +2402,10 @@ namespace OpenNFS.Server.Internal.V41
                 if (states[index] is Nfs41OpenStateRecord open)
                 {
                     RemoveOpenUnlocked(open, releaseHostLocks);
+                }
+                else if (states[index] is Nfs41DelegationStateRecord delegation)
+                {
+                    DetachDelegationUnlocked(delegation);
                 }
             }
 

@@ -26,8 +26,7 @@ namespace Test.Shared.Compliance
                 Server("DelegPurgeDeclined", "RFC 7530 16.5.4: a server that does not support CLAIM_DELEGATE_PREV answers DELEGPURGE with NFS4ERR_NOTSUPP", Names("DELEGPURGE"), Names("DELEGPURGE:NFS4ERR_NOTSUPP"), DelegPurgeAsync),
                 Server("OpenAttrDeclined", "RFC 7530 16.17.4: without named attributes OPENATTR is NFS4ERR_NOTSUPP on files and directories; without a filehandle NFS4ERR_NOFILEHANDLE", Names("OPENATTR"), Names("OPENATTR:NFS4ERR_NOTSUPP", "OPENATTR:NFS4ERR_NOFILEHANDLE"), OpenAttrAsync),
                 Server("GracePeriod", "RFC 7530 9.6.2: during grace a non-reclaim OPEN, LOCK or LOCKT is NFS4ERR_GRACE, a reclaim of state the client did not hold is NFS4ERR_RECLAIM_BAD, a reclaim OPEN succeeds; after grace a reclaim is NFS4ERR_NO_GRACE", Names("OPEN", "LOCK", "LOCKT"), Names("OPEN:NFS4ERR_GRACE", "OPEN:NFS4ERR_RECLAIM_BAD", "OPEN:NFS4ERR_NO_GRACE", "LOCK:NFS4ERR_GRACE", "LOCKT:NFS4ERR_GRACE"), GracePeriodAsync),
-                Server("NoCallbackPathNeeded", "RFC 7530 10.2: a server that does not send callbacks must not grant delegations; the default server answers every OPEN with OPEN_DELEGATE_NONE", Names(CallbackEntries), Names(), NoCallbackPathNeededAsync),
-                ServerRaw("CallbackProgram", "RFC 7530 17 and 18: the server calls the client's callback program (CB_NULL to probe, CB_COMPOUND with CB_RECALL and CB_GETATTR) to recall delegations", Names(CallbackEntries), Names(), cancellationToken => Task.CompletedTask, KnownViolations.NoCallbacks),
+                Server("NoCallbackPathNeeded", "RFC 7530 10.2: delegations are off by default, so the default server sends no callbacks and answers every OPEN with OPEN_DELEGATE_NONE", Names(CallbackEntries), Names(), NoCallbackPathNeededAsync),
             };
         }
 

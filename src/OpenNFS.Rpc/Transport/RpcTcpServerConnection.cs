@@ -86,11 +86,42 @@ namespace OpenNFS.Rpc.Transport
                 IPEndPoint? localIpEndPoint = client.Client.LocalEndPoint as IPEndPoint;
                 RpcConnectionInfo connection = new RpcConnectionInfo(RpcTransportProtocol.Tcp, remoteIpEndPoint, localIpEndPoint, security);
                 SslStream? sslStream = null;
+                RpcServerConnectionChannel? channel = null;
                 bool cleartextAudited = false;
 
                 try
                 {
+                    if (options.ProxyProtocol is not null && options.ProxyProtocol.Trusts(remoteIpEndPoint?.Address))
+                    {
+                        try
+                        {
+                            (IPEndPoint? proxiedRemote, IPEndPoint? proxiedLocal) =
+                                await RpcProxyProtocolReader.ReadAsync(client.Client, options.ProxyProtocol, cancellationToken).ConfigureAwait(false);
+                            if (proxiedRemote is not null)
+                            {
+                                // From here on the connection is the client's: for the host, for state and in logs.
+                                remoteIpEndPoint = proxiedRemote;
+                                localIpEndPoint = proxiedLocal;
+                                remoteEndpoint = proxiedRemote.ToString();
+                                connectionIdentity = remoteEndpoint;
+                                connection = new RpcConnectionInfo(RpcTransportProtocol.Tcp, remoteIpEndPoint, localIpEndPoint, security);
+                            }
+                        }
+                        catch (Exception exception) when (exception is EndOfStreamException or SocketException)
+                        {
+                            closeReason = OpenNfsTelemetryNames.ReasonClientClosed;
+                            return;
+                        }
+                        catch (Exception exception) when (exception is InvalidDataException or TimeoutException)
+                        {
+                            closeReason = OpenNfsTelemetryNames.ReasonProxyHeader;
+                            return;
+                        }
+                    }
+
                     RpcTcpTransport transport = new RpcTcpTransport(networkStream, options.TransportOptions);
+                    channel = new RpcServerConnectionChannel(connectionIdentity, transport);
+                    RpcServerConnectionChannel.SetCurrent(channel);
 
                     while (!cancellationToken.IsCancellationRequested)
                     {
@@ -99,6 +130,14 @@ namespace OpenNFS.Rpc.Transport
                         try
                         {
                             byte[] record = await transport.ReceiveRecordAsync(cancellationToken).ConfigureAwait(false);
+                            if (RpcServerConnectionChannel.IsReply(record))
+                            {
+                                // RFC 8881 2.10.3.1: the client answers a backchannel call on the connection it opened; the
+                                // reply goes to the server call waiting for it and is never dispatched as a call.
+                                channel.TryCompleteReply(record);
+                                continue;
+                            }
+
                             RpcMessageEnvelope? decoded = RpcCallHeaderDecoder.Decode(record, out rejection);
                             request = decoded ?? rejection!;
                         }
@@ -136,7 +175,7 @@ namespace OpenNFS.Rpc.Transport
                             // answered with the rejection and never reaches a program.
                             try
                             {
-                                await transport.SendAsync(rejection, cancellationToken).ConfigureAwait(false);
+                                await channel.SendAsync(rejection, cancellationToken).ConfigureAwait(false);
                             }
                             catch (IOException)
                             {
@@ -225,7 +264,7 @@ namespace OpenNFS.Rpc.Transport
                         try
                         {
                             long sendStartTimestamp = Stopwatch.GetTimestamp();
-                            await transport.SendAsync(reply, cancellationToken).ConfigureAwait(false);
+                            await channel.SendAsync(reply, cancellationToken).ConfigureAwait(false);
                             OpenNfsServerInstrumentation.RecordStage(request, OpenNfsTelemetryNames.StageSend, sendStartTimestamp);
                         }
                         catch (IOException)
@@ -262,12 +301,15 @@ namespace OpenNFS.Rpc.Transport
                         RpcTransportSecurity.SetCurrent(security);
                         connection = new RpcConnectionInfo(RpcTransportProtocol.Tcp, remoteIpEndPoint, localIpEndPoint, security);
                         transport = new RpcTcpTransport(sslStream, options.TransportOptions);
+                        channel.ReplaceTransport(transport);
                         Audit(options, RpcTlsAuditOutcome.Established, remoteEndpoint, security, null);
                         OpenNfsServerInstrumentation.RecordTlsHandshake(options.ListenerName, OpenNfsTelemetryNames.TlsResultEstablished);
                     }
                 }
                 finally
                 {
+                    channel?.Close();
+                    RpcServerConnectionChannel.SetCurrent(null);
                     RpcTransportSecurity.SetCurrent(null);
                     if (sslStream is not null)
                     {

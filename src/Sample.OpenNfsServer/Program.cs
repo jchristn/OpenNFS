@@ -6,6 +6,7 @@ namespace Sample.OpenNfsServer
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Server;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.FileHandles;
     using Radiant;
     using Sample.OpenNfsServer.Providers;
@@ -43,7 +44,23 @@ namespace Sample.OpenNfsServer
                     .UseMountAuthorization(configuration.DenyMounts ? SampleMountAuthorization.DenyAll : SampleMountAuthorization.AllowAll)
                     .AddExport(configuration.ExportPath, configuration.SourcePath);
 
-                if (!string.IsNullOrWhiteSpace(configuration.KerberosTargetSpn))
+                if (configuration.KerberosManagedKeytabs.Count > 0)
+                {
+                    // One acceptor holds the keys of every realm's keytab; each ticket is decrypted with its own realm's key.
+                    OpenNfsKerberosKeytabAcceptor acceptor = OpenNfsKerberosKeytabAcceptor.FromFiles(
+                        configuration.KerberosManagedKeytabs,
+                        context =>
+                        {
+                            Console.WriteLine("KERBEROS accepted client=" + context.ClientPrincipal + " realm=" + context.ClientRealm + " service=" + context.ServicePrincipal + " remote=" + context.RemoteEndPoint);
+                            return true;
+                        });
+                    OpenNfsManagedKerberosMechanismOptions managedOptions = new OpenNfsManagedKerberosMechanismOptions(acceptor)
+                    {
+                        DiagnosticLogger = line => Console.WriteLine("KERBEROS " + line),
+                    };
+                    builder.UseManagedKerberos(managedOptions);
+                }
+                else if (!string.IsNullOrWhiteSpace(configuration.KerberosTargetSpn))
                 {
                     if (!string.IsNullOrWhiteSpace(configuration.KerberosKeytab))
                     {
@@ -52,6 +69,11 @@ namespace Sample.OpenNfsServer
 
                     OpenNfsKerberosMechanismOptions kerberosOptions = new OpenNfsKerberosMechanismOptions(configuration.KerberosTargetSpn);
                     builder.UseRpcSecGssMechanism(new OpenNfsKerberosMechanism(kerberosOptions));
+                }
+
+                if (configuration.EnableDelegations)
+                {
+                    builder.UseDelegationSettings(new NfsDelegationSettings { Enabled = true });
                 }
 
                 if (configuration.NfsPort > 0)
@@ -95,7 +117,9 @@ namespace Sample.OpenNfsServer
                     + " exportPath="
                     + configuration.ExportPath
                     + " kerberos="
-                    + (string.IsNullOrWhiteSpace(configuration.KerberosTargetSpn) ? "off" : configuration.KerberosTargetSpn));
+                    + (configuration.KerberosManagedKeytabs.Count > 0
+                        ? "managed:" + configuration.KerberosManagedKeytabs.Count + "-keytabs"
+                        : string.IsNullOrWhiteSpace(configuration.KerberosTargetSpn) ? "off" : configuration.KerberosTargetSpn));
                 Console.WriteLine("Export source: " + configuration.SourcePath);
                 Console.WriteLine(
                     "Telemetry: "

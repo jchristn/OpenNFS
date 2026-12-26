@@ -32,7 +32,9 @@ namespace Test.Shared
             TimeSpan? leaseWindow = null,
             TimeSpan? gracePeriod = null,
             Func<INfsLocking, INfsLocking>? wrapLocking = null,
-            bool attributeMutation = false)
+            bool attributeMutation = false,
+            NfsNlmReclaimPolicy reclaimPolicy = NfsNlmReclaimPolicy.Accept,
+            bool stateStoreLocking = false)
         {
             CapabilityAwareDictionaryNfsFileSystem fileSystem = new CapabilityAwareDictionaryNfsFileSystem(
                 new Dictionary<string, NfsPathKind>(StringComparer.OrdinalIgnoreCase)
@@ -54,6 +56,7 @@ namespace Test.Shared
                 Store = store,
                 InstanceId = instanceId,
                 GracePeriod = gracePeriod ?? NfsStateSettings.DefaultGracePeriod,
+                NlmReclaimPolicy = reclaimPolicy,
             };
             OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
                 .UseFileSystem(fileSystem)
@@ -62,6 +65,11 @@ namespace Test.Shared
             if (wrapLocking is not null)
             {
                 builder.UseLocking(wrapLocking(fileSystem));
+            }
+
+            if (stateStoreLocking)
+            {
+                builder.UseStateStoreLocking();
             }
 
             if (attributeMutation)

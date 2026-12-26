@@ -50,6 +50,9 @@ namespace OpenNFS.Server.Internal
             }
 
             string? gssPrincipal = null;
+            string? gssRealm = null;
+            string? gssPrincipalName = null;
+            string? gssServicePrincipal = null;
             NfsGssServiceLevel? gssService = null;
 
             // The connection-level RPCSEC_GSS filter authenticated the call before dispatch (RFC 2203 Section 5.3.3.1).
@@ -58,6 +61,12 @@ namespace OpenNFS.Server.Internal
             {
                 gssPrincipal = string.IsNullOrEmpty(authenticatedCall.Context?.InitiatorPrincipal) ? null : authenticatedCall.Context!.InitiatorPrincipal;
                 gssService = MapService(authenticatedCall.Credential.Service);
+                if (gssPrincipal is not null)
+                {
+                    SplitPrincipal(gssPrincipal, authenticatedCall.Context?.InitiatorRealm, out gssPrincipalName, out gssRealm);
+                }
+
+                gssServicePrincipal = string.IsNullOrEmpty(authenticatedCall.Context?.ServicePrincipal) ? null : authenticatedCall.Context!.ServicePrincipal;
             }
 
             return new NfsCallerContext(
@@ -73,7 +82,46 @@ namespace OpenNFS.Server.Internal
                 connection?.ClientCertificate,
                 sessionId: null,
                 clientId: null,
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken)
+            {
+                GssRealm = gssRealm,
+                GssPrincipalName = gssPrincipalName,
+                GssServicePrincipal = gssServicePrincipal,
+                Connection = connection,
+            };
+        }
+
+        /// <summary>
+        /// Splits <c>name@REALM</c> at the last unescaped <c>@</c> (RFC 1964 Section 2.1.1 escapes a literal <c>@</c> in a
+        /// component as <c>\@</c>). A realm the mechanism reported wins over the parsed one.
+        /// </summary>
+        internal static void SplitPrincipal(string principal, string? reportedRealm, out string name, out string? realm)
+        {
+            int separator = -1;
+            for (int index = principal.Length - 1; index >= 0; index--)
+            {
+                if (principal[index] != '@')
+                {
+                    continue;
+                }
+
+                int backslashes = 0;
+                for (int back = index - 1; back >= 0 && principal[back] == '\\'; back--)
+                {
+                    backslashes++;
+                }
+
+                if (backslashes % 2 == 0)
+                {
+                    separator = index;
+                    break;
+                }
+            }
+
+            name = separator >= 0 ? principal.Substring(0, separator) : principal;
+            realm = !string.IsNullOrEmpty(reportedRealm)
+                ? reportedRealm
+                : separator >= 0 && separator < principal.Length - 1 ? principal.Substring(separator + 1) : null;
         }
 
         private static NfsAuthSysCredential? TryReadAuthSys(opaque_auth credential)

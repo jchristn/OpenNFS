@@ -5,6 +5,7 @@ namespace Test.Shared
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Generated;
+    using OpenNFS.Rpc.Security.RpcSecGss;
     using OpenNFS.Rpc.Xdr;
     using Test.Shared.Infrastructure;
     using static Test.Shared.HardeningGssSupport;
@@ -48,13 +49,13 @@ namespace Test.Shared
             await using HardeningGssTestClient client = await HardeningGssTestClient.ConnectAsync(server.Application.NfsPort, 100003U, 3U, cancellationToken).ConfigureAwait(false);
             HardeningGssInitReply reply = await client.InitAsync(HardeningGssTestClient.GssProcInit, Array.Empty<byte>(), Encoding.UTF8.GetBytes("bad"), cancellationToken).ConfigureAwait(false);
             Require(
-                reply.HasResult && reply.Major == 0x000A0000U && reply.Handle.Length == 0 && reply.Token.Length == 0 && reply.VerifierFlavor == auth_flavor.AUTH_NONE,
+                reply.HasResult && reply.Major == (uint)RpcSecGssMajorStatus.DefectiveToken && reply.Handle.Length == 0 && reply.Token.Length == 0 && reply.VerifierFlavor == auth_flavor.AUTH_NONE,
                 "RFC 2203 Section 5.2.3.1: a failed creation must return the major status with a NULL handle and token and the NULL verifier; got " + reply.Describe() + ".");
 
             HardeningGssInitReply first = await client.InitAsync(HardeningGssTestClient.GssProcInit, Array.Empty<byte>(), Encoding.UTF8.GetBytes(HardeningGssTestMechanism.TwoStepPrefix + "carol"), cancellationToken).ConfigureAwait(false);
             Require(first.Major == HardeningGssTestClient.GssContinueNeeded, "Expected GSS_S_CONTINUE_NEEDED, got " + first.Describe() + ".");
             HardeningGssInitReply failed = await client.InitAsync(HardeningGssTestClient.GssProcContinueInit, first.Handle, Encoding.UTF8.GetBytes("wrong"), cancellationToken).ConfigureAwait(false);
-            Require(failed.HasResult && failed.Major == 0x000A0000U && failed.Handle.Length == 0, "A failed CONTINUE_INIT must return a failure major status and a NULL handle; got " + failed.Describe() + ".");
+            Require(failed.HasResult && failed.Major == (uint)RpcSecGssMajorStatus.DefectiveToken && failed.Handle.Length == 0, "A failed CONTINUE_INIT must return a failure major status and a NULL handle; got " + failed.Describe() + ".");
             HardeningGssInitReply again = await client.InitAsync(HardeningGssTestClient.GssProcContinueInit, first.Handle, Encoding.UTF8.GetBytes(HardeningGssTestMechanism.ContinueToken), cancellationToken).ConfigureAwait(false);
             RequireDenied(again, auth_stat.AUTH_REJECTEDCRED, "CONTINUE_INIT on the handle of a failed creation");
         }

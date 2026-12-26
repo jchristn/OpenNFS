@@ -13,10 +13,16 @@ namespace OpenNFS.Server
         public const int DefaultNfs41LeaseTimeSeconds = 90;
 
         /// <summary>
+        /// The default <see cref="Nfs40LeaseTimeSeconds"/>.
+        /// </summary>
+        public const int DefaultNfs40LeaseTimeSeconds = 300;
+
+        /// <summary>
         /// The default for <see cref="Nfs41GracePeriodSeconds"/>: no grace period.
         /// </summary>
         public const int DefaultNfs41GracePeriodSeconds = 0;
 
+        private int _Nfs40LeaseTimeSeconds = DefaultNfs40LeaseTimeSeconds;
         private int _Nfs41LeaseTimeSeconds = DefaultNfs41LeaseTimeSeconds;
         private int _Nfs41GracePeriodSeconds = DefaultNfs41GracePeriodSeconds;
         private int _Nfs41MaximumIoSize = 1024 * 1024;
@@ -78,6 +84,35 @@ namespace OpenNFS.Server
         public int NsmPort { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether NSM is served over UDP too, on the same port number as over TCP
+        /// (<see cref="NsmPort"/>). A Linux client that restarted says so with SM_NOTIFY over UDP only; the server then
+        /// releases the locks the client held before.
+        /// Default value: <c>false</c>.
+        /// </summary>
+        public bool EnableNsmUdp { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the application answers rpcbind (RFC 1833: portmap version 2, rpcbind
+        /// versions 3 and 4) on <see cref="RpcBindPort"/>, over TCP and UDP, for the programs it serves. Linux NFSv3 clients
+        /// need one: the mount command finds MOUNT through it, and the kernel's lock manager finds NLM through it.
+        /// Leave it off when the machine runs an rpcbind of its own.
+        /// Default value: <c>false</c>.
+        /// </summary>
+        /// <remarks>
+        /// Registration calls (SET and UNSET) are refused. The port is normally privileged: a Linux process needs
+        /// <c>CAP_NET_BIND_SERVICE</c> to open it. An answer over UDP leaves with the address the operating system chooses, so
+        /// on a machine with several addresses clients should use TCP, as they do for a <c>proto=tcp</c> mount.
+        /// </remarks>
+        public bool EnableRpcBind { get; set; }
+
+        /// <summary>
+        /// Gets or sets the rpcbind port, used when <see cref="EnableRpcBind"/> is true. Clients look for it at 111.
+        /// Use <c>0</c> for an ephemeral port.
+        /// Default value: <c>111</c>.
+        /// </summary>
+        public int RpcBindPort { get; set; } = 111;
+
+        /// <summary>
         /// Gets or sets the NFSv4.0 TCP port.
         /// Use <c>0</c> for an ephemeral port.
         /// Default value: <c>3049</c>.
@@ -120,6 +155,27 @@ namespace OpenNFS.Server
         /// Default value: <c>2049</c>. Minimum value: <c>0</c>. Maximum value: <c>65535</c>.
         /// </summary>
         public int SingleNfsPort { get; set; } = 2049;
+
+        /// <summary>
+        /// Gets or sets the NFSv4.0 lease time in seconds (RFC 7530 Section 9.5), reported in the lease_time attribute.
+        /// A client that renews nothing for longer than this loses its client ID and all its state. In a cluster whose
+        /// instances share a state store, give every instance the same value.
+        /// Range: 10 to 3600. Default value: <c>300</c>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when set outside the range.</exception>
+        public int Nfs40LeaseTimeSeconds
+        {
+            get => _Nfs40LeaseTimeSeconds;
+            set
+            {
+                if (value < 10 || value > 3600)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The NFSv4.0 lease time must be between 10 and 3600 seconds.");
+                }
+
+                _Nfs40LeaseTimeSeconds = value;
+            }
+        }
 
         /// <summary>
         /// Gets or sets the NFSv4.1 lease time in seconds (RFC 8881 Section 8.3), reported in the lease_time attribute.
@@ -220,11 +276,15 @@ namespace OpenNFS.Server
                 NfsPort = NfsPort,
                 NlmPort = NlmPort,
                 NsmPort = NsmPort,
+                EnableNsmUdp = EnableNsmUdp,
+                EnableRpcBind = EnableRpcBind,
+                RpcBindPort = RpcBindPort,
                 Nfs40Port = Nfs40Port,
                 Nfs41Port = Nfs41Port,
                 Nfs42Port = Nfs42Port,
                 UseSingleNfsPort = UseSingleNfsPort,
                 SingleNfsPort = SingleNfsPort,
+                Nfs40LeaseTimeSeconds = Nfs40LeaseTimeSeconds,
                 Nfs41LeaseTimeSeconds = Nfs41LeaseTimeSeconds,
                 Nfs41GracePeriodSeconds = Nfs41GracePeriodSeconds,
                 Nfs41MaximumIoSize = Nfs41MaximumIoSize,
@@ -249,6 +309,7 @@ namespace OpenNFS.Server
             ValidatePort(NfsPort, nameof(NfsPort));
             ValidatePort(NlmPort, nameof(NlmPort));
             ValidatePort(NsmPort, nameof(NsmPort));
+            ValidatePort(RpcBindPort, nameof(RpcBindPort));
             ValidatePort(Nfs40Port, nameof(Nfs40Port));
             ValidatePort(Nfs41Port, nameof(Nfs41Port));
             ValidatePort(Nfs42Port, nameof(Nfs42Port));

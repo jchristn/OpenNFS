@@ -4,7 +4,7 @@ The repository [README](../README.md) is the place to start: what OpenNFS is, ho
 
 ## Building on the server
 
-- [hosting-a-custom-filesystem.md](hosting-a-custom-filesystem.md): the `INfsFileSystem` contract, the caller context every host request carries, opaque object identity (`INfsObjectIdentity`), directory paging (`INfsDirectoryPaging`), and a worked example of a database-style host. Read it before you write a file system of your own.
+- [hosting-a-custom-filesystem.md](hosting-a-custom-filesystem.md): the `INfsFileSystem` contract, the caller context every host request carries, the statuses a host can choose (try again later, not permitted), access checks (`INfsAccessControl`), opaque object identity (`INfsObjectIdentity`), directory paging (`INfsDirectoryPaging`), and a worked example of a database-style host. Read it before you write a file system of your own.
 - [filehandles.md](filehandles.md): the three shipped filehandle providers and how to choose one, the server secret that authenticates handles, how every handle is confined to the exports, persistent and volatile handles, and how files removed while open stay usable until the last CLOSE.
 - [clustering.md](clustering.md): several instances behind a load balancer sharing open, lock and grace state through `INfsStateStore`, the `NfsClusterGraceCoordinator` recovery sequence, and grace-period I/O. Read it if more than one process serves the same storage.
 - [server-identity.md](server-identity.md): the NFSv4.1 server owner and scope, and the write verifier, for single servers and for clusters.
@@ -14,11 +14,12 @@ The repository [README](../README.md) is the place to start: what OpenNFS is, ho
 
 ## Running it safely
 
-- [transport-limits.md](transport-limits.md): record, connection, idle and write limits on every listener, replies to malformed call headers, and the RPC fuzz cases.
+- [transport-limits.md](transport-limits.md): record, connection, idle and write limits on every listener, the PROXY protocol behind a load balancer, replies to malformed call headers, and the RPC fuzz cases.
 - [hardening-limits.md](hardening-limits.md): bounds on NFSv4 clients, owners, opens, locks, sessions and the duplicate request caches, and what a client sees at each bound.
 - [hardening-decode.md](hardening-decode.md): replies to procedure arguments that do not decode or name nothing, and the argument fuzz cases.
 - [hardening-gss.md](hardening-gss.md): RPCSEC_GSS on every listener, the Kerberos mechanism, what is advertised, and how each request is answered.
 - [rpc-with-tls.md](rpc-with-tls.md): RPC-with-TLS (RFC 9289) on the server and client, certificates, mutual TLS, and the Linux kernel client with tlshd.
+- [delegations.md](delegations.md): read and write delegations over NFSv4.0, NFSv4.1 and NFSv4.2: the settings and their ranges, when a delegation is granted and recalled, callbacks, revocation, reclaim, recall from outside NFS, and several instances.
 - [known-limitations.md](known-limitations.md): what OpenNFS does not do and what has not been verified. Read it before you deploy.
 
 ## Compliance and conformance

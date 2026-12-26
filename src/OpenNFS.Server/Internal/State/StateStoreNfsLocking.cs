@@ -10,6 +10,7 @@ namespace OpenNFS.Server.Internal.State
     internal sealed class StateStoreNfsLocking : INfsLocking
     {
         private readonly INfsLocking _Host;
+        private readonly bool _StoreDecides;
         private readonly NfsStateSettings _Settings;
         private readonly bool _OpaqueIdentity;
         private readonly Func<DateTimeOffset> _UtcNow;
@@ -26,6 +27,7 @@ namespace OpenNFS.Server.Internal.State
             ArgumentNullException.ThrowIfNull(host);
             ArgumentNullException.ThrowIfNull(settings);
             _Host = host;
+            _StoreDecides = ReferenceEquals(host, GrantAllNfsLocking.Instance);
             _Settings = settings;
             _OpaqueIdentity = opaqueIdentity;
             _UtcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
@@ -41,6 +43,11 @@ namespace OpenNFS.Server.Internal.State
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
 
+            if (request.Operation == NfsLockOperation.Lock && request.Reclaim && !await MayReclaimAsync(request).ConfigureAwait(false))
+            {
+                return new NfsLockResponse(NfsLockDisposition.DeniedGracePeriod);
+            }
+
             NfsLockResponse hostResponse = await _Host.ProcessLockAsync(request).ConfigureAwait(false);
             if (hostResponse.Disposition != NfsLockDisposition.Granted)
             {
@@ -55,7 +62,7 @@ namespace OpenNFS.Server.Internal.State
                 {
                     NfsStateLockResult result = await store.TryAcquireLockAsync(
                         record,
-                        _Settings.LockConflictScope,
+                        ConflictScope,
                         _UtcNow(),
                         request.CancellationToken).ConfigureAwait(false);
                     if (result.Granted)
@@ -80,7 +87,7 @@ namespace OpenNFS.Server.Internal.State
                     }
 
                     return request.Block
-                        ? new NfsLockResponse(NfsLockDisposition.Blocked)
+                        ? new NfsLockResponse(NfsLockDisposition.Blocked, ToConflict(result.Conflict!))
                         : new NfsLockResponse(NfsLockDisposition.Denied, ToConflict(result.Conflict!));
                 }
 
@@ -88,7 +95,7 @@ namespace OpenNFS.Server.Internal.State
                 {
                     NfsStateLockResult result = await store.TestLockAsync(
                         record,
-                        _Settings.LockConflictScope,
+                        ConflictScope,
                         _UtcNow(),
                         request.CancellationToken).ConfigureAwait(false);
                     if (result.Granted || result.Conflict is null)
@@ -112,6 +119,36 @@ namespace OpenNFS.Server.Internal.State
                 default:
                     return hostResponse;
             }
+        }
+
+        private NfsStateConflictScope ConflictScope => _StoreDecides ? NfsStateConflictScope.AllInstances : _Settings.LockConflictScope;
+
+        private async Task<bool> MayReclaimAsync(NfsLockRequest request)
+        {
+            if (_Settings.NlmReclaimPolicy == NfsNlmReclaimPolicy.Accept || NfsCallerContextScope.Current?.ProtocolVersion == 4)
+            {
+                // The NFSv4.0 state manager checked a reclaim of its own client already.
+                return true;
+            }
+
+            INfsStateStore store = _Settings.ResolvedStore;
+            DateTimeOffset now = _UtcNow();
+            NfsGracePeriod? grace = await store.GetGracePeriodAsync(request.CancellationToken).ConfigureAwait(false);
+            if (grace is null || !grace.IsActive(now))
+            {
+                return false;
+            }
+
+            // An exclusive lock conflicts with what a write would, a shared one with what a read would.
+            return _Settings.NlmReclaimPolicy != NfsNlmReclaimPolicy.RequireNoOtherHolder
+                || !await store.HasReclaimableConflictAsync(
+                    NfsStateFileKeys.Create(request.Target, _OpaqueIdentity),
+                    NfsStateClientIdentities.CreateNlm(request.Owner.CallerName),
+                    request.Exclusive ? NfsStateIoKind.Write : NfsStateIoKind.Read,
+                    request.Range.Offset,
+                    request.Range.Length == ulong.MaxValue ? 0UL : request.Range.Length,
+                    now,
+                    request.CancellationToken).ConfigureAwait(false);
         }
 
         private NfsStateLock CreateRecord(NfsLockRequest request)

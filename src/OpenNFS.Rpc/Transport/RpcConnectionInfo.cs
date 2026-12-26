@@ -3,6 +3,7 @@ namespace OpenNFS.Rpc.Transport
     using System;
     using System.Net;
     using System.Security.Cryptography.X509Certificates;
+    using System.Threading;
 
     /// <summary>
     /// Describes the network connection or datagram exchange an inbound ONC RPC call arrived on.
@@ -100,5 +101,29 @@ namespace OpenNFS.Rpc.Transport
         /// client certificate.
         /// </summary>
         public RpcTransportSecurity Security { get; }
+
+        /// <summary>
+        /// Gets the export the client most recently named on this connection through MOUNT MNT, SECINFO or
+        /// SECINFO_NO_NAME, or null. The server records it so an RPCSEC_GSS context created afterwards on the same
+        /// connection can have its Kerberos service keys chosen per export. Thread safe.
+        /// </summary>
+        internal string? SecurityExportHint
+        {
+            get => Volatile.Read(ref _SecurityExportHint);
+        }
+
+        /// <summary>
+        /// Records the export the client named on this connection (see <see cref="SecurityExportHint"/>).
+        /// </summary>
+        /// <param name="exportPath">The export path; null or empty is ignored.</param>
+        internal void NoteSecurityExport(string? exportPath)
+        {
+            if (!string.IsNullOrEmpty(exportPath))
+            {
+                Volatile.Write(ref _SecurityExportHint, exportPath);
+            }
+        }
+
+        private string? _SecurityExportHint;
     }
 }

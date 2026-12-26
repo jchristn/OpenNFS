@@ -93,6 +93,11 @@ namespace OpenNFS.Protocol.V3.Hosting
         public Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> NfsRequestHandler => _nfsRequestHandler;
 
         /// <summary>
+        /// Gets the instrumented NSM request handler, for a listener that serves NSM over UDP next to this host's TCP listener.
+        /// </summary>
+        public Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> NsmRequestHandler => _nsmRequestHandler;
+
+        /// <summary>
         /// Gets the bound TCP port for the NLM v4 listener.
         /// </summary>
         public int NlmPort => ((IPEndPoint)_nlmListener.LocalEndpoint).Port;
@@ -155,7 +160,7 @@ namespace OpenNFS.Protocol.V3.Hosting
                 duplicateRequestCache: new Nfs3DuplicateRequestCache(limits: server.Settings.State.Limits));
             NsmRecoveryCoordinator recoveryCoordinator = new NsmRecoveryCoordinator();
             NlmV4Service nlmService = new NlmV4Service(server, recoveryCoordinator: recoveryCoordinator);
-            NsmService nsmService = new NsmService(recoveryCoordinator);
+            NsmService nsmService = new NsmService(recoveryCoordinator, lockManager: nlmService);
 
             TcpListener mountListener = new TcpListener(bindAddress, mountPort);
             TcpListener? nfsListener = startNfsListener ? new TcpListener(bindAddress, nfsPort) : null;

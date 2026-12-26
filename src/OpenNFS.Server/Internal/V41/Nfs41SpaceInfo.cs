@@ -2,6 +2,7 @@ namespace OpenNFS.Server.Internal.V41
 {
     using System;
     using System.IO;
+    using OpenNFS.Server.Responses;
 
     /// <summary>
     /// Space and file-slot figures for the file system that holds a path, as reported by the space_* and files_* attributes.
@@ -10,25 +11,34 @@ namespace OpenNFS.Server.Internal.V41
     {
         private const ulong BytesPerFileSlot = 4096UL;
 
+        private readonly NfsGetSpaceResponse? _Host;
+
         internal Nfs41SpaceInfo(ulong totalBytes, ulong freeBytes)
         {
             TotalBytes = totalBytes;
             FreeBytes = freeBytes;
         }
 
+        internal Nfs41SpaceInfo(NfsGetSpaceResponse host)
+        {
+            TotalBytes = host.TotalBytes;
+            FreeBytes = host.FreeBytes;
+            _Host = host;
+        }
+
         internal ulong TotalBytes { get; }
 
         internal ulong FreeBytes { get; }
 
-        internal ulong AvailableBytes => FreeBytes;
+        internal ulong AvailableBytes => _Host?.AvailableBytes ?? FreeBytes;
 
         internal ulong UsedBytes => TotalBytes >= FreeBytes ? TotalBytes - FreeBytes : 0UL;
 
-        internal ulong TotalFileSlots => TotalBytes / BytesPerFileSlot;
+        internal ulong TotalFileSlots => _Host?.TotalFiles ?? TotalBytes / BytesPerFileSlot;
 
-        internal ulong FreeFileSlots => FreeBytes / BytesPerFileSlot;
+        internal ulong FreeFileSlots => _Host?.FreeFiles ?? FreeBytes / BytesPerFileSlot;
 
-        internal ulong AvailableFileSlots => FreeFileSlots;
+        internal ulong AvailableFileSlots => _Host?.AvailableFiles ?? FreeFileSlots;
 
         internal static Nfs41SpaceInfo ForPath(string sourcePath)
         {

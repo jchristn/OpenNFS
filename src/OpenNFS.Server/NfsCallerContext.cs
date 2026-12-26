@@ -22,6 +22,14 @@ namespace OpenNFS.Server
         private readonly byte[]? _SessionId;
 
         /// <summary>
+        /// Gets the caller of the request being served on the current asynchronous flow, or <c>null</c> outside a request. For host
+        /// code that is not handed a caller, such as an <see cref="State.INfsStateStore"/>. A store call that records the end
+        /// of an open or a lock can come from background work (no caller), or be made at the end of another client's request;
+        /// its arguments, not this property, say whose state it is.
+        /// </summary>
+        public static NfsCallerContext? Current => Internal.NfsCallerContextScope.Current;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="NfsCallerContext"/> class.
         /// </summary>
         /// <param name="transport">Transport the call arrived on.</param>
@@ -147,6 +155,35 @@ namespace OpenNFS.Server
         public NfsGssServiceLevel? GssService { get; }
 
         /// <summary>
+        /// Gets the realm of the authenticated RPCSEC_GSS initiator (for Kerberos, the client realm of the ticket, for
+        /// example <c>EXAMPLE.TEST</c> for <c>alice@EXAMPLE.TEST</c>), or <c>null</c> when the call is not an authenticated
+        /// RPCSEC_GSS data call or the principal names no realm. A host serving several realms or tenants decides from it
+        /// (and <see cref="GssServicePrincipal"/>) whose user the caller is.
+        /// </summary>
+        public string? GssRealm { get; init; }
+
+        /// <summary>
+        /// Gets the authenticated RPCSEC_GSS initiator principal without its realm (for example <c>alice</c> or
+        /// <c>nfs/client.example.test</c>), or <c>null</c> when <see cref="GssPrincipal"/> is null.
+        /// </summary>
+        public string? GssPrincipalName { get; init; }
+
+        /// <summary>
+        /// Gets the service principal the client authenticated to (for Kerberos with
+        /// <c>OpenNfsManagedKerberosMechanism</c>, the ticket's server principal and realm, for example
+        /// <c>nfs/server.example.test@EXAMPLE.TEST</c>), or <c>null</c> when the mechanism does not report it. Its realm
+        /// names the keys the server used, which differs from <see cref="GssRealm"/> for a client that crossed a realm
+        /// trust.
+        /// </summary>
+        public string? GssServicePrincipal { get; init; }
+
+        /// <summary>
+        /// Gets the RPC connection the call arrived on, or null when the context was not built from a call. The server
+        /// uses it to record the export a client named (MOUNT, SECINFO) for later RPCSEC_GSS key selection.
+        /// </summary>
+        internal OpenNFS.Rpc.Transport.RpcConnectionInfo? Connection { get; init; }
+
+        /// <summary>
         /// Gets the client certificate presented over RPC-with-TLS (RFC 9289), or <c>null</c> when TLS is not in use or no certificate was presented.
         /// </summary>
         public X509Certificate2? ClientCertificate { get; }
@@ -224,7 +261,13 @@ namespace OpenNFS.Server
                 ClientCertificate,
                 sessionId,
                 clientId,
-                CancellationToken);
+                CancellationToken)
+            {
+                GssRealm = GssRealm,
+                GssPrincipalName = GssPrincipalName,
+                GssServicePrincipal = GssServicePrincipal,
+                Connection = Connection,
+            };
         }
     }
 }

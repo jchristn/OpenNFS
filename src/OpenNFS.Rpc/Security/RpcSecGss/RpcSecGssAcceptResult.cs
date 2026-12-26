@@ -65,5 +65,18 @@ namespace OpenNFS.Rpc.Security.RpcSecGss
         /// Gets the authenticated initiator principal name when context establishment is complete.
         /// </summary>
         public string? InitiatorPrincipal { get; }
+
+        /// <summary>
+        /// Gets the realm of the authenticated initiator (for Kerberos, the client realm of the ticket), or null when the
+        /// mechanism does not report one. When null, the server takes the text after the last <c>@</c> of
+        /// <see cref="InitiatorPrincipal"/>.
+        /// </summary>
+        public string? InitiatorRealm { get; init; }
+
+        /// <summary>
+        /// Gets the service principal the initiator authenticated to (for Kerberos, the ticket's server name and realm,
+        /// for example <c>nfs/server.example.test@EXAMPLE.TEST</c>), or null when the mechanism does not report one.
+        /// </summary>
+        public string? ServicePrincipal { get; init; }
     }
 }

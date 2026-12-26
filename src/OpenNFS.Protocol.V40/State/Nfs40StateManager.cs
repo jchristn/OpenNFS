@@ -14,7 +14,7 @@ namespace OpenNFS.Protocol.V40.State
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
 
-    internal sealed class Nfs40StateManager : IOpenNfsServerStateSource, INfsFileStateParticipant
+    internal sealed partial class Nfs40StateManager : IOpenNfsServerStateSource, INfsFileStateParticipant
     {
         internal const string ClientIdentityPrefix = "nfs4.0:";
         internal const string ProtocolTag = "nfs4.0";
@@ -31,6 +31,7 @@ namespace OpenNFS.Protocol.V40.State
         private readonly INfsStateStore _store;
         private readonly NfsStateLimits _limits;
         private readonly string _instanceId;
+        private long _nextCallbackEpoch = 1L;
         private readonly object _syncRoot = new object();
         private readonly SemaphoreSlim _flushGate = new SemaphoreSlim(1, 1);
         private readonly List<Func<CancellationToken, Task>> _pendingStoreWork = new List<Func<CancellationToken, Task>>();
@@ -162,7 +163,11 @@ namespace OpenNFS.Protocol.V40.State
                         callbackProgram,
                         callbackIdent,
                         callbackNetId,
-                        callbackAddress);
+                        callbackAddress)
+                    {
+                        CallbackCredential = GetCallbackCredential(out bool updateRequiresGss),
+                        CallbackRequiresGss = updateRequiresGss,
+                    };
                     return new Nfs40ClientRegistrationResult(nfsstat4.NFS4_OK, confirmed.ClientId, confirmVerifier);
                 }
 
@@ -191,6 +196,9 @@ namespace OpenNFS.Protocol.V40.State
                 record.CallbackIdent = callbackIdent;
                 record.CallbackNetId = callbackNetId;
                 record.CallbackAddress = callbackAddress;
+                record.CallbackCredential = GetCallbackCredential(out bool requiresGss);
+                record.CallbackRequiresGss = requiresGss;
+                record.CallbackEpoch = _nextCallbackEpoch++;
                 record.CurrentConfirmVerifier = confirmVerifier;
                 record.IsConfirmed = false;
                 _unconfirmedByIdentity.Add(identityKey, record);
@@ -242,6 +250,10 @@ namespace OpenNFS.Protocol.V40.State
                         record.CallbackIdent = update.CallbackIdent;
                         record.CallbackNetId = update.CallbackNetId;
                         record.CallbackAddress = update.CallbackAddress;
+                        record.CallbackCredential = update.CallbackCredential;
+                        record.CallbackRequiresGss = update.CallbackRequiresGss;
+                        record.CallbackEpoch = _nextCallbackEpoch++;
+                        record.CallbackState = Nfs40CallbackState.Unknown;
                         record.CurrentConfirmVerifier = update.ConfirmVerifier;
                         record.Principal = update.Principal;
                         record.PendingCallbackUpdate = null;
@@ -326,6 +338,15 @@ namespace OpenNFS.Protocol.V40.State
                 }
 
                 record.LastRenewUtc = now;
+
+                // RFC 7530 16.28.5: the lease of the client's locks and share reservations is renewed above, and a client
+                // holding delegations whose callback path the server found down learns it from NFS4ERR_CB_PATH_DOWN.
+                if (record.DelegationStateKeys.Count > 0 && record.CallbackState == Nfs40CallbackState.Down)
+                {
+                    record.RenewedWithPathDownUtc = now;
+                    return nfsstat4.NFS4ERR_CB_PATH_DOWN;
+                }
+
                 return nfsstat4.NFS4_OK;
             }
         }
@@ -411,6 +432,13 @@ namespace OpenNFS.Protocol.V40.State
                     return null;
                 }
 
+                // RFC 7530 9.5: a request that names a valid client ID renews its lease, a retransmission too.
+                DateTimeOffset now = GetUtcNow();
+                if (client.IsConfirmed && !IsExpiredUnlocked(client, now))
+                {
+                    client.LastRenewUtc = now;
+                }
+
                 return entry.Reply;
             }
         }
@@ -487,14 +515,16 @@ namespace OpenNFS.Protocol.V40.State
 
         private Nfs40SeqidOwnerReference? FindLockSeqidOwnerUnlocked(stateid4? stateId, seqid4? sequenceId)
         {
-            if (sequenceId is null
-                || stateId?.other is not { Length: 12 } tokenBytes
-                || !_lockStatesByToken.TryGetValue(Convert.ToHexString(tokenBytes), out LockStateRecord? state))
+            if (sequenceId is null || stateId?.other is not { Length: 12 } tokenBytes)
             {
                 return null;
             }
 
-            return new Nfs40SeqidOwnerReference(state.Owner, sequenceId.Value);
+            string tokenKey = Convert.ToHexString(tokenBytes);
+            LockOwnerRecord? owner = _lockStatesByToken.TryGetValue(tokenKey, out LockStateRecord? state)
+                ? state.Owner
+                : _revokedStates.GetValueOrDefault(tokenKey);
+            return owner is null ? null : new Nfs40SeqidOwnerReference(owner, sequenceId.Value);
         }
 
         private void RememberClosedStateUnlocked(OpenStateRecord stateRecord)
@@ -675,7 +705,7 @@ namespace OpenNFS.Protocol.V40.State
                 await RenewStoreLeasesAsync(cancellationToken).ConfigureAwait(false);
                 await SweepExpiredStoreClientsAsync(cancellationToken).ConfigureAwait(false);
                 IReadOnlyList<Nfs40DelegationRecallInfo> recalls =
-                    await CollectRemoteRecallRequestsAsync(cancellationToken).ConfigureAwait(false);
+                    await CollectRemoteRecallRequestsAsync(GetUtcNow(), cancellationToken).ConfigureAwait(false);
 
                 if (firstFailure is not null)
                 {
@@ -816,6 +846,7 @@ namespace OpenNFS.Protocol.V40.State
             string fileKey,
             uint shareAccess,
             uint shareDeny,
+            bool delegateCurrentClaim,
             CancellationToken cancellationToken)
         {
             if (clientId is null || ownerBytes.Length == 0 || sequenceId is null)
@@ -826,6 +857,7 @@ namespace OpenNFS.Protocol.V40.State
             await RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
             DateTimeOffset now = GetUtcNow();
             OpenStateRecord stateRecord;
+            OpenUpgrade? upgrade = null;
 
             lock (_syncRoot)
             {
@@ -838,6 +870,7 @@ namespace OpenNFS.Protocol.V40.State
                     fileKey,
                     shareAccess,
                     shareDeny,
+                    delegateCurrentClaim,
                     now,
                     out ClientRecord? clientRecord,
                     out OpenOwnerRecord? ownerRecord,
@@ -853,23 +886,23 @@ namespace OpenNFS.Protocol.V40.State
                 OpenStateRecord? existingRecord = FindConfirmedOpenUnlocked(ownerRecord, fileKey);
                 if (existingRecord is not null)
                 {
-                    uint unionAccess = existingRecord.ShareAccess | shareAccess;
-                    uint unionDeny = existingRecord.ShareDeny | shareDeny;
-                    existingRecord.ShareAccess = unionAccess;
-                    existingRecord.ShareDeny = unionDeny;
+                    upgrade = new OpenUpgrade(existingRecord.ShareAccess, existingRecord.ShareDeny, existingRecord.OpenModes);
+                    existingRecord.ShareAccess |= shareAccess;
+                    existingRecord.ShareDeny |= shareDeny;
                     existingRecord.OpenModes |= CreateOpenModeBit(shareAccess, shareDeny);
                     existingRecord.StateSequenceId++;
                     ownerRecord.NextExpectedSequenceId++;
                     clientRecord.LastRenewUtc = now;
-                    string openKey = CreateOpenStoreKey(existingRecord.TokenKey);
-                    EnqueueStoreWorkUnlocked(token => _store.UpdateOpenAsync(openKey, unionAccess, unionDeny, token));
-                    return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4_OK, existingRecord.CreateStateId());
+                    stateRecord = existingRecord;
                 }
-
-                stateRecord = ReserveOpenStateUnlocked(clientRecord, ownerRecord, fileKey, shareAccess, shareDeny, requiresConfirmation: true, now);
+                else
+                {
+                    stateRecord = ReserveOpenStateUnlocked(clientRecord, ownerRecord, fileKey, shareAccess, shareDeny, requiresConfirmation: true, now);
+                }
             }
 
-            NfsStateConflictKind conflict = await PublishOpenAsync(stateRecord, now, cancellationToken).ConfigureAwait(false);
+            // An upgrade is checked and recorded in one step like a new open, or two instances could both widen theirs.
+            NfsStateConflictKind conflict = await PublishOpenAsync(stateRecord, now, cancellationToken, upgrade).ConfigureAwait(false);
             if (conflict != NfsStateConflictKind.None)
             {
                 return new Nfs40OpenStateTransitionResult(
@@ -881,7 +914,7 @@ namespace OpenNFS.Protocol.V40.State
             return new Nfs40OpenStateTransitionResult(
                 nfsstat4.NFS4_OK,
                 stateRecord.CreateStateId(),
-                requiresConfirmation: true);
+                requiresConfirmation: upgrade is null);
         }
 
         internal async Task<nfsstat4> ValidateOpenAsync(
@@ -891,6 +924,7 @@ namespace OpenNFS.Protocol.V40.State
             string fileKey,
             uint shareAccess,
             uint shareDeny,
+            bool delegateCurrentClaim,
             CancellationToken cancellationToken)
         {
             if (clientId is null || ownerBytes.Length == 0 || sequenceId is null)
@@ -913,6 +947,7 @@ namespace OpenNFS.Protocol.V40.State
                     fileKey,
                     shareAccess,
                     shareDeny,
+                    delegateCurrentClaim,
                     now,
                     out clientRecord,
                     out ownerRecord,
@@ -1221,188 +1256,13 @@ namespace OpenNFS.Protocol.V40.State
                     RemoveLockStateUnlocked(lockStateKey);
                 }
 
-                foreach (string delegationStateKey in new List<string>(stateRecord.DelegationStateKeys))
-                {
-                    RemoveDelegationStateUnlocked(delegationStateKey);
-                }
-
+                // RFC 7530 10.2 and 10.4.4: the delegation belongs to the client, not to this open; CLOSE leaves it in force.
                 RemoveOpenStateUnlocked(stateRecord);
                 RememberClosedStateUnlocked(stateRecord);
 
                 return new Nfs40OpenStateTransitionResult(
                     nfsstat4.NFS4_OK,
                     stateRecord.CreateStateId());
-            }
-        }
-
-        internal async Task<Nfs40DelegationTransitionResult> TryGrantDelegationAsync(
-            stateid4? openStateId,
-            NfsDelegationKind delegationKind,
-            CancellationToken cancellationToken)
-        {
-            if (delegationKind == NfsDelegationKind.None)
-            {
-                return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK);
-            }
-
-            DateTimeOffset now = GetUtcNow();
-            OpenStateRecord? openState;
-            byte[] stateToken;
-
-            lock (_syncRoot)
-            {
-                CleanupExpiredClientsUnlocked(now);
-
-                nfsstat4 lookupStatus = LookupOpenStateUnlocked(openStateId, now, out openState);
-                if (lookupStatus != nfsstat4.NFS4_OK || openState is null)
-                {
-                    return new Nfs40DelegationTransitionResult(lookupStatus);
-                }
-
-                if (ConflictingDelegationExistsUnlocked(openState.FileKey, openState.Owner.Client.ClientId))
-                {
-                    return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK);
-                }
-
-                if (!CanGrantDelegationUnlocked(openState, delegationKind))
-                {
-                    return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK);
-                }
-
-                stateToken = CreateStateTokenUnlocked(_nextStateToken++);
-            }
-
-            await EnsureClientRegisteredAsync(openState.Owner.Client, cancellationToken).ConfigureAwait(false);
-            string delegationKey = CreateDelegationStoreKey(Convert.ToHexString(stateToken));
-            bool recorded = await _store.TryAddDelegationAsync(
-                new NfsStateDelegation(
-                    delegationKey,
-                    openState.FileKey,
-                    openState.Owner.Client.StoreKey,
-                    _instanceId,
-                    delegationKind),
-                now,
-                cancellationToken).ConfigureAwait(false);
-            if (!recorded)
-            {
-                return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK);
-            }
-
-            lock (_syncRoot)
-            {
-                if (!_statesByToken.TryGetValue(openState.TokenKey, out OpenStateRecord? currentOpenState)
-                    || !ReferenceEquals(currentOpenState, openState))
-                {
-                    EnqueueStoreWorkUnlocked(token => _store.RemoveDelegationAsync(delegationKey, token));
-                    return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK);
-                }
-
-                DelegationStateRecord delegationState = new DelegationStateRecord(
-                    stateToken,
-                    openState.FileKey,
-                    openState,
-                    delegationKind);
-                _delegationStatesByToken.Add(delegationState.TokenKey, delegationState);
-                openState.DelegationStateKeys.Add(delegationState.TokenKey);
-                openState.Owner.Client.DelegationStateKeys.Add(delegationState.TokenKey);
-                openState.Owner.Client.LastRenewUtc = now;
-
-                return new Nfs40DelegationTransitionResult(
-                    nfsstat4.NFS4_OK,
-                    new Nfs40DelegationState(
-                        delegationState.CreateStateId(),
-                        delegationState.Kind,
-                        delegationState.RecallRequested,
-                        delegationState.FileKey,
-                        delegationState.Owner.Client.ClientId));
-            }
-        }
-
-        internal Nfs40DelegationTransitionResult ReturnDelegation(stateid4? delegationStateId, string fileKey)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
-            DateTimeOffset now = GetUtcNow();
-
-            lock (_syncRoot)
-            {
-                CleanupExpiredClientsUnlocked(now);
-
-                nfsstat4 lookupStatus = LookupDelegationStateUnlocked(delegationStateId, now, out DelegationStateRecord? delegationState);
-                if (lookupStatus != nfsstat4.NFS4_OK || delegationState is null)
-                {
-                    return new Nfs40DelegationTransitionResult(lookupStatus);
-                }
-
-                if (!NfsStateFileKeys.AreSame(delegationState.FileKey, fileKey))
-                {
-                    return new Nfs40DelegationTransitionResult(nfsstat4.NFS4ERR_BAD_STATEID);
-                }
-
-                Nfs40DelegationState returnedState = new Nfs40DelegationState(
-                    delegationState.CreateStateId(),
-                    delegationState.Kind,
-                    delegationState.RecallRequested,
-                    delegationState.FileKey,
-                    delegationState.Owner.Client.ClientId);
-                delegationState.Owner.Client.LastRenewUtc = now;
-                RemoveDelegationStateUnlocked(delegationState.TokenKey);
-                return new Nfs40DelegationTransitionResult(nfsstat4.NFS4_OK, returnedState);
-            }
-        }
-
-        internal IReadOnlyList<Nfs40DelegationRecallInfo> GetConflictingDelegationRecalls(
-            string fileKey,
-            ulong requestingClientId,
-            uint requestedAccess,
-            uint requestedDeny)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
-            DateTimeOffset now = GetUtcNow();
-
-            lock (_syncRoot)
-            {
-                CleanupExpiredClientsUnlocked(now);
-                CollectConflictingDelegationsUnlocked(
-                    fileKey,
-                    requestingClientId,
-                    requestedAccess,
-                    requestedDeny,
-                    markRecallRequested: true,
-                    out List<Nfs40DelegationRecallInfo>? recalls);
-                return recalls is null
-                    ? Array.Empty<Nfs40DelegationRecallInfo>()
-                    : recalls;
-            }
-        }
-
-        internal IReadOnlyList<Nfs40DelegationRecallInfo> GetDelegationsForFile(string fileKey, ulong requestingClientId)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(fileKey);
-            DateTimeOffset now = GetUtcNow();
-
-            lock (_syncRoot)
-            {
-                CleanupExpiredClientsUnlocked(now);
-
-                List<Nfs40DelegationRecallInfo> recalls = new List<Nfs40DelegationRecallInfo>();
-                foreach (DelegationStateRecord delegationState in _delegationStatesByToken.Values)
-                {
-                    if (delegationState.Owner.Client.ClientId == requestingClientId
-                        || !NfsStateFileKeys.AreSame(delegationState.FileKey, fileKey))
-                    {
-                        continue;
-                    }
-
-                    delegationState.RecallRequested = true;
-                    recalls.Add(
-                        new Nfs40DelegationRecallInfo(
-                            delegationState.FileKey,
-                            delegationState.Owner.Client.ClientId,
-                            delegationState.Kind,
-                            delegationState.CreateStateId()));
-                }
-
-                return recalls;
             }
         }
 
@@ -1523,12 +1383,11 @@ namespace OpenNFS.Protocol.V40.State
                     }
                     else if (_delegationStatesByToken.ContainsKey(tokenKey))
                     {
-                        status = LookupDelegationStateUnlocked(stateId, now, out DelegationStateRecord? delegationState, fileKey);
-                        openState = delegationState?.OpenState;
+                        return ValidateDelegationIoUnlocked(stateId, fileKey, write, now);
                     }
                     else
                     {
-                        status = nfsstat4.NFS4ERR_BAD_STATEID;
+                        status = _revokedStates.ContainsKey(tokenKey) ? nfsstat4.NFS4ERR_ADMIN_REVOKED : nfsstat4.NFS4ERR_BAD_STATEID;
                     }
                 }
 
@@ -1821,6 +1680,14 @@ namespace OpenNFS.Protocol.V40.State
             {
                 CleanupExpiredClientsUnlocked(now);
 
+                string stateToken = pendingOperation.ExistingLockState?.TokenKey ?? pendingOperation.OpenState.TokenKey;
+                if (_revokedStates.ContainsKey(stateToken))
+                {
+                    // Revoked while the host was asked: give the host's lock back.
+                    QueueLockReleaseUnlocked(pendingOperation);
+                    return new Nfs40LockTransitionResult(nfsstat4.NFS4ERR_ADMIN_REVOKED);
+                }
+
                 if (pendingOperation.ExistingLockState is not null && pendingOperation.ExistingLockOwner is not null)
                 {
                     ApplyHeldRange(
@@ -1865,9 +1732,8 @@ namespace OpenNFS.Protocol.V40.State
                     pendingOperation.OwnerBytes);
                 pendingOperation.Client.LockOwners.Add(lockOwner.OwnerKey, lockOwner);
 
-                byte[] stateToken = CreateStateTokenUnlocked(_nextStateToken++);
                 LockStateRecord lockState = new LockStateRecord(
-                    stateToken,
+                    CreateStateTokenUnlocked(_nextStateToken++),
                     pendingOperation.FileKey,
                     pendingOperation.Target,
                     pendingOperation.Offset,
@@ -2088,7 +1954,7 @@ namespace OpenNFS.Protocol.V40.State
             return left.AsSpan().SequenceEqual(right);
         }
 
-        private static bool DeniesRead(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_READ) != 0U;
+        internal static bool DeniesRead(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_READ) != 0U;
 
         private static bool DeniesWrite(uint shareDeny) => (shareDeny & (uint)Nfs40Constants.OPEN4_SHARE_DENY_WRITE) != 0U;
 
@@ -2279,50 +2145,6 @@ namespace OpenNFS.Protocol.V40.State
             }
         }
 
-        private async Task<IReadOnlyList<Nfs40DelegationRecallInfo>> CollectRemoteRecallRequestsAsync(CancellationToken cancellationToken)
-        {
-            lock (_syncRoot)
-            {
-                if (_delegationStatesByToken.Count == 0)
-                {
-                    return Array.Empty<Nfs40DelegationRecallInfo>();
-                }
-            }
-
-            IReadOnlyList<NfsStateDelegation> requests =
-                await _store.GetRecallRequestsAsync(_instanceId, cancellationToken).ConfigureAwait(false);
-            if (requests.Count == 0)
-            {
-                return Array.Empty<Nfs40DelegationRecallInfo>();
-            }
-
-            string prefix = CreateDelegationStoreKey(string.Empty);
-            List<Nfs40DelegationRecallInfo> recalls = new List<Nfs40DelegationRecallInfo>();
-            lock (_syncRoot)
-            {
-                for (int index = 0; index < requests.Count; index++)
-                {
-                    string key = requests[index].DelegationKey;
-                    if (!key.StartsWith(prefix, StringComparison.Ordinal)
-                        || !_delegationStatesByToken.TryGetValue(key.Substring(prefix.Length), out DelegationStateRecord? delegationState)
-                        || delegationState.RecallRequested)
-                    {
-                        continue;
-                    }
-
-                    delegationState.RecallRequested = true;
-                    recalls.Add(
-                        new Nfs40DelegationRecallInfo(
-                            delegationState.FileKey,
-                            delegationState.Owner.Client.ClientId,
-                            delegationState.Kind,
-                            delegationState.CreateStateId()));
-                }
-            }
-
-            return recalls;
-        }
-
         private OpenStateRecord? FindConfirmedOpenUnlocked(OpenOwnerRecord ownerRecord, string fileKey)
         {
             foreach (OpenStateRecord candidate in _statesByToken.Values)
@@ -2364,7 +2186,11 @@ namespace OpenNFS.Protocol.V40.State
             return stateRecord;
         }
 
-        private async Task<NfsStateConflictKind> PublishOpenAsync(OpenStateRecord stateRecord, DateTimeOffset now, CancellationToken cancellationToken)
+        private async Task<NfsStateConflictKind> PublishOpenAsync(
+            OpenStateRecord stateRecord,
+            DateTimeOffset now,
+            CancellationToken cancellationToken,
+            OpenUpgrade? upgrade = null)
         {
             ClientRecord client = stateRecord.Owner.Client;
             NfsStateOpenResult result;
@@ -2386,13 +2212,13 @@ namespace OpenNFS.Protocol.V40.State
             }
             catch
             {
-                WithdrawReservedOpen(stateRecord);
+                WithdrawReservedOpen(stateRecord, upgrade);
                 throw;
             }
 
             if (!result.Succeeded)
             {
-                WithdrawReservedOpen(stateRecord);
+                WithdrawReservedOpen(stateRecord, upgrade);
                 return result.ConflictKind;
             }
 
@@ -2411,13 +2237,23 @@ namespace OpenNFS.Protocol.V40.State
             return NfsStateConflictKind.None;
         }
 
-        private void WithdrawReservedOpen(OpenStateRecord stateRecord)
+        private void WithdrawReservedOpen(OpenStateRecord stateRecord, OpenUpgrade? upgrade)
         {
             lock (_syncRoot)
             {
                 if (_statesByToken.TryGetValue(stateRecord.TokenKey, out OpenStateRecord? current)
                     && ReferenceEquals(current, stateRecord))
                 {
+                    if (upgrade is not null)
+                    {
+                        // The open stays as it was before the refused upgrade.
+                        stateRecord.ShareAccess = upgrade.ShareAccess;
+                        stateRecord.ShareDeny = upgrade.ShareDeny;
+                        stateRecord.OpenModes = upgrade.OpenModes;
+                        stateRecord.StateSequenceId--;
+                        return;
+                    }
+
                     _statesByToken.Remove(stateRecord.TokenKey);
                     _openStateRemovalGeneration++;
                     stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
@@ -2451,149 +2287,6 @@ namespace OpenNFS.Protocol.V40.State
             }
 
             return false;
-        }
-
-        private bool CanGrantDelegationUnlocked(OpenStateRecord openState, NfsDelegationKind delegationKind)
-        {
-            if (delegationKind == NfsDelegationKind.Read)
-            {
-                if (!Reads(openState.ShareAccess) || Writes(openState.ShareAccess))
-                {
-                    return false;
-                }
-
-                foreach (LockStateRecord lockState in _lockStatesByToken.Values)
-                {
-                    if (lockState.HasActiveLocks
-                        && !NfsStateFileKeys.AreSame(lockState.FileKey, openState.FileKey))
-                    {
-                        continue;
-                    }
-
-                    if (lockState.HasActiveLocks)
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            if (delegationKind == NfsDelegationKind.Write)
-            {
-                if (!Writes(openState.ShareAccess))
-                {
-                    return false;
-                }
-
-                foreach (OpenStateRecord existingState in _statesByToken.Values)
-                {
-                    if (ReferenceEquals(existingState, openState))
-                    {
-                        continue;
-                    }
-
-                    if (NfsStateFileKeys.AreSame(existingState.FileKey, openState.FileKey))
-                    {
-                        return false;
-                    }
-                }
-
-                foreach (LockStateRecord lockState in _lockStatesByToken.Values)
-                {
-                    if (lockState.HasActiveLocks
-                        && NfsStateFileKeys.AreSame(lockState.FileKey, openState.FileKey))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            return false;
-        }
-
-        private bool ConflictingDelegationExistsUnlocked(string fileKey, ulong requestingClientId)
-        {
-            foreach (DelegationStateRecord delegationState in _delegationStatesByToken.Values)
-            {
-                if (delegationState.Owner.Client.ClientId == requestingClientId)
-                {
-                    continue;
-                }
-
-                if (NfsStateFileKeys.AreSame(delegationState.FileKey, fileKey))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private bool TryRecallConflictingDelegationsUnlocked(
-            string fileKey,
-            ulong requestingClientId,
-            uint requestedAccess,
-            uint requestedDeny,
-            out List<Nfs40DelegationRecallInfo>? recallRequests)
-        {
-            CollectConflictingDelegationsUnlocked(
-                fileKey,
-                requestingClientId,
-                requestedAccess,
-                requestedDeny,
-                markRecallRequested: true,
-                out recallRequests);
-            return recallRequests is not null && recallRequests.Count > 0;
-        }
-
-        private void CollectConflictingDelegationsUnlocked(
-            string fileKey,
-            ulong requestingClientId,
-            uint requestedAccess,
-            uint requestedDeny,
-            bool markRecallRequested,
-            out List<Nfs40DelegationRecallInfo>? recallRequests)
-        {
-            recallRequests = null;
-
-            foreach (DelegationStateRecord delegationState in _delegationStatesByToken.Values)
-            {
-                if (delegationState.Owner.Client.ClientId == requestingClientId
-                    || !NfsStateFileKeys.AreSame(delegationState.FileKey, fileKey)
-                    || !DelegationConflictsWithOpenUnlocked(delegationState, requestedAccess, requestedDeny))
-                {
-                    continue;
-                }
-
-                if (markRecallRequested)
-                {
-                    delegationState.RecallRequested = true;
-                }
-
-                recallRequests ??= new List<Nfs40DelegationRecallInfo>();
-                recallRequests.Add(
-                    new Nfs40DelegationRecallInfo(
-                        delegationState.FileKey,
-                        delegationState.Owner.Client.ClientId,
-                        delegationState.Kind,
-                        delegationState.CreateStateId()));
-            }
-        }
-
-        private static bool DelegationConflictsWithOpenUnlocked(
-            DelegationStateRecord delegationState,
-            uint requestedAccess,
-            uint requestedDeny)
-        {
-            return delegationState.Kind switch
-            {
-                NfsDelegationKind.Read => Writes(requestedAccess) || DeniesRead(requestedDeny),
-                NfsDelegationKind.Write => true,
-                _ => false,
-            };
         }
 
         private bool IsGracePeriodActiveUnlocked(DateTimeOffset now)
@@ -2838,6 +2531,7 @@ namespace OpenNFS.Protocol.V40.State
             string fileKey,
             uint shareAccess,
             uint shareDeny,
+            bool delegateCurrentClaim,
             DateTimeOffset now,
             out ClientRecord? clientRecord,
             out OpenOwnerRecord? ownerRecord,
@@ -2852,6 +2546,10 @@ namespace OpenNFS.Protocol.V40.State
             {
                 return clientStatus;
             }
+
+            // RFC 7530 9.5: an OPEN that names a valid client ID renews its lease whatever it returns, so a client that
+            // keeps retrying an OPEN answered NFS4ERR_DELAY during a recall does not expire.
+            clientRecord.LastRenewUtc = now;
 
             string ownerKey = Convert.ToHexString(ownerBytes);
             nfsstat4 capacityStatus = CheckOpenCapacityUnlocked(clientRecord, ownerKey, now);
@@ -2880,22 +2578,23 @@ namespace OpenNFS.Protocol.V40.State
                 return nfsstat4.NFS4ERR_INVAL;
             }
 
-            if (IsGracePeriodActiveUnlocked(now))
+            // RFC 7530 10.2.1: an OPEN with CLAIM_DELEGATE_CUR is allowed within the grace period.
+            if (!delegateCurrentClaim && IsGracePeriodActiveUnlocked(now))
             {
                 ownerRecord.NextExpectedSequenceId++;
                 return nfsstat4.NFS4ERR_GRACE;
             }
 
-            if (TryRecallConflictingDelegationsUnlocked(
+            // RFC 7530 10.4 and 16.16.5: an OPEN that conflicts with another client's delegation waits for the recall.
+            List<Nfs40DelegationRecallInfo>? pendingRecalls = CollectOpenConflictRecallsUnlocked(
                 fileKey,
                 clientRecord.ClientId,
                 shareAccess,
                 shareDeny,
-                out List<Nfs40DelegationRecallInfo>? pendingRecalls))
+                now);
+            if (pendingRecalls is not null)
             {
-                recallRequests = pendingRecalls is null
-                    ? Array.Empty<Nfs40DelegationRecallInfo>()
-                    : pendingRecalls;
+                recallRequests = pendingRecalls;
                 ownerRecord.NextExpectedSequenceId++;
                 return nfsstat4.NFS4ERR_DELAY;
             }
@@ -3092,56 +2791,6 @@ namespace OpenNFS.Protocol.V40.State
             return nfsstat4.NFS4_OK;
         }
 
-        private nfsstat4 LookupDelegationStateUnlocked(
-            stateid4? stateId,
-            DateTimeOffset now,
-            out DelegationStateRecord? stateRecord,
-            string? fileKey = null)
-        {
-            stateRecord = null;
-
-            nfsstat4 otherStatus = CheckStateIdOtherUnlocked(stateId, out string tokenKey);
-            if (otherStatus != nfsstat4.NFS4_OK)
-            {
-                return otherStatus;
-            }
-
-            if (!_delegationStatesByToken.TryGetValue(tokenKey, out stateRecord))
-            {
-                return UnknownStateTokenStatusUnlocked(tokenKey);
-            }
-
-            if (!BytesEqual(stateRecord.Token, stateId!.other!)
-                || (fileKey is not null && !NfsStateFileKeys.AreSame(stateRecord.FileKey, fileKey)))
-            {
-                stateRecord = null;
-                return nfsstat4.NFS4ERR_BAD_STATEID;
-            }
-
-            ClientRecord client = stateRecord.Owner.Client;
-            if (IsExpiredUnlocked(client, now))
-            {
-                RemoveClientUnlocked(client);
-                stateRecord = null;
-                return nfsstat4.NFS4ERR_EXPIRED;
-            }
-
-            if (!client.IsConfirmed)
-            {
-                stateRecord = null;
-                return nfsstat4.NFS4ERR_STALE_CLIENTID;
-            }
-
-            nfsstat4 sequenceStatus = CompareStateSequenceId(stateId.seqid, stateRecord.StateSequenceId);
-            if (sequenceStatus != nfsstat4.NFS4_OK)
-            {
-                stateRecord = null;
-                return sequenceStatus;
-            }
-
-            return nfsstat4.NFS4_OK;
-        }
-
         private void RemoveClientUnlocked(ClientRecord client)
         {
             foreach (string stateKey in client.DelegationStateKeys)
@@ -3159,25 +2808,7 @@ namespace OpenNFS.Protocol.V40.State
             {
                 if (_lockStatesByToken.TryGetValue(stateKey, out LockStateRecord? lockState))
                 {
-                    // Release every range the stateid still holds, not only the first one it locked: none of them may
-                    // outlive the lease (RFC 7530 Section 9.6.3). A range that runs to the end of the file is released
-                    // with the all-ones length the client used (RFC 7530 Section 9.2).
-                    for (int rangeIndex = 0; rangeIndex < lockState.Ranges.Count; rangeIndex++)
-                    {
-                        Nfs40HeldLockRange range = lockState.Ranges[rangeIndex];
-                        ulong length = range.LastByte == ulong.MaxValue
-                            ? ulong.MaxValue
-                            : range.LastByte - range.FirstByte + 1UL;
-                        _pendingExpiredLockCleanups.Add(
-                            new Nfs40ExpiredLockCleanup(
-                                lockState.Target,
-                                client.ClientId,
-                                lockState.Owner.OwnerBytes,
-                                range.FirstByte,
-                                length,
-                                range.Exclusive));
-                    }
-
+                    QueueLockReleasesUnlocked(lockState);
                     _lockStatesByToken.Remove(stateKey);
                 }
             }
@@ -3206,6 +2837,28 @@ namespace OpenNFS.Protocol.V40.State
             EnqueueStoreWorkUnlocked(token => _store.RemoveClientAsync(storeKey, token));
         }
 
+        private void QueueLockReleasesUnlocked(LockStateRecord lockState)
+        {
+            // Release every range the stateid still holds, not only the first one it locked: none of them may
+            // outlive the lease (RFC 7530 Section 9.6.3). A range that runs to the end of the file is released
+            // with the all-ones length the client used (RFC 7530 Section 9.2).
+            for (int rangeIndex = 0; rangeIndex < lockState.Ranges.Count; rangeIndex++)
+            {
+                Nfs40HeldLockRange range = lockState.Ranges[rangeIndex];
+                ulong length = range.LastByte == ulong.MaxValue
+                    ? ulong.MaxValue
+                    : range.LastByte - range.FirstByte + 1UL;
+                _pendingExpiredLockCleanups.Add(
+                    new Nfs40ExpiredLockCleanup(
+                        lockState.Target,
+                        lockState.Owner.Client.ClientId,
+                        lockState.Owner.OwnerBytes,
+                        range.FirstByte,
+                        length,
+                        range.Exclusive));
+            }
+        }
+
         private void RemoveOpenStateUnlocked(OpenStateRecord stateRecord)
         {
             if (_statesByToken.Remove(stateRecord.TokenKey))
@@ -3218,20 +2871,6 @@ namespace OpenNFS.Protocol.V40.State
             stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
             string openKey = CreateOpenStoreKey(stateRecord.TokenKey);
             EnqueueStoreWorkUnlocked(token => _store.RemoveOpenAsync(openKey, token));
-        }
-
-        private void RemoveDelegationStateUnlocked(string stateKey)
-        {
-            if (!_delegationStatesByToken.TryGetValue(stateKey, out DelegationStateRecord? delegationState))
-            {
-                return;
-            }
-
-            _delegationStatesByToken.Remove(stateKey);
-            delegationState.OpenState.DelegationStateKeys.Remove(stateKey);
-            delegationState.Owner.Client.DelegationStateKeys.Remove(stateKey);
-            string delegationKey = CreateDelegationStoreKey(stateKey);
-            EnqueueStoreWorkUnlocked(token => _store.RemoveDelegationAsync(delegationKey, token));
         }
 
         private void RemoveLockStateUnlocked(string stateKey)
@@ -3316,6 +2955,11 @@ namespace OpenNFS.Protocol.V40.State
 
         private nfsstat4 UnknownStateTokenStatusUnlocked(string tokenKey)
         {
+            if (_revokedStates.ContainsKey(tokenKey))
+            {
+                return nfsstat4.NFS4ERR_ADMIN_REVOKED;
+            }
+
             return _expiredStateTokens.Contains(tokenKey)
                 ? nfsstat4.NFS4ERR_EXPIRED
                 : nfsstat4.NFS4ERR_BAD_STATEID;

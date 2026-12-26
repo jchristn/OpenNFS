@@ -2,7 +2,7 @@
 
 OpenNFS serves whatever storage you plug in behind `INfsFileSystem` (namespace `OpenNFS.Server.Abstractions`). The
 built-in `LocalNfsFileSystem` maps exports to directories on the local disk. A host backed by a database, an object
-store, or a cluster implements the same interface and, when it needs to, four opt-in additions:
+store, or a cluster implements the same interface and, when it needs to, these opt-in additions:
 
 | Need | What to implement | Effect |
 | --- | --- | --- |
@@ -10,8 +10,10 @@ store, or a cluster implements the same interface and, when it needs to, four op
 | Object IDs instead of paths | `INfsObjectIdentity` | The library stops treating source identifiers as paths. |
 | Directories too large to list at once | `INfsDirectoryPaging` | READDIR and READDIRPLUS read one page at a time from the host. |
 | Files removed while a client has them open (path-based hosts) | `INfsRemovedFileRetention` | The host keeps such a file reachable until the last CLOSE, so its handle keeps working; see [filehandles.md](./filehandles.md). |
+| Decide what ACCESS reports and which files a caller may open | `INfsAccessControl` | ACCESS and NFSv4 OPEN ask the host; see [below](#access-checks-infsaccesscontrol). |
+| Report size and free space (`df`) | `INfsSpaceInformation` | NFSv3 FSSTAT and the NFSv4 space attributes carry the host's numbers instead of 0 or the local volume's. |
 
-All four are additive. A host that implements none of them behaves exactly as before.
+All are additive. A host that implements none of them behaves exactly as before.
 
 Capabilities are discovered by type: if the object passed to `UseFileSystem(...)` also implements `INfsObjectIdentity`,
 `INfsDirectoryPaging`, `INfsLocking`, `INfsAttributeMutation` and so on, the server uses them.
@@ -43,6 +45,7 @@ The context is captured once per RPC call. AUTH_SYS identities are asserted by t
 RPCSEC_GSS or TLS client certificates when you need authenticated identities.
 
 Signal a refusal by throwing `UnauthorizedAccessException`: it becomes `NFS3ERR_ACCES` / `NFS4ERR_ACCESS` on the wire.
+See [Statuses a host can choose](#statuses-a-host-can-choose) for the others.
 
 ```csharp
 public Task<NfsWriteFileResponse> WriteFileAsync(NfsWriteFileRequest request)
@@ -55,6 +58,59 @@ public Task<NfsWriteFileResponse> WriteFileAsync(NfsWriteFileRequest request)
     // ... write ...
 }
 ```
+
+## Statuses a host can choose
+
+A callback reports failure by throwing. Ordinary .NET exceptions map to the status that fits the operation
+(`FileNotFoundException` to `NOENT` or `STALE`, `IOException` to `IO`, `NotSupportedException` to `NOTSUPP`). Two exceptions
+of this library name a status that no .NET exception stands for. Any callback of any capability may throw them, at once or from
+the returned task:
+
+| Exception | NFSv3 | NFSv4 | NLM | Meaning for the client |
+| --- | --- | --- | --- | --- |
+| `NfsTryAgainLaterException` | `NFS3ERR_JUKEBOX` | `NFS4ERR_DELAY` | `NLM4_DENIED_GRACE_PERIOD` | Nothing was done. The client waits and repeats the operation; the application sees only a slow call. |
+| `NfsNotPermittedException` | `NFS3ERR_PERM` | `NFS4ERR_PERM` | `NLM4_FAILED` | The operation is not allowed to this caller whatever the permission bits say (`EPERM`), for example a `chown` by someone who is not the owner. |
+| `UnauthorizedAccessException` | `NFS3ERR_ACCES` | `NFS4ERR_ACCESS` | `NLM4_FAILED` | The permission bits or an ACL refuse the caller (`EACCES`). |
+
+Throw `NfsTryAgainLaterException` before anything has changed. A Linux client repeats an NFSv3 call after 5 seconds and an
+NFSv4 call after 0.1 seconds, then at growing intervals up to 15 seconds, for as long as the host refuses. That is right for a
+failover or a file that is being recalled from slow storage, and wrong for a condition that does not pass by itself.
+
+An operation that succeeded although a callback on the way threw stays successful.
+
+## Access checks (`INfsAccessControl`)
+
+Without it, `ACCESS` grants every right that fits the kind of object, and NFSv4 `OPEN` succeeds for a file the caller may not
+read; the refusal comes with the first `READ` or `WRITE`. With it, the server asks `CheckAccessAsync`:
+
+- for `ACCESS` in every version (`NfsAccessCheckReason.Access`), with the rights the client asked for that fit the object;
+- before an NFSv4 `OPEN` of an existing file takes effect (`Open`), with `Read`, `Modify` or both. If the host does not grant all of
+  them, the `OPEN` gets `NFS4ERR_ACCESS` and nothing is truncated or created. A file the `OPEN` creates is not checked;
+- for an `OPEN` that reclaims after a restart (`ReclaimOpen`). It was allowed before the restart, so refuse it only if the
+  caller must lose the file;
+- for an NFSv3 mount (`Mount`), about the export's root, with `Read` and `Lookup`. The mount is refused when neither is granted. Linux
+  mounts as root whoever uses the mount later, so refuse only callers who must not see the export at all.
+
+```csharp
+public Task<NfsCheckAccessResponse> CheckAccessAsync(NfsCheckAccessRequest request)
+{
+    NfsAccessRights granted = _Policy.GetRights(request.Caller, request.SourcePath);
+    if (request.Reason != NfsAccessCheckReason.Access && _Policy.IsOwner(request.Caller, request.SourcePath))
+    {
+        // POSIX: the owner's open file stays usable after a chmod.
+        granted |= NfsAccessRights.Read | NfsAccessRights.Modify;
+    }
+
+    return Task.FromResult(new NfsCheckAccessResponse(granted));
+}
+```
+
+The check does not replace the checks in `ReadFileAsync` and `WriteFileAsync`: NFSv3 has no OPEN, and clients may skip `ACCESS`.
+
+## Numeric owners
+
+Set `NfsPathInfo.Uid` and `Gid` in every `NfsPathInfo` the host returns (lookups, listings, writes) for NFSv3, whose attributes carry numbers; without them a client shows every object as owned by
+root. NFSv4 carries names and takes them from `INfsIdMapper`.
 
 ## Stable object identity (`INfsObjectIdentity`)
 

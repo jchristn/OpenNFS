@@ -2,9 +2,11 @@ namespace OpenNFS.Protocol.V3.Nsm
 {
     using System;
     using System.IO;
+    using System.Net;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V3.Generated;
+    using OpenNFS.Protocol.V3.Nlm;
     using OpenNFS.Protocol.V3.Nsm.Callbacks;
     using OpenNFS.Protocol.V3.Server.Procedures;
     using OpenNFS.Protocol.V3.Telemetry;
@@ -16,11 +18,14 @@ namespace OpenNFS.Protocol.V3.Nsm
     {
         private readonly INsmNotificationDispatcher _notificationDispatcher;
         private readonly NsmRecoveryCoordinator _recoveryCoordinator;
+        private readonly NlmV4Service? _lockManager;
 
         internal NsmService(
             NsmRecoveryCoordinator? recoveryCoordinator = null,
-            INsmNotificationDispatcher? notificationDispatcher = null)
+            INsmNotificationDispatcher? notificationDispatcher = null,
+            NlmV4Service? lockManager = null)
         {
+            _lockManager = lockManager;
             _recoveryCoordinator = recoveryCoordinator ?? new NsmRecoveryCoordinator();
             _notificationDispatcher = new TelemetryNsmNotificationDispatcher(notificationDispatcher ?? NoOpNsmNotificationDispatcher.Instance);
         }
@@ -165,7 +170,9 @@ namespace OpenNFS.Protocol.V3.Nsm
 
             try
             {
-                sm_stat_res result = _recoveryCoordinator.RegisterMonitor(arguments);
+                sm_stat_res result = IsLocalCaller(request)
+                    ? _recoveryCoordinator.RegisterMonitor(arguments)
+                    : new sm_stat_res { res_stat = res.STAT_FAIL, state = -1 };
                 return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
                     request.Header.xid,
                     result,
@@ -186,7 +193,9 @@ namespace OpenNFS.Protocol.V3.Nsm
 
             try
             {
-                sm_stat result = _recoveryCoordinator.UnregisterMonitor(arguments);
+                sm_stat result = IsLocalCaller(request)
+                    ? _recoveryCoordinator.UnregisterMonitor(arguments)
+                    : new sm_stat { state = -1 };
                 return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
                     request.Header.xid,
                     result,
@@ -207,7 +216,9 @@ namespace OpenNFS.Protocol.V3.Nsm
 
             try
             {
-                sm_stat result = _recoveryCoordinator.UnregisterAll(arguments);
+                sm_stat result = IsLocalCaller(request)
+                    ? _recoveryCoordinator.UnregisterAll(arguments)
+                    : new sm_stat { state = -1 };
                 return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
                     request.Header.xid,
                     result,
@@ -226,7 +237,11 @@ namespace OpenNFS.Protocol.V3.Nsm
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
 
-            _recoveryCoordinator.SimulateLocalCrash();
+            if (IsLocalCaller(request))
+            {
+                _recoveryCoordinator.SimulateLocalCrash();
+            }
+
             return CreateSuccessReply(request.Header.xid);
         }
 
@@ -244,6 +259,15 @@ namespace OpenNFS.Protocol.V3.Nsm
                     await _notificationDispatcher.DispatchAsync(callback, cancellationToken).ConfigureAwait(false);
                 }
 
+                if (_lockManager is not null)
+                {
+                    _ = await _lockManager.ReleaseRestartedClientAsync(
+                        arguments.mon_name!,
+                        request.Connection?.RemoteEndPoint?.Address,
+                        arguments.state,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
                 return CreateSuccessReply(request.Header.xid);
             }
             catch (OperationCanceledException)
@@ -254,6 +278,16 @@ namespace OpenNFS.Protocol.V3.Nsm
             {
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
+        }
+
+        /// <summary>
+        /// SM_MON, SM_UNMON, SM_UNMON_ALL and SM_SIMU_CRASH are calls of the lock manager on the same machine. From elsewhere
+        /// they would let any host start a grace period here, so they are refused, as Linux rpc.statd does (CVE-1999-0493).
+        /// </summary>
+        private static bool IsLocalCaller(RpcMessageEnvelope request)
+        {
+            IPAddress? caller = request.Connection?.RemoteEndPoint?.Address;
+            return caller is null || IPAddress.IsLoopback(caller) || caller.Equals(request.Connection!.LocalEndPoint?.Address);
         }
 
         private static string RequireHostName(string? value, string fieldName)

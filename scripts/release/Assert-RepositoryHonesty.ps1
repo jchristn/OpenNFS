@@ -78,7 +78,7 @@ $requiredReadmeTokens = @(
     "**Status:** alpha.",
     "The 0.x API can still change between releases; breaking changes are listed in [CHANGELOG.md](CHANGELOG.md).",
     "pNFS and RDMA are not implemented. pNFS is a permanent non-goal",
-    "Windows has not been tested.",
+    "no Windows-hosted server has yet served real NFS clients outside the tests.",
     "[Known limitations](docs/known-limitations.md)"
 )
 

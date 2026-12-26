@@ -105,7 +105,25 @@ namespace Test.Shared.Compliance
             return server;
         }
 
+        /// <summary>
+        /// Starts a server with delegations enabled through <see cref="OpenNFS.Server.Delegations.NfsDelegationSettings"/>
+        /// and no delegation host.
+        /// </summary>
+        /// <param name="settings">The delegation settings.</param>
+        /// <param name="lease">Lease period; null is 5 minutes.</param>
+        /// <param name="grace">Grace period after recovery; null is 30 seconds.</param>
+        /// <returns>The started server.</returns>
+        internal static Nfs40ComplianceServer StartWithDelegations(OpenNFS.Server.Delegations.NfsDelegationSettings settings, TimeSpan? lease = null, TimeSpan? grace = null)
+        {
+            return Start(_ => null, lease, grace, settings);
+        }
+
         private static Nfs40ComplianceServer Start(Func<string, INfsDelegations?> delegationsFactory, TimeSpan? lease, TimeSpan? grace)
+        {
+            return Start(delegationsFactory, lease, grace, null);
+        }
+
+        private static Nfs40ComplianceServer Start(Func<string, INfsDelegations?> delegationsFactory, TimeSpan? lease, TimeSpan? grace, OpenNFS.Server.Delegations.NfsDelegationSettings? delegationSettings)
         {
             string root = Path.Combine(Path.GetTempPath(), "onfs-comp-v40-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(root, "rw"));
@@ -122,6 +140,11 @@ namespace Test.Shared.Compliance
             if (delegations is not null)
             {
                 builder.UseDelegations(delegations);
+            }
+
+            if (delegationSettings is not null)
+            {
+                builder.UseDelegationSettings(delegationSettings);
             }
 
             OpenNfsServer server = builder.Build();

@@ -52,6 +52,9 @@ namespace OpenNFS.Protocol.V40.Compound
             ArgumentNullException.ThrowIfNull(request);
             cancellationToken.ThrowIfCancellationRequested();
 
+            // RFC 7530 5.8.1.11: lease_time reports this listener's lease.
+            Nfs40LeaseTimeScope.Seconds = _executor.LeaseSeconds;
+
             rpc_msg_body? body = request.Header.body;
             if (body?.mtype != msg_type.CALL || body.cbody is null)
             {

@@ -17,6 +17,8 @@ namespace OpenNFS.Server.Internal.V41
             Host = new Nfs41HostGateway(server);
             State = new Nfs41StateManager(options.StateOptions, server.Settings.State, utcNow);
             server.Settings.RemovedFiles?.Register(State);
+            Delegations = new Nfs41DelegationService(server, State);
+            DelegationOperations = new Nfs41DelegationOperations(this);
             Handles = new Nfs41HandleResolver(Host);
             RetainedObjects = new Nfs41RetainedObjectTable(Host, State);
             AttributeOptions = new Nfs41AttributeOptions(
@@ -52,6 +54,12 @@ namespace OpenNFS.Server.Internal.V41
         internal Nfs41HostGateway Host { get; }
 
         internal Nfs41StateManager State { get; }
+
+        internal Nfs41DelegationService Delegations { get; }
+
+        internal OpenNfsServer ServerInstance => _Server;
+
+        internal Nfs41DelegationOperations DelegationOperations { get; }
 
         internal Nfs41RetainedObjectTable RetainedObjects { get; }
 

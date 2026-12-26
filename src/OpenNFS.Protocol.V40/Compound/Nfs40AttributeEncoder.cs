@@ -168,6 +168,12 @@ namespace OpenNFS.Protocol.V40.Compound
                             cancellationToken)).ConfigureAwait(false);
             }
 
+            NfsGetSpaceResponse? hostSpace = null;
+            if (server.Settings.SpaceInformation is not null && requestedAttributeIds.Exists(IsSpaceAttribute))
+            {
+                hostSpace = await OpenNFS.Server.Internal.NfsHostExtensionCalls.GetSpaceAsync(server.Settings, resolvedHandle.Target, cancellationToken).ConfigureAwait(false);
+            }
+
             int[] advertisedAttributeIds = supportedAttributeIds;
             if (server.Capabilities.AttributeMutation is not null)
             {
@@ -189,6 +195,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     advertisedAttributeIds,
                     identityResponse,
                     aclResponse,
+                    hostSpace,
                     server.Settings.UsesOpaqueIdentity,
                     server.Settings.FileHandlesArePersistent,
                     (uint)server.Settings.MaximumIoSize);
@@ -654,6 +661,16 @@ namespace OpenNFS.Protocol.V40.Compound
             };
         }
 
+        private static bool IsSpaceAttribute(int attributeId)
+        {
+            return attributeId is (int)Nfs40Constants.FATTR4_FILES_AVAIL
+                or (int)Nfs40Constants.FATTR4_FILES_FREE
+                or (int)Nfs40Constants.FATTR4_FILES_TOTAL
+                or (int)Nfs40Constants.FATTR4_SPACE_AVAIL
+                or (int)Nfs40Constants.FATTR4_SPACE_FREE
+                or (int)Nfs40Constants.FATTR4_SPACE_TOTAL;
+        }
+
         private static Nfs40SpaceInfo CreateSpaceInfo(Nfs40CompoundResolvedHandle resolvedHandle)
         {
             try
@@ -935,12 +952,27 @@ namespace OpenNFS.Protocol.V40.Compound
             IReadOnlyList<int> supportedAttributeIds,
             NfsGetIdentityResponse? identityResponse,
             NfsGetAclResponse? aclResponse,
+            NfsGetSpaceResponse? hostSpace,
             bool opaqueIdentity,
             bool persistentHandles,
             uint maximumIoSize)
         {
             ulong fileId = CreateFileId(resolvedHandle);
-            Nfs40SpaceInfo spaceInfo = opaqueIdentity ? default : CreateSpaceInfo(resolvedHandle);
+            if (hostSpace is not null && IsSpaceAttribute(attributeId))
+            {
+                writer.WriteUInt64(attributeId switch
+                {
+                    (int)Nfs40Constants.FATTR4_FILES_AVAIL => hostSpace.AvailableFiles,
+                    (int)Nfs40Constants.FATTR4_FILES_FREE => hostSpace.FreeFiles,
+                    (int)Nfs40Constants.FATTR4_FILES_TOTAL => hostSpace.TotalFiles,
+                    (int)Nfs40Constants.FATTR4_SPACE_AVAIL => hostSpace.AvailableBytes,
+                    (int)Nfs40Constants.FATTR4_SPACE_FREE => hostSpace.FreeBytes,
+                    _ => hostSpace.TotalBytes,
+                });
+                return;
+            }
+
+            Nfs40SpaceInfo spaceInfo = opaqueIdentity || !IsSpaceAttribute(attributeId) ? default : CreateSpaceInfo(resolvedHandle);
 
             switch (attributeId)
             {
@@ -1024,7 +1056,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     {
                         Value = new nfs_lease4
                         {
-                            Value = 300U,
+                            Value = Nfs40LeaseTimeScope.Seconds,
                         },
                     }.WriteTo(writer);
                     break;

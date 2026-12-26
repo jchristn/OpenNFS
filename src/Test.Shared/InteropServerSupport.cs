@@ -104,6 +104,7 @@ namespace Test.Shared
 
             if (includeDelegations)
             {
+                builder.UseDelegationSettings(new OpenNFS.Server.Delegations.NfsDelegationSettings { Enabled = true });
                 builder.UseDelegations(
                     new TestNfsDelegations(
                         new Dictionary<string, OpenNFS.Server.Delegations.NfsDelegationKind>(StringComparer.OrdinalIgnoreCase)

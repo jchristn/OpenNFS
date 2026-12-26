@@ -395,6 +395,14 @@ namespace OpenNFS.Server.Internal.V41
                 acl = await host.GetAclAsync(handle.Target.SourcePath, handle.PathInfo.Kind, cancellationToken).ConfigureAwait(false);
             }
 
+            NfsGetSpaceResponse? hostSpace = needsSpace
+                ? await NfsHostExtensionCalls.GetSpaceAsync(host.Settings, handle.Target, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (hostSpace is not null)
+            {
+                return new Nfs41AttributeSources(identity, acl, new Nfs41SpaceInfo(hostSpace));
+            }
+
             // Opaque source identifiers are not paths, so there is no local volume to measure.
             Nfs41SpaceInfo space = needsSpace && !handle.OpaqueIdentity ? Nfs41SpaceInfo.ForPath(handle.Target.SourcePath) : new Nfs41SpaceInfo(0UL, 0UL);
             return new Nfs41AttributeSources(identity, acl, space);

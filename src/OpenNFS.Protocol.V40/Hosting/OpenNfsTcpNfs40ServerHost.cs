@@ -64,8 +64,28 @@ namespace OpenNFS.Protocol.V40.Hosting
                 throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4.0 listener port must be between 0 and 65535.");
             }
 
+            return StartCore(server, listenerAddress, nfsPort, new Nfs40CompoundService(server));
+        }
+
+        /// <summary>
+        /// Starts an NFSv4.0 listener whose clients get <paramref name="leaseWindow"/> as their lease, for tests whose
+        /// clients wait for leases to end.
+        /// </summary>
+        internal static OpenNfsTcpNfs40ServerHost Start(OpenNfsServer server, string? listenerAddress, int nfsPort, TimeSpan leaseWindow)
+        {
+            ArgumentNullException.ThrowIfNull(server);
+            if (nfsPort < 0 || nfsPort > 65535)
+            {
+                throw new ArgumentOutOfRangeException(nameof(nfsPort), nfsPort, "The NFSv4.0 listener port must be between 0 and 65535.");
+            }
+
+            return StartCore(server, listenerAddress, nfsPort, new Nfs40CompoundService(server, leaseWindow, null, null));
+        }
+
+        private static OpenNfsTcpNfs40ServerHost StartCore(OpenNfsServer server, string? listenerAddress, int nfsPort, Nfs40CompoundService service)
+        {
             IPAddress bindAddress = ResolveBindAddress(listenerAddress ?? server.Settings.ListenerAddress);
-            Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> requestHandler = CreateRequestHandler(server);
+            Func<RpcMessageEnvelope, CancellationToken, Task<RpcMessageEnvelope>> requestHandler = OpenNfsServerInstrumentation.InstrumentHandler(service.DispatchAsync);
             TcpListener listener = new TcpListener(bindAddress, nfsPort);
             listener.Start();
 

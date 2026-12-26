@@ -157,6 +157,7 @@ namespace OpenNFS.Server.Internal.V41
                 NfsLockResponse hostResponse;
                 try
                 {
+                    await _Services.State.WaitForRevocationAsync(cancellationToken).ConfigureAwait(false);
                     hostResponse = await _Services.Host.ProcessLockAsync(
                         NfsLockOperation.Lock,
                         current.Target,
@@ -187,6 +188,15 @@ namespace OpenNFS.Server.Internal.V41
                         : null;
                     return CreateLockResult(hostStatus, null, denied);
                 }
+            }
+
+            if (_Services.State.IsRevoked(granted))
+            {
+                // Revoked while the host was asked: give the host's lock back.
+                await ReleaseHostLocksAsync(
+                    new[] { new Nfs41HostLockRelease(current.Target, client.ClientId, granted.Owner.Owner, arguments.offset.Value, arguments.length.Value, exclusive) },
+                    cancellationToken).ConfigureAwait(false);
+                return CreateLockResult(nfsstat4.NFS4ERR_ADMIN_REVOKED, null, null);
             }
 
             environment.State.SetCurrentStateId(outcome.StateId);
@@ -404,7 +414,7 @@ namespace OpenNFS.Server.Internal.V41
                 locktype = conflict.Exclusive ? nfs_lock_type4.WRITE_LT : nfs_lock_type4.READ_LT,
                 owner = new lock_owner4
                 {
-                    Value = new state_owner4 { clientid = new clientid4 { Value = conflict.ClientId }, owner = conflict.Owner },
+                    Value = new state_owner4 { clientid = new clientid4 { Value = conflict.ClientId }, owner = NfsLockHolderDescription.Shorten(conflict.Owner) },
                 },
             };
         }
@@ -416,17 +426,8 @@ namespace OpenNFS.Server.Internal.V41
             byte[] owner = Array.Empty<byte>();
             if (conflict is not null)
             {
-                byte[] handle = conflict.Owner.ToArray();
-                if (handle.Length >= 8 && conflict.Owner.CallerName.StartsWith("nfs4:", StringComparison.Ordinal))
-                {
-                    clientId = BinaryPrimitives.ReadUInt64BigEndian(handle.AsSpan(0, 8));
-                    owner = handle.AsSpan(8).ToArray();
-                }
-                else
-                {
-                    owner = handle;
-                }
-
+                (clientId, owner) = NfsLockHolderDescription.Create(conflict.Owner);
+                owner = NfsLockHolderDescription.Shorten(owner);
                 offset = conflict.Range.Offset;
                 length = conflict.Range.Length;
                 exclusive = conflict.Exclusive;

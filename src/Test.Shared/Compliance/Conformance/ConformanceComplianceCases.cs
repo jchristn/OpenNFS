@@ -63,6 +63,7 @@ namespace Test.Shared.Compliance
                     break;
             }
 
+            cases.AddRange(PynfsDelegationRun.CreateCases(protocol, dockerSkipReason));
             return cases;
         }
 

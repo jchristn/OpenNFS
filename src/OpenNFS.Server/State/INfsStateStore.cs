@@ -336,5 +336,113 @@ namespace OpenNFS.Server.State
         {
             return Task.FromResult<IReadOnlyList<NfsStateSourcePathMove>>(Array.Empty<NfsStateSourcePathMove>());
         }
+
+        /// <summary>
+        /// Records a recall request for every delegation that another server instance granted on the file and that
+        /// conflicts with a change about to be made through <paramref name="instanceId"/> or outside NFS (RFC 8881 Section
+        /// 10.2: operations done outside the NFSv4 protocol must wait until conflicting delegations are returned or
+        /// revoked). The granting instances find the requests with <see cref="GetRecallRequestsAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// A <see cref="NfsStateIoKind.Read"/> change conflicts only with write delegations; a write conflicts with every
+        /// delegation. Delegations of expired clients are ignored. The default implementation records nothing and returns
+        /// an empty list, so a store that does not override it leaves remote delegations in force.
+        /// </remarks>
+        /// <param name="fileKey">The file key, as <see cref="NfsStateFileKeys"/> builds it.</param>
+        /// <param name="instanceId">The instance making the change; its own delegations are not included.</param>
+        /// <param name="kind">Whether the change reads or writes the file.</param>
+        /// <param name="now">The current time, used to ignore expired clients.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The conflicting delegations of other instances, each now with a recall request.</returns>
+        Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(Array.Empty<NfsStateDelegation>());
+        }
+
+        /// <summary>
+        /// Records, or refreshes, an NFSv3 client that must be told when its instance loses its lock state. A server calls this
+        /// before it grants a client's first NLM lock, and again from time to time while the client goes on locking.
+        /// </summary>
+        /// <remarks>
+        /// The default implementation records nothing, so no client is notified after a failure and NFSv3 clients neither
+        /// reclaim their locks nor learn that they lost them. A store that overrides one of the monitored-client methods must
+        /// override all of them. When this method throws, the lock is refused with <c>NLM4_DENIED_NOLOCKS</c>, as a Linux
+        /// server refuses a lock of a client it cannot monitor.
+        /// </remarks>
+        /// <param name="client">The client.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when the record is durable.</returns>
+        Task UpsertMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Returns the monitored clients with an NLM caller name, across all instances.
+        /// </summary>
+        /// <remarks>The default implementation returns an empty list.</remarks>
+        /// <param name="clientName">The caller name, or null for every monitored client.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The matching records.</returns>
+        Task<IReadOnlyList<NfsStateMonitoredClient>> GetMonitoredClientsAsync(string? clientName, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateMonitoredClient>>(Array.Empty<NfsStateMonitoredClient>());
+        }
+
+        /// <summary>
+        /// Forgets a monitored client, because it restarted or released everything. Unknown clients are ignored.
+        /// </summary>
+        /// <remarks>The default implementation does nothing.</remarks>
+        /// <param name="client">The client (<see cref="NfsStateMonitoredClient.IsSameClient"/>).</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when the record is removed.</returns>
+        Task RemoveMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Atomically turns the monitored clients of the named instances into pending notifications, all with one new NSM state
+        /// number: odd, and different from every number the store handed out before
+        /// (<see cref="NfsStateClientNotification.NextState"/>). The monitored records are removed, so a client that locks
+        /// again through a new process under the same instance id gets a record of its own that sending does not remove. A
+        /// notification already pending for the same client is replaced.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="NfsClusterGraceCoordinator"/> calls this after it began a grace period. The default implementation
+        /// returns an empty list.
+        /// </remarks>
+        /// <param name="instanceIds">The instances that lost their state.</param>
+        /// <param name="now">The current time.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The notifications this call made.</returns>
+        Task<IReadOnlyList<NfsStateClientNotification>> CaptureMonitoredClientsAsync(IReadOnlyList<string> instanceIds, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateClientNotification>>(Array.Empty<NfsStateClientNotification>());
+        }
+
+        /// <summary>
+        /// Returns every pending notification, including those another process captured and did not finish sending.
+        /// </summary>
+        /// <remarks>The default implementation returns an empty list.</remarks>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The pending notifications.</returns>
+        Task<IReadOnlyList<NfsStateClientNotification>> GetClientNotificationsAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<NfsStateClientNotification>>(Array.Empty<NfsStateClientNotification>());
+        }
+
+        /// <summary>
+        /// Removes a pending notification that was delivered or given up. A notification for the same client with another state
+        /// number is newer and stays.
+        /// </summary>
+        /// <remarks>The default implementation does nothing.</remarks>
+        /// <param name="notification">The notification.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when the notification is removed.</returns>
+        Task CompleteClientNotificationAsync(NfsStateClientNotification notification, CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
     }
 }

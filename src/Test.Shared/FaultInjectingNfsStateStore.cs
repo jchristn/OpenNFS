@@ -26,6 +26,35 @@ namespace Test.Shared
         /// </summary>
         internal bool ForgeReclaimRecords { get; set; }
 
+        /// <summary>
+        /// Runs once after the next open check, before its answer reaches the server: what another instance does in between.
+        /// </summary>
+        internal Func<Task>? AfterNextOpenCheck { get; set; }
+
+        /// <summary>
+        /// Runs once after the next lock is granted, before the server learns of it.
+        /// </summary>
+        internal Func<Task>? AfterNextLockGrant { get; set; }
+
+        /// <summary>
+        /// Runs once before the next lock is released.
+        /// </summary>
+        internal Func<Task>? BeforeNextLockRelease { get; set; }
+
+        /// <summary>
+        /// Gets the last open recorded, as a host's own store sees it.
+        /// </summary>
+        internal NfsStateOpen? LastOpen { get; private set; }
+
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, NfsStateOpen> _LastOpens = new System.Collections.Concurrent.ConcurrentDictionary<string, NfsStateOpen>(StringComparer.Ordinal);
+
+        internal NfsStateOpen? LastOpenOf(string fileKey) => _LastOpens.GetValueOrDefault(fileKey);
+
+        /// <summary>
+        /// Gets the last lock granted, as a host's own store sees it.
+        /// </summary>
+        internal NfsStateLock? LastLock { get; private set; }
+
         internal int InjectedOpenConflicts { get; private set; }
 
         internal void InjectOpenConflicts(int count)
@@ -61,20 +90,55 @@ namespace Test.Shared
                 remaining = Volatile.Read(ref _OpenConflictsToInject);
             }
 
+            LastOpen = open;
+            _LastOpens[open.FileKey] = open;
             return _Inner.TryAddOpenAsync(open, scope, now, cancellationToken);
         }
 
-        public Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.CheckOpenAsync(open, scope, now, cancellationToken);
+        public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateOpenResult result = await _Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            if (AfterNextOpenCheck is Func<Task> after)
+            {
+                AfterNextOpenCheck = null;
+                await after().ConfigureAwait(false);
+            }
+
+            return result;
+        }
 
         public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken) => _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, cancellationToken);
 
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken) => _Inner.RemoveOpenAsync(openKey, cancellationToken);
 
-        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.TryAcquireLockAsync(lockRequest, scope, now, cancellationToken);
+        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateLockResult result = await _Inner.TryAcquireLockAsync(lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
+            if (result.Granted)
+            {
+                LastLock = lockRequest;
+                if (AfterNextLockGrant is Func<Task> after)
+                {
+                    AfterNextLockGrant = null;
+                    await after().ConfigureAwait(false);
+                }
+            }
+
+            return result;
+        }
 
         public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.TestLockAsync(lockRequest, scope, now, cancellationToken);
 
-        public Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken) => _Inner.ReleaseLockAsync(lockRequest, cancellationToken);
+        public async Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        {
+            if (BeforeNextLockRelease is Func<Task> before)
+            {
+                BeforeNextLockRelease = null;
+                await before().ConfigureAwait(false);
+            }
+
+            await _Inner.ReleaseLockAsync(lockRequest, cancellationToken).ConfigureAwait(false);
+        }
 
         public Task UpsertLockOwnerAsync(NfsStateLockOwner lockOwner, CancellationToken cancellationToken) => _Inner.UpsertLockOwnerAsync(lockOwner, cancellationToken);
 
@@ -101,5 +165,22 @@ namespace Test.Shared
         public Task<bool> HasReclaimableLockAsync(string identity, string ownerKey, string fileKey, CancellationToken cancellationToken) => _Inner.HasReclaimableLockAsync(identity, ownerKey, fileKey, cancellationToken);
 
         public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken) => _Inner.CompleteReclaimAsync(identity, cancellationToken);
+
+        /// <summary>
+        /// Gets or sets a value indicating whether recording a monitored client fails.
+        /// </summary>
+        public bool FailMonitoredClients { get; set; }
+
+        public Task UpsertMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken) => FailMonitoredClients ? throw new System.IO.IOException("The injected store failure.") : _Inner.UpsertMonitoredClientAsync(client, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateMonitoredClient>> GetMonitoredClientsAsync(string? clientName, CancellationToken cancellationToken) => _Inner.GetMonitoredClientsAsync(clientName, cancellationToken);
+
+        public Task RemoveMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken) => _Inner.RemoveMonitoredClientAsync(client, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateClientNotification>> CaptureMonitoredClientsAsync(IReadOnlyList<string> instanceIds, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.CaptureMonitoredClientsAsync(instanceIds, now, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateClientNotification>> GetClientNotificationsAsync(CancellationToken cancellationToken) => _Inner.GetClientNotificationsAsync(cancellationToken);
+
+        public Task CompleteClientNotificationAsync(NfsStateClientNotification notification, CancellationToken cancellationToken) => _Inner.CompleteClientNotificationAsync(notification, cancellationToken);
     }
 }

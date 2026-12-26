@@ -466,6 +466,9 @@ namespace OpenNFS.Telemetry
         /// <summary>NSM listener value.</summary>
         public const string ListenerNsm = "nsm";
 
+        /// <summary>The <see cref="AttributeListener"/> value of the rpcbind listener.</summary>
+        public const string ListenerRpcBind = "rpcbind";
+
         /// <summary>NFSv4.0 listener value.</summary>
         public const string ListenerNfs40 = "nfs4.0";
 
@@ -513,6 +516,15 @@ namespace OpenNFS.Telemetry
 
         /// <summary>Capability: attribute mutation (<c>INfsAttributeMutation</c>).</summary>
         public const string CapabilityAttributeMutation = "attribute_mutation";
+
+        /// <summary>Capability: access checks (<c>INfsAccessControl</c>).</summary>
+        public const string CapabilityAccessControl = "access_control";
+
+        /// <summary>Capability: size and free space (<c>INfsSpaceInformation</c>).</summary>
+        public const string CapabilitySpace = "space";
+
+        /// <summary>Capability: special files (<c>INfsSpecialFiles</c>).</summary>
+        public const string CapabilitySpecialFiles = "special_files";
 
         /// <summary>Capability: mount authorization (<c>INfsMountAuthorization</c>).</summary>
         public const string CapabilityMountAuthorization = "mount_authorization";
@@ -564,6 +576,9 @@ namespace OpenNFS.Telemetry
 
         /// <summary>Connection close reason: the host is shutting down.</summary>
         public const string ReasonShutdown = "shutdown";
+
+        /// <summary>Connection close reason: a trusted proxy sent no valid PROXY header in time.</summary>
+        public const string ReasonProxyHeader = "proxy_header";
 
         /// <summary>Connection close reason: the RPC-with-TLS handshake after the STARTTLS reply failed.</summary>
         public const string ReasonTlsHandshakeFailed = "tls_handshake_failed";

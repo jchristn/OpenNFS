@@ -73,16 +73,16 @@ namespace OpenNFS.Protocol.V40.State
 
     internal sealed class Nfs40DelegationRecallInfo
     {
-        internal Nfs40DelegationRecallInfo(
-            string fileKey,
-            ulong clientId,
-            NfsDelegationKind delegationKind,
-            stateid4 stateId)
+        internal Nfs40DelegationRecallInfo(DelegationStateRecord delegation)
         {
-            FileKey = fileKey;
-            ClientId = clientId;
-            DelegationKind = delegationKind;
-            StateId = stateId;
+            FileKey = delegation.FileKey;
+            ClientId = delegation.Client.ClientId;
+            DelegationKind = delegation.Kind;
+            StateId = delegation.CreateStateId();
+            TokenKey = delegation.TokenKey;
+            FileHandle = Nfs40StateManager.CloneBytes(delegation.FileHandle);
+            ExportPath = delegation.ExportPath;
+            SourcePath = delegation.SourcePath;
         }
 
         internal ulong ClientId { get; }
@@ -92,6 +92,14 @@ namespace OpenNFS.Protocol.V40.State
         internal string FileKey { get; }
 
         internal stateid4 StateId { get; }
+
+        internal string TokenKey { get; }
+
+        internal byte[] FileHandle { get; }
+
+        internal string ExportPath { get; }
+
+        internal string SourcePath { get; }
     }
 
     internal sealed class Nfs40DelegationState
@@ -249,6 +257,21 @@ namespace OpenNFS.Protocol.V40.State
 
         internal uint CallbackIdent { get; set; }
 
+        /// <summary>Gets or sets the callback path state the delegation service last observed.</summary>
+        internal Nfs40CallbackState CallbackState { get; set; }
+
+        /// <summary>Gets or sets a counter that changes whenever the callback program or address changes.</summary>
+        internal long CallbackEpoch { get; set; }
+
+        /// <summary>Gets or sets the AUTH_SYS credential of the SETCLIENTID that set the callback, or null for AUTH_NONE.</summary>
+        internal NfsAuthSysCredential? CallbackCredential { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether SETCLIENTID used RPCSEC_GSS, which callbacks cannot use here.</summary>
+        internal bool CallbackRequiresGss { get; set; }
+
+        /// <summary>Gets or sets when RENEW last answered NFS4ERR_CB_PATH_DOWN (RFC 7530 Section 10.4.6).</summary>
+        internal DateTimeOffset? RenewedWithPathDownUtc { get; set; }
+
         internal string CallbackAddress { get; set; } = string.Empty;
 
         internal string CallbackNetId { get; set; } = string.Empty;
@@ -349,6 +372,11 @@ namespace OpenNFS.Protocol.V40.State
         internal DateTimeOffset LastUsedUtc { get; set; }
     }
 
+    /// <summary>
+    /// What an open was before an upgrade, to go back to when the state store refuses it.
+    /// </summary>
+    internal sealed record OpenUpgrade(uint ShareAccess, uint ShareDeny, uint OpenModes);
+
     internal sealed class OpenStateRecord
     {
         internal OpenStateRecord(
@@ -407,25 +435,67 @@ namespace OpenNFS.Protocol.V40.State
         internal DelegationStateRecord(
             byte[] token,
             string fileKey,
-            OpenStateRecord openState,
-            NfsDelegationKind kind)
+            ClientRecord client,
+            NfsDelegationKind kind,
+            byte[] fileHandle,
+            string exportPath,
+            string sourcePath,
+            ulong grantChange,
+            DateTimeOffset grantedUtc)
         {
             Token = Nfs40StateManager.CloneBytes(token);
             TokenKey = Convert.ToHexString(token);
             FileKey = fileKey;
-            OpenState = openState;
+            Client = client;
             Kind = kind;
+            FileHandle = Nfs40StateManager.CloneBytes(fileHandle);
+            ExportPath = exportPath;
+            SourcePath = sourcePath;
+            GrantChange = grantChange;
+            ReportedChange = grantChange;
+            GrantedUtc = grantedUtc;
         }
+
+        /// <summary>
+        /// Gets the client the delegation belongs to: RFC 7530 Section 10.2, a delegation is made to the client as a whole,
+        /// so it outlives the OPEN that obtained it and is ended only by DELEGRETURN, revocation, or the client's lease.
+        /// </summary>
+        internal ClientRecord Client { get; }
 
         internal string FileKey { get; set; }
 
+        internal string ExportPath { get; set; }
+
+        internal string SourcePath { get; set; }
+
+        /// <summary>Gets the filehandle CB_RECALL and CB_GETATTR name (RFC 7530 Sections 18.1 and 18.2).</summary>
+        internal byte[] FileHandle { get; }
+
         internal NfsDelegationKind Kind { get; }
 
-        internal OpenStateRecord OpenState { get; }
+        internal DateTimeOffset GrantedUtc { get; }
 
-        internal OpenOwnerRecord Owner => OpenState.Owner;
+        /// <summary>Gets or sets the change attribute recorded at grant, sc in RFC 7530 Section 10.4.3.</summary>
+        internal ulong GrantChange { get; set; }
+
+        /// <summary>Gets or sets the last change value returned for the file while it is modified at the client (nsc).</summary>
+        internal ulong ReportedChange { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether CB_GETATTR showed the client holds modified data.</summary>
+        internal bool Modified { get; set; }
 
         internal bool RecallRequested { get; set; }
+
+        internal DateTimeOffset? RecallRequestedUtc { get; set; }
+
+        internal DateTimeOffset? LastRecallAttemptUtc { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether the client answered CB_RECALL with NFS4_OK.</summary>
+        internal bool RecallAcknowledged { get; set; }
+
+        internal bool RecallInFlight { get; set; }
+
+        internal int RecallAttempts { get; set; }
 
         internal uint StateSequenceId { get; set; } = 1U;
 

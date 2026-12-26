@@ -54,6 +54,11 @@ namespace Test.Shared
                     TelemetrySuites.Create(),
                     NfsSeamSuites.Create(),
                     ClusterStateSuites.Create(),
+                    StatusMonitorSuites.Create(),
+                    HostHooksSuites.Create(),
+                    StateRevocationSuites.Create(),
+                    ProxyProtocolSuites.Create(),
+                    DelegationSuites.Create(),
                     NfsV40SeqidSuites.Create(),
                     ServerIdentitySuites.Create(),
                     SinglePortSuites.Create(),
@@ -68,6 +73,7 @@ namespace Test.Shared
                     HardeningConfineSuites.Create(),
                     HardeningV42Suites.Create(),
                     HardeningGssSuites.Create(),
+                    KerberosAcceptorSuites.Create(),
                     HardeningLimitSuites.Create(),
                     HardeningIoLimitSuites.Create()
                 };

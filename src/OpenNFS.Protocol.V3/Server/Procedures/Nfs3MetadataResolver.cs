@@ -190,11 +190,11 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 nlink = CreateUInt32(pathInfo.LinkCount ?? (pathInfo.Kind == NfsPathKind.Directory ? DirectoryLinkCount : DefaultLinkCount)),
                 uid = new uid3
                 {
-                    Value = CreateUInt32(0),
+                    Value = CreateUInt32(pathInfo.Uid ?? 0U),
                 },
                 gid = new gid3
                 {
-                    Value = CreateUInt32(0),
+                    Value = CreateUInt32(pathInfo.Gid ?? 0U),
                 },
                 size = CreateSize(GetSizeValue(pathInfo)),
                 used = CreateSize(GetSizeValue(pathInfo)),
