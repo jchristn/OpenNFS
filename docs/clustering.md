@@ -146,7 +146,7 @@ IReadOnlyList<NfsStatusNotificationResult> results = await notifier.SendPendingA
 
 What a Linux client needs, checked against nfs-utils 2.6.2 and the kernel client:
 
-- **The name.** The client looks for the server in the call's `mon_name`, which must be the address it mounted, or in the source address of the call. The recorded server address is sent first. Behind a load balancer or a NAT the server does not see the address the client used; list it, and any host name clients mount by, in `ServerNames`. `SourceAddress` binds the sender to a floating address.
+- **The name.** The client looks for the server in the call's `mon_name`, which must be the address it mounted, or in the source address of the call. The recorded server address is sent first. Behind a NAT, or a load balancer without the PROXY protocol ([transport-limits.md](transport-limits.md)), the server does not see the address the client used; list it, and any host name clients mount by, in `ServerNames`. `SourceAddress` binds the sender to a floating address.
 - **The state number.** A client ignores a number it has already seen from this server. The store hands out a new odd number for each capture.
 - **Order.** Send only after the grace period began. The client reclaims at once, and a reclaim that is refused is dropped for good (`lockd: failed to reclaim lock` in its log), not repeated. It does not matter if the server's address still leads nowhere: the client keeps trying to reach it. But the address must lead to a surviving instance before the grace period ends.
 - **rpcbind.** The client asks the server's rpcbind for the NLM port again before it reclaims. Set `OpenNfsServerApplicationOptions.EnableRpcBind` when the machine runs none.
