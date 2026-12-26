@@ -624,7 +624,9 @@ namespace Test.Shared
         {
             await using HostHooksFixture fixture = await HostHooksFixture.CreateAsync(cancellationToken).ConfigureAwait(false);
             V40.nfsstat4 status = LastStatus(await fixture.CallV40Async(cancellationToken, PutV40(fixture.Directory), V40Create(V40.nfs_ftype4.NF4FIFO)).ConfigureAwait(false));
-            Expect(status == V40.nfsstat4.NFS4_OK, "CREATE of a named pipe: " + status + ".");
+            // The host is asked on every platform; the local file system behind it has no named pipes on Windows.
+            V40.nfsstat4 expected = OperatingSystem.IsWindows() ? V40.nfsstat4.NFS4ERR_BADTYPE : V40.nfsstat4.NFS4_OK;
+            Expect(status == expected, "CREATE of a named pipe: " + status + ".");
             Expect(fixture.FileSystem.SpecialFileRequest?.Caller?.ProtocolVersion == 4, "The request must name the caller.");
         }
 

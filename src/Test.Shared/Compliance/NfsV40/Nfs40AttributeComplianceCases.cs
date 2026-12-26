@@ -80,6 +80,8 @@ namespace Test.Shared.Compliance
             Nfs40Check.That(values.Opaque(19).AsSpan().SequenceEqual(handle), "filehandle equals GETFH.");
             Nfs40Check.That(values.Has(20) && values.Has(33) && values.Has(35) && values.Has(53), "The RECOMMENDED attributes fileid, mode, numlinks and time_modify are returned.");
 
+            // The local file system's change is the file's time, and the Windows clock moves in steps of up to 16 ms.
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             File.AppendAllText(server.HostPath("file.txt"), "!");
             Nfs40AttributeValues after = await GetAttributesAsync(client, "file.txt", cancellationToken, 3, 4).ConfigureAwait(false);
             Nfs40Check.That(after.Number(3) != values.Number(3), "change differs after the file is modified (RFC 7530 5.8.1.4).");
