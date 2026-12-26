@@ -332,8 +332,14 @@ namespace Test.Shared
                 }
 
                 Expect(
-                    callers.All(static caller => caller.LocalEndPoint?.Port == 2049 && caller.LocalEndPoint.Address.Equals(IPAddress.Loopback) && caller.RemoteEndPoint!.Address.Equals(IPAddress.Loopback)),
+                    fixture.FileSystem.AccessChecks.All(static check =>
+                        check.Caller!.LocalEndPoint?.Port == (check.Reason == NfsAccessCheckReason.Mount ? 20048 : 2049)
+                        && check.Caller.LocalEndPoint.Address.Equals(IPAddress.Loopback)
+                        && check.Caller.RemoteEndPoint!.Address.Equals(IPAddress.Loopback)),
                     "Every caller must carry the addresses of the client's connection to the proxy." + details);
+                Expect(
+                    fixture.FileSystem.AccessChecks.Any(static check => check.Reason == NfsAccessCheckReason.Mount),
+                    "The host must be asked about the mount through the proxy." + details);
             }
             finally
             {
