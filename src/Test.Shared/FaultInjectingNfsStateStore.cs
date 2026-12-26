@@ -37,6 +37,11 @@ namespace Test.Shared
         internal Func<Task>? AfterNextLockGrant { get; set; }
 
         /// <summary>
+        /// Runs once before the next lock is released.
+        /// </summary>
+        internal Func<Task>? BeforeNextLockRelease { get; set; }
+
+        /// <summary>
         /// Gets the last open recorded, as a host's own store sees it.
         /// </summary>
         internal NfsStateOpen? LastOpen { get; private set; }
@@ -124,7 +129,16 @@ namespace Test.Shared
 
         public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.TestLockAsync(lockRequest, scope, now, cancellationToken);
 
-        public Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken) => _Inner.ReleaseLockAsync(lockRequest, cancellationToken);
+        public async Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        {
+            if (BeforeNextLockRelease is Func<Task> before)
+            {
+                BeforeNextLockRelease = null;
+                await before().ConfigureAwait(false);
+            }
+
+            await _Inner.ReleaseLockAsync(lockRequest, cancellationToken).ConfigureAwait(false);
+        }
 
         public Task UpsertLockOwnerAsync(NfsStateLockOwner lockOwner, CancellationToken cancellationToken) => _Inner.UpsertLockOwnerAsync(lockOwner, cancellationToken);
 

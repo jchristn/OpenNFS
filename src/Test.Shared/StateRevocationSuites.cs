@@ -40,6 +40,8 @@ namespace Test.Shared
                 Case("V40RevokeOpen", "NFSv4.0: a revoked open answers ADMIN_REVOKED with its locks, frees its share reservation, and the owner may open again", V40RevokeOpenAsync),
                 Case("V40RevokeClient", "NFSv4.0: a client whose state was revoked keeps its client ID and may open again", V40RevokeClientAsync),
                 Case("V40RevokeDuringLock", "NFSv4.0: a LOCK the host grants while its open is revoked leaves no lock behind", V40RevokeDuringLockAsync),
+                Case("V40LockAgainDuringRevoke", "NFSv4.0: the lock an owner takes while its revoked one is still being released stays", V40LockAgainDuringRevokeAsync),
+                Case("V41LockAgainDuringRevoke", "NFSv4.1: the lock an owner takes while its revoked one is still being released stays", V41LockAgainDuringRevokeAsync),
                 Case("V41RevokeWithoutFlag", "NFSv4.1: with ReportRevokedState false the stateids answer ADMIN_REVOKED and SEQUENCE raises no flag", V41RevokeWithoutFlagAsync),
                 Case("RevokeUnknown", "Revoking what the server does not hold does nothing", RevokeUnknownAsync),
             };
@@ -152,6 +154,44 @@ namespace Test.Shared
             store.AfterNextLockGrant = () => client.Node.Server.RevokeOpenAsync(openKey, cancellationToken);
             await V40LockAsync(client, open, "l", 0UL, V40.nfsstat4.NFS4ERR_ADMIN_REVOKED, cancellationToken).ConfigureAwait(false);
             await V40LockAsync(other, otherOpen, "xl", 0UL, V40.nfsstat4.NFS4_OK, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task V40LockAgainDuringRevokeAsync(CancellationToken cancellationToken)
+        {
+            FaultInjectingNfsStateStore store = new FaultInjectingNfsStateStore(new InMemoryNfsStateStore());
+            (ClusterStateV40Client client, ClusterStateV40Client other) = await CreateV40ClientsAsync(store, cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome otherOpen = await other.OpenAsync("x", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome open = await client.OpenAsync("o", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            await V40LockAsync(client, open, "l", 0UL, V40.nfsstat4.NFS4_OK, cancellationToken).ConfigureAwait(false);
+            NfsStateLock held = store.LastLock!;
+            client.ForgetLock("l");
+            Task<V40.stateid4>? again = null;
+            store.BeforeNextLockRelease = async () =>
+            {
+                again = V40LockAsync(client, open, "l", 0UL, V40.nfsstat4.NFS4_OK, cancellationToken);
+                await Task.WhenAny(again, Task.Delay(300, cancellationToken)).ConfigureAwait(false);
+            };
+            ExpectRevoked(await client.Node.Server.RevokeLocksAsync(held.ClientKey, held.Owner, held.FileKey, cancellationToken).ConfigureAwait(false), 0, 1);
+            await again!.ConfigureAwait(false);
+            await V40LockAsync(other, otherOpen, "xl", 0UL, V40.nfsstat4.NFS4ERR_DENIED, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task V41LockAgainDuringRevokeAsync(CancellationToken cancellationToken)
+        {
+            await using RevocationServer server = await RevocationServer.StartAsync(cancellationToken).ConfigureAwait(false);
+            await using Nfs41WireTestClient client = await server.ConnectAsync("revoked", 1U, cancellationToken).ConfigureAwait(false);
+            (V41.stateid4 open, byte[] file) = await OpenAsync(client, DenyNone, cancellationToken).ConfigureAwait(false);
+            await LockAsync(client, file, open, 0UL, cancellationToken).ConfigureAwait(false);
+            NfsStateLock held = server.Store.LastLock!;
+            Task<V41.stateid4>? again = null;
+            server.Store.BeforeNextLockRelease = async () =>
+            {
+                again = LockAsync(client, file, open, 0UL, cancellationToken);
+                await Task.WhenAny(again, Task.Delay(300, cancellationToken)).ConfigureAwait(false);
+            };
+            ExpectRevoked(await server.Server.RevokeLocksAsync(held.ClientKey, held.Owner, held.FileKey, cancellationToken).ConfigureAwait(false), 0, 1);
+            await again!.ConfigureAwait(false);
+            await ExpectLockRecordAsync(server.Store, held, true, cancellationToken).ConfigureAwait(false);
         }
 
         private static async Task RevokeUnknownAsync(CancellationToken cancellationToken)

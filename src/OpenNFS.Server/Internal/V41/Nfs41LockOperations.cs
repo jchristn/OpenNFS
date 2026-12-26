@@ -157,6 +157,7 @@ namespace OpenNFS.Server.Internal.V41
                 NfsLockResponse hostResponse;
                 try
                 {
+                    await _Services.State.WaitForRevocationAsync(cancellationToken).ConfigureAwait(false);
                     hostResponse = await _Services.Host.ProcessLockAsync(
                         NfsLockOperation.Lock,
                         current.Target,

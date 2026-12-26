@@ -2,6 +2,8 @@ namespace OpenNFS.Server.Internal.V41
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
@@ -16,9 +18,24 @@ namespace OpenNFS.Server.Internal.V41
         private readonly uint _AdministrativeRevocationFlag;
 
         /// <summary>
-        /// Revokes state. Store writes and host lock releases are queued for the caller to run.
+        /// Held while a revocation runs, until the host and the state store have let go of the locks too.
         /// </summary>
-        internal NfsStateRevocationResult Revoke(NfsStateRevocation revocation)
+        internal SemaphoreSlim RevocationGate { get; } = new SemaphoreSlim(1, 1);
+
+        /// <summary>
+        /// Waits for a revocation that is under way. A LOCK does before it asks the host: an owner may lock again as soon as its
+        /// lock is revoked, and the release of the old lock must not take the new one along.
+        /// </summary>
+        internal async Task WaitForRevocationAsync(CancellationToken cancellationToken)
+        {
+            await RevocationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            RevocationGate.Release();
+        }
+
+        /// <summary>
+        /// Revokes state. Store writes are queued; the caller runs the host lock releases, holding <see cref="RevocationGate"/>.
+        /// </summary>
+        internal NfsStateRevocationResult Revoke(NfsStateRevocation revocation, out IReadOnlyList<Nfs41HostLockRelease> releases)
         {
             ArgumentNullException.ThrowIfNull(revocation);
             int opens = 0;
@@ -26,6 +43,7 @@ namespace OpenNFS.Server.Internal.V41
             int delegations = 0;
             lock (_Gate)
             {
+                int queuedBefore = _PendingHostReleases.Count;
                 foreach (Nfs41ClientRecord client in _ClientsById.Values)
                 {
                     if (revocation.ClientKey is not null && !string.Equals(client.StoreKey, revocation.ClientKey, StringComparison.Ordinal))
@@ -67,6 +85,10 @@ namespace OpenNFS.Server.Internal.V41
                         client.RevocationFlags |= _AdministrativeRevocationFlag;
                     }
                 }
+
+                // Taken off the queue, which any COMPOUND empties without the gate.
+                releases = _PendingHostReleases.GetRange(queuedBefore, _PendingHostReleases.Count - queuedBefore);
+                _PendingHostReleases.RemoveRange(queuedBefore, releases.Count);
             }
 
             return new NfsStateRevocationResult(opens, locks, delegations);

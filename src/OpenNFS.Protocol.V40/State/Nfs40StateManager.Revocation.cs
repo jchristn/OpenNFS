@@ -2,6 +2,8 @@ namespace OpenNFS.Protocol.V40.State
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
     using OpenNFS.Server;
     using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
@@ -17,11 +19,27 @@ namespace OpenNFS.Protocol.V40.State
         private readonly Queue<string> _revokedStateOrder = new Queue<string>();
 
         /// <summary>
-        /// Revokes state. Store writes and host lock releases are queued for the caller to run.
+        /// Held while a revocation runs, until the host and the state store have let go of the locks too.
+        /// </summary>
+        internal SemaphoreSlim RevocationGate { get; } = new SemaphoreSlim(1, 1);
+
+        /// <summary>
+        /// Waits for a revocation that is under way. A LOCK does before it asks the host: an owner may lock again as soon as its
+        /// lock is revoked, and the release of the old lock must not take the new one along.
+        /// </summary>
+        internal async Task WaitForRevocationAsync(CancellationToken cancellationToken)
+        {
+            await RevocationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            RevocationGate.Release();
+        }
+
+        /// <summary>
+        /// Revokes state. Store writes are queued; the caller runs the host lock releases, holding <see cref="RevocationGate"/>.
         /// </summary>
         /// <param name="revocation">What to revoke.</param>
+        /// <param name="releases">The locks to release with the host.</param>
         /// <returns>What was revoked.</returns>
-        internal NfsStateRevocationResult Revoke(NfsStateRevocation revocation)
+        internal NfsStateRevocationResult Revoke(NfsStateRevocation revocation, out IReadOnlyList<Nfs40ExpiredLockCleanup> releases)
         {
             ArgumentNullException.ThrowIfNull(revocation);
             int opens = 0;
@@ -29,6 +47,7 @@ namespace OpenNFS.Protocol.V40.State
             int delegations = 0;
             lock (_syncRoot)
             {
+                int queuedBefore = _pendingExpiredLockCleanups.Count;
                 foreach (OpenStateRecord open in new List<OpenStateRecord>(_statesByToken.Values))
                 {
                     bool matches = revocation.OpenKey is not null
@@ -75,6 +94,10 @@ namespace OpenNFS.Protocol.V40.State
                         }
                     }
                 }
+
+                // Taken off the queue, which any COMPOUND empties without the gate.
+                releases = _pendingExpiredLockCleanups.GetRange(queuedBefore, _pendingExpiredLockCleanups.Count - queuedBefore);
+                _pendingExpiredLockCleanups.RemoveRange(queuedBefore, releases.Count);
             }
 
             return new NfsStateRevocationResult(opens, locks, delegations);

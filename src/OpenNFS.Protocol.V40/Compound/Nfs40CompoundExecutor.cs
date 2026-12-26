@@ -112,13 +112,29 @@ namespace OpenNFS.Protocol.V40.Compound
         /// <inheritdoc />
         async Task<NfsStateRevocationResult> INfsRevocableState.RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
         {
-            NfsStateRevocationResult result = _stateManager.Revoke(revocation);
-            if (result.Any)
+            await _stateManager.RevocationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                await ReleaseHeldElsewhereAsync(cancellationToken).ConfigureAwait(false);
-            }
+                NfsStateRevocationResult result = _stateManager.Revoke(revocation, out IReadOnlyList<Nfs40ExpiredLockCleanup> releases);
+                if (result.Any)
+                {
+                    try
+                    {
+                        await ReleaseHeldElsewhereAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // The client has lost the locks by now, so nothing may keep them from being released.
+                        await ReleaseHostLocksAsync(releases, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
 
-            return result;
+                return result;
+            }
+            finally
+            {
+                _stateManager.RevocationGate.Release();
+            }
         }
 
         internal void SimulateRecovery()
@@ -132,8 +148,11 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _stateManager.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
             await _delegations.StartRecallsAsync(remoteRecalls, NfsDelegationRecallReason.RemoteConflict, cancellationToken).ConfigureAwait(false);
 
-            IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups =
-                _stateManager.DrainExpiredLockCleanups();
+            await ReleaseHostLocksAsync(_stateManager.DrainExpiredLockCleanups(), cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task ReleaseHostLocksAsync(IReadOnlyList<Nfs40ExpiredLockCleanup> expiredLockCleanups, CancellationToken cancellationToken)
+        {
             if (expiredLockCleanups.Count == 0 || _server.Capabilities.ProtocolLocking is null)
             {
                 return;
@@ -2086,6 +2105,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 block,
                 arguments.reclaim,
                 cancellationToken);
+            await _stateManager.WaitForRevocationAsync(cancellationToken).ConfigureAwait(false);
             NfsLockResponse response =
                 await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             if (response.Disposition == NfsLockDisposition.Granted)

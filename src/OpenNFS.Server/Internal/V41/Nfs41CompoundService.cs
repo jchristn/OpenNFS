@@ -156,15 +156,33 @@ namespace OpenNFS.Server.Internal.V41
         /// <inheritdoc />
         async Task<NfsStateRevocationResult> INfsRevocableState.RevokeAsync(NfsStateRevocation revocation, CancellationToken cancellationToken)
         {
-            NfsStateRevocationResult result = _Executor.Services.State.Revoke(revocation);
-            if (result.Any)
+            Nfs41StateManager state = _Executor.Services.State;
+            await state.RevocationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                // Here a failed write to the store must reach the caller, who asked for the state to be gone everywhere.
-                await _Executor.Services.State.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
-                await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
-            }
+                NfsStateRevocationResult result = state.Revoke(revocation, out IReadOnlyList<Nfs41HostLockRelease> releases);
+                if (result.Any)
+                {
+                    try
+                    {
+                        // Here a failed write to the store must reach the caller, who asked for the state to be gone everywhere.
+                        await state.FlushStoreAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // The client has lost the locks by now, so nothing may keep them from being released.
+                        await _Executor.Locks.ReleaseHostLocksAsync(releases, CancellationToken.None).ConfigureAwait(false);
+                    }
 
-            return result;
+                    await ReleaseHostLocksAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                return result;
+            }
+            finally
+            {
+                state.RevocationGate.Release();
+            }
         }
 
         private async Task FlushStoreAsync(CancellationToken cancellationToken)
