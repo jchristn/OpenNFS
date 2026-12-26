@@ -2,11 +2,12 @@ namespace OpenNFS.Server.Requests
 {
     using System;
     using System.Threading;
+    using OpenNFS.Server.Internal;
 
     /// <summary>
     /// Request context for creating a special file (a named pipe, a socket or a device) beneath a host-local directory path.
     /// </summary>
-    public sealed class NfsCreateSpecialFileRequest
+    public sealed class NfsCreateSpecialFileRequest : INfsCallerBearingRequest
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="NfsCreateSpecialFileRequest"/> class.
@@ -81,5 +82,16 @@ namespace OpenNFS.Server.Requests
         /// Gets the cancellation token for the create operation.
         /// </summary>
         public CancellationToken CancellationToken { get; }
+
+        /// <summary>
+        /// Gets the identity and transport context of the protocol caller that caused this request, or null when the request
+        /// does not originate from a protocol call.
+        /// </summary>
+        public NfsCallerContext? Caller { get; private set; }
+
+        void INfsCallerBearingRequest.AttachCaller(NfsCallerContext caller)
+        {
+            Caller ??= caller;
+        }
     }
 }

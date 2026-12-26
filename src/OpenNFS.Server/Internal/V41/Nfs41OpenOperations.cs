@@ -276,6 +276,14 @@ namespace OpenNFS.Server.Internal.V41
                 return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, typeStatus);
             }
 
+            // A file this OPEN created, now or in the exclusive create it repeats, belongs to the caller whatever its mode says.
+            bool createdByCaller = create && (creation.Created || how!.mode is createmode4.EXCLUSIVE4 or createmode4.EXCLUSIVE4_1);
+            if (!createdByCaller
+                && !await NfsHostExtensionCalls.MayOpenAsync(_Services.Host.Settings, file.Target.SourcePath, file.PathInfo.Kind, access, reclaim, cancellationToken).ConfigureAwait(false))
+            {
+                return Nfs41ResultFactory.CreateStatus(nfs_opnum4.OP_OPEN, nfsstat4.NFS4ERR_ACCESS);
+            }
+
             if (!reclaim && !delegateCurrent)
             {
                 // RFC 8881 10.4 and 18.16.4: an OPEN that conflicts with another client's delegation waits for its recall.

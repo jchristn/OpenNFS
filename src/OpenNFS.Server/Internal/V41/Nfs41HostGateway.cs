@@ -73,7 +73,7 @@ namespace OpenNFS.Server.Internal.V41
                 response = await _Server.Settings.InstrumentedFileSystem.LookupPathAsync(
                     new NfsLookupPathRequest(directorySourcePath, entryName, cancellationToken, Caller)).ConfigureAwait(false);
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException exception) when (exception is not NfsNotPermittedException)
             {
                 // A directory the host may not search (mode 000) is reported as a missing entry, as before the host
                 // distinguished the two.
@@ -141,6 +141,11 @@ namespace OpenNFS.Server.Internal.V41
         }
 
         /// <summary>
+        /// Gets the server settings.
+        /// </summary>
+        internal OpenNfsServerSettings Settings => _Server.Settings;
+
+        /// <summary>
         /// Gets a value indicating whether the host creates named pipes, sockets and devices (INfsSpecialFiles).
         /// </summary>
         internal bool HasSpecialFiles => _Server.Settings.SpecialFiles is not null;
@@ -159,7 +164,8 @@ namespace OpenNFS.Server.Internal.V41
                 throw new NotSupportedException("The host does not create special files.");
             }
 
-            return specialFiles.CreateSpecialFileAsync(
+            return NfsHostExtensionCalls.CreateSpecialFileAsync(
+                specialFiles,
                 new NfsCreateSpecialFileRequest(parentDirectorySourcePath, entryName, specialFileKind, deviceMajor, deviceMinor, cancellationToken));
         }
 

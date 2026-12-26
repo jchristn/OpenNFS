@@ -47,7 +47,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                             entryName,
                             cancellationToken)).ConfigureAwait(false);
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException exception) when (exception is not NfsNotPermittedException)
             {
                 // The directory may not be searched; the procedure that asked fails on the host call it makes next.
                 return new NfsPathInfo(Path.Combine(directoryTarget.SourcePath, entryName), NfsPathKind.Missing);

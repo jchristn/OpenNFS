@@ -83,6 +83,17 @@ namespace OpenNFS.Rpc.HostStatus
         }
 
         /// <summary>
+        /// Waits for a host callback and notes the status it chose.
+        /// </summary>
+        /// <typeparam name="T">The result type.</typeparam>
+        /// <param name="call">The callback's task.</param>
+        /// <returns>The same outcome.</returns>
+        internal static ValueTask<T> WatchAsync<T>(ValueTask<T> call)
+        {
+            return call.IsCompletedSuccessfully ? call : new ValueTask<T>(WatchSlowAsync(call.AsTask()));
+        }
+
+        /// <summary>
         /// Chooses the status to answer a failed operation with.
         /// </summary>
         /// <typeparam name="TStatus">The protocol's status type.</typeparam>

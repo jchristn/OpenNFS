@@ -8,6 +8,7 @@ namespace OpenNFS.Rpc.Telemetry
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Generated;
+    using OpenNFS.Rpc.HostStatus;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Telemetry;
 
@@ -453,12 +454,17 @@ namespace OpenNFS.Rpc.Telemetry
             TRequest request,
             Func<THost, TRequest, Task<TResponse>> call)
         {
-            if (!_BackendDuration.Enabled && !ActivitySource.HasListeners())
+            try
             {
-                return call(host, request);
+                return HostStatusScope.WatchAsync(
+                    !_BackendDuration.Enabled && !ActivitySource.HasListeners()
+                        ? call(host, request)
+                        : TrackBackendObservedAsync(capability, operation, host, request, call));
             }
-
-            return TrackBackendObservedAsync(capability, operation, host, request, call);
+            catch (Exception exception) when (HostStatusScope.Note(exception))
+            {
+                throw;
+            }
         }
 
         /// <summary>
@@ -471,12 +477,17 @@ namespace OpenNFS.Rpc.Telemetry
             TRequest request,
             Func<THost, TRequest, Task> call)
         {
-            if (!_BackendDuration.Enabled && !ActivitySource.HasListeners())
+            try
             {
-                return call(host, request);
+                return HostStatusScope.WatchAsync(
+                    !_BackendDuration.Enabled && !ActivitySource.HasListeners()
+                        ? call(host, request)
+                        : TrackBackendObservedAsync(capability, operation, host, request, call));
             }
-
-            return TrackBackendObservedAsync(capability, operation, host, request, call);
+            catch (Exception exception) when (HostStatusScope.Note(exception))
+            {
+                throw;
+            }
         }
 
         /// <summary>
@@ -489,12 +500,17 @@ namespace OpenNFS.Rpc.Telemetry
             TRequest request,
             Func<THost, TRequest, ValueTask<TResponse>> call)
         {
-            if (!_BackendDuration.Enabled && !ActivitySource.HasListeners())
+            try
             {
-                return call(host, request);
+                return HostStatusScope.WatchAsync(
+                    !_BackendDuration.Enabled && !ActivitySource.HasListeners()
+                        ? call(host, request)
+                        : TrackBackendValueObservedAsync(capability, operation, host, request, call));
             }
-
-            return TrackBackendValueObservedAsync(capability, operation, host, request, call);
+            catch (Exception exception) when (HostStatusScope.Note(exception))
+            {
+                throw;
+            }
         }
 
         private static void AddListener(string listener, long delta)

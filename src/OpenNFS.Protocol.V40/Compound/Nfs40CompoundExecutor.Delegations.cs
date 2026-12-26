@@ -257,6 +257,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 info.Identity)
             {
                 LinkCount = info.LinkCount,
+                Uid = info.Uid,
+                Gid = info.Gid,
                 FileId = info.FileId,
                 SpecialFileKind = info.SpecialFileKind,
             };

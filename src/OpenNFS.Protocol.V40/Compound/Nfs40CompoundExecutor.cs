@@ -9,6 +9,7 @@ namespace OpenNFS.Protocol.V40.Compound
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V40.Generated;
+    using OpenNFS.Rpc.HostStatus;
     using OpenNFS.Rpc.Generated;
     using OpenNFS.Protocol.V40.State;
     using OpenNFS.Rpc.Telemetry;
@@ -52,7 +53,7 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             ArgumentNullException.ThrowIfNull(server);
             _server = server;
-            _stateManager = new Nfs40StateManager(leaseWindow, gracePeriodDuration, utcNow, server.Settings.State);
+            _stateManager = new Nfs40StateManager(leaseWindow ?? server.Settings.Nfs40LeaseTime, gracePeriodDuration, utcNow, server.Settings.State);
             server.Settings.RemovedFiles?.Register(_stateManager);
             _delegations = new OpenNFS.Protocol.V40.Callbacks.Nfs40DelegationService(server, _stateManager);
             _seqidReplay = new Nfs40CompoundSeqidReplay(_stateManager);
@@ -184,7 +185,7 @@ namespace OpenNFS.Protocol.V40.Compound
                     operationResult = await _seqidReplay.ExecuteAsync(
                         operation,
                         state,
-                        () => ExecuteOperationAsync(operation, state, cancellationToken),
+                        () => ExecuteOperationForHostAsync(operation, state, cancellationToken),
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception)
@@ -499,6 +500,8 @@ namespace OpenNFS.Protocol.V40.Compound
         {
             return exception switch
             {
+                NfsTryAgainLaterException => nfsstat4.NFS4ERR_DELAY,
+                NfsNotPermittedException => nfsstat4.NFS4ERR_PERM,
                 UnauthorizedAccessException => nfsstat4.NFS4ERR_ACCESS,
                 System.IO.FileNotFoundException => nfsstat4.NFS4ERR_STALE,
                 System.IO.DirectoryNotFoundException => nfsstat4.NFS4ERR_STALE,
@@ -958,6 +961,41 @@ namespace OpenNFS.Protocol.V40.Compound
                 });
         }
 
+        /// <summary>
+        /// Executes one operation and answers with a status when a host exception escapes it, or with the status the exception
+        /// names (try again later, not permitted) when the operation mapped it to another.
+        /// </summary>
+        private async Task<Nfs40CompoundOperationResult> ExecuteOperationForHostAsync(
+            nfs_argop4 operation,
+            Nfs40CompoundState state,
+            CancellationToken cancellationToken)
+        {
+            using HostStatusScope hostStatus = HostStatusScope.Enter();
+            nfsstat4 mapped;
+            Nfs40CompoundOperationResult? result = null;
+            try
+            {
+                result = await ExecuteOperationAsync(operation, state, cancellationToken).ConfigureAwait(false);
+                mapped = result.Status;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // A host failure that escaped the operation's own mapping still answers the operation (RFC 7530 Section 13.1),
+                // as in NFSv4.1; without this the client got the RPC error SYSTEM_ERR for the whole COMPOUND.
+                mapped = MapAttributeMutationException(exception);
+            }
+
+            nfsstat4 resolved = hostStatus.Resolve(
+                mapped,
+                nfsstat4.NFS4_OK,
+                nfsstat4.NFS4ERR_DELAY,
+                nfsstat4.NFS4ERR_PERM,
+                new[] { nfsstat4.NFS4ERR_ACCESS });
+            return result is not null && resolved == mapped
+                ? result
+                : new Nfs40CompoundOperationResult(resolved, Nfs40ResultFactory.CreateStatus(operation.argop ?? nfs_opnum4.OP_ILLEGAL, resolved));
+        }
+
         private async Task<Nfs40CompoundOperationResult> ExecuteOperationAsync(
             nfs_argop4 operation,
             Nfs40CompoundState state,
@@ -1153,12 +1191,19 @@ namespace OpenNFS.Protocol.V40.Compound
 
             // RFC 7530 16.1.4: supported holds only rights the client asked for.
             uint supported = CreateAccessMask(refreshedHandle.PathInfo.Kind) & arguments.access;
+            NfsAccessRights granted = await OpenNFS.Server.Internal.NfsHostExtensionCalls.GetGrantedRightsAsync(
+                _server.Settings,
+                refreshedHandle.Target.SourcePath,
+                refreshedHandle.PathInfo.Kind,
+                (NfsAccessRights)supported,
+                NfsAccessCheckReason.Access,
+                cancellationToken).ConfigureAwait(false);
             return CreateAccessResult(
                 nfsstat4.NFS4_OK,
                 new ACCESS4resok
                 {
                     supported = supported,
-                    access = supported & arguments.access,
+                    access = (uint)granted,
                 });
         }
 
@@ -1349,7 +1394,8 @@ namespace OpenNFS.Protocol.V40.Compound
                     try
                     {
                         NfsCreatePathResponse createSpecialResponse =
-                            await specialFiles.CreateSpecialFileAsync(
+                            await OpenNFS.Server.Internal.NfsHostExtensionCalls.CreateSpecialFileAsync(
+                                specialFiles,
                                 new NfsCreateSpecialFileRequest(
                                     refreshedDirectory.Target.SourcePath,
                                     entryName,
@@ -2678,6 +2724,11 @@ namespace OpenNFS.Protocol.V40.Compound
                                 return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
                             }
 
+                            if (!await OpenNFS.Server.Internal.NfsHostExtensionCalls.MayOpenAsync(_server.Settings, childPathInfo.Path, childPathInfo.Kind, arguments.share_access, false, cancellationToken).ConfigureAwait(false))
+                            {
+                                return CreateOpenResult(nfsstat4.NFS4ERR_ACCESS);
+                            }
+
                             openedHandle = await CreateResolvedHandleAsync(
                                 new NfsFileHandleTarget(refreshedHandle.Target.ExportPath, childPathInfo.Path, childPathInfo.Identity),
                                 cancellationToken).ConfigureAwait(false);
@@ -2769,6 +2820,11 @@ namespace OpenNFS.Protocol.V40.Compound
                                 if (childPathInfo.Kind == NfsPathKind.SymbolicLink || childPathInfo.Kind == NfsPathKind.Other)
                                 {
                                     return CreateOpenResult(nfsstat4.NFS4ERR_SYMLINK);
+                                }
+
+                                if (!await OpenNFS.Server.Internal.NfsHostExtensionCalls.MayOpenAsync(_server.Settings, childPathInfo.Path, childPathInfo.Kind, arguments.share_access, false, cancellationToken).ConfigureAwait(false))
+                                {
+                                    return CreateOpenResult(nfsstat4.NFS4ERR_ACCESS);
                                 }
 
                                 openedHandle = await CreateResolvedHandleAsync(
@@ -2932,6 +2988,11 @@ namespace OpenNFS.Protocol.V40.Compound
                     if (refreshedHandle.PathInfo.Kind != NfsPathKind.File)
                     {
                         return CreateOpenResult(nfsstat4.NFS4ERR_NOTSUPP);
+                    }
+
+                    if (!await OpenNFS.Server.Internal.NfsHostExtensionCalls.MayOpenAsync(_server.Settings, refreshedHandle.Target.SourcePath, refreshedHandle.PathInfo.Kind, arguments.share_access, true, cancellationToken).ConfigureAwait(false))
+                    {
+                        return CreateOpenResult(nfsstat4.NFS4ERR_ACCESS);
                     }
 
                     fileKey = BuildOpenFileKey(refreshedHandle);
@@ -4845,7 +4906,7 @@ namespace OpenNFS.Protocol.V40.Compound
                             entryName,
                             cancellationToken)).ConfigureAwait(false);
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException exception) when (exception is not NfsNotPermittedException)
             {
                 // The directory may not be searched; the operation that asked fails on the host call it makes next.
                 return new NfsPathInfo(OpenNFS.Server.Internal.NfsSourcePath.Combine(directoryTarget.SourcePath, entryName), NfsPathKind.Missing);

@@ -55,6 +55,7 @@ namespace Test.Shared
                     NfsSeamSuites.Create(),
                     ClusterStateSuites.Create(),
                     StatusMonitorSuites.Create(),
+                    HostHooksSuites.Create(),
                     DelegationSuites.Create(),
                     NfsV40SeqidSuites.Create(),
                     ServerIdentitySuites.Create(),

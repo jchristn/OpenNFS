@@ -517,6 +517,12 @@ namespace OpenNFS.Telemetry
         /// <summary>Capability: attribute mutation (<c>INfsAttributeMutation</c>).</summary>
         public const string CapabilityAttributeMutation = "attribute_mutation";
 
+        /// <summary>Capability: access checks (<c>INfsAccessControl</c>).</summary>
+        public const string CapabilityAccessControl = "access_control";
+
+        /// <summary>Capability: special files (<c>INfsSpecialFiles</c>).</summary>
+        public const string CapabilitySpecialFiles = "special_files";
+
         /// <summary>Capability: mount authorization (<c>INfsMountAuthorization</c>).</summary>
         public const string CapabilityMountAuthorization = "mount_authorization";
 

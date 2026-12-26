@@ -167,6 +167,18 @@ namespace OpenNFS.Server
         public ulong? FileId { get; init; }
 
         /// <summary>
+        /// Gets the numeric user id of the owner, or null when the host does not report one. NFSv3 attributes carry it; null is
+        /// sent as 0. NFSv4 takes the owner from <see cref="Abstractions.Capabilities.INfsIdMapper"/> instead.
+        /// </summary>
+        public uint? Uid { get; init; }
+
+        /// <summary>
+        /// Gets the numeric group id of the object, or null when the host does not report one. NFSv3 attributes carry it; null
+        /// is sent as 0. NFSv4 takes the group from <see cref="Abstractions.Capabilities.INfsIdMapper"/> instead.
+        /// </summary>
+        public uint? Gid { get; init; }
+
+        /// <summary>
         /// Gets the kind of special file the path is (a named pipe, a socket or a device), or <c>null</c> when it is not one.
         /// A host that sets it also reports <see cref="Kind"/> as <see cref="NfsPathKind.Other"/>; the server then serves the
         /// object as that NFS file type instead of refusing it as an unsupported object.

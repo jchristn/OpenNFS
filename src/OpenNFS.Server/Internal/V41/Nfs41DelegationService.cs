@@ -303,6 +303,8 @@ namespace OpenNFS.Server.Internal.V41
             return handle.WithPathInfo(new NfsPathInfo(info.Path, info.Kind, size, info.AccessTimeUtc, now, changeTime, info.Mode, info.Identity)
             {
                 LinkCount = info.LinkCount,
+                Uid = info.Uid,
+                Gid = info.Gid,
                 FileId = info.FileId,
                 SpecialFileKind = info.SpecialFileKind,
             });

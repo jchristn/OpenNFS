@@ -13,10 +13,16 @@ namespace OpenNFS.Server
         public const int DefaultNfs41LeaseTimeSeconds = 90;
 
         /// <summary>
+        /// The default <see cref="Nfs40LeaseTimeSeconds"/>.
+        /// </summary>
+        public const int DefaultNfs40LeaseTimeSeconds = 300;
+
+        /// <summary>
         /// The default for <see cref="Nfs41GracePeriodSeconds"/>: no grace period.
         /// </summary>
         public const int DefaultNfs41GracePeriodSeconds = 0;
 
+        private int _Nfs40LeaseTimeSeconds = DefaultNfs40LeaseTimeSeconds;
         private int _Nfs41LeaseTimeSeconds = DefaultNfs41LeaseTimeSeconds;
         private int _Nfs41GracePeriodSeconds = DefaultNfs41GracePeriodSeconds;
         private int _Nfs41MaximumIoSize = 1024 * 1024;
@@ -151,6 +157,27 @@ namespace OpenNFS.Server
         public int SingleNfsPort { get; set; } = 2049;
 
         /// <summary>
+        /// Gets or sets the NFSv4.0 lease time in seconds (RFC 7530 Section 9.5), reported in the lease_time attribute.
+        /// A client that renews nothing for longer than this loses its client ID and all its state. In a cluster whose
+        /// instances share a state store, give every instance the same value.
+        /// Range: 10 to 3600. Default value: <c>300</c>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when set outside the range.</exception>
+        public int Nfs40LeaseTimeSeconds
+        {
+            get => _Nfs40LeaseTimeSeconds;
+            set
+            {
+                if (value < 10 || value > 3600)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "The NFSv4.0 lease time must be between 10 and 3600 seconds.");
+                }
+
+                _Nfs40LeaseTimeSeconds = value;
+            }
+        }
+
+        /// <summary>
         /// Gets or sets the NFSv4.1 lease time in seconds (RFC 8881 Section 8.3), reported in the lease_time attribute.
         /// A client that sends no SEQUENCE for longer than this loses its client ID and all its state.
         /// Range: 10 to 3600. Default value: <c>90</c>.
@@ -257,6 +284,7 @@ namespace OpenNFS.Server
                 Nfs42Port = Nfs42Port,
                 UseSingleNfsPort = UseSingleNfsPort,
                 SingleNfsPort = SingleNfsPort,
+                Nfs40LeaseTimeSeconds = Nfs40LeaseTimeSeconds,
                 Nfs41LeaseTimeSeconds = Nfs41LeaseTimeSeconds,
                 Nfs41GracePeriodSeconds = Nfs41GracePeriodSeconds,
                 Nfs41MaximumIoSize = Nfs41MaximumIoSize,

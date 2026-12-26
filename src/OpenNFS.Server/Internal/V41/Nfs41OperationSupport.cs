@@ -119,6 +119,8 @@ namespace OpenNFS.Server.Internal.V41
             ArgumentNullException.ThrowIfNull(exception);
             return exception switch
             {
+                NfsTryAgainLaterException => nfsstat4.NFS4ERR_DELAY,
+                NfsNotPermittedException => nfsstat4.NFS4ERR_PERM,
                 UnauthorizedAccessException => nfsstat4.NFS4ERR_ACCESS,
                 PathTooLongException => nfsstat4.NFS4ERR_NAMETOOLONG,
                 DirectoryNotFoundException => missingStatus,

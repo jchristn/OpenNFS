@@ -170,6 +170,7 @@ namespace OpenNFS.Server
             DirectoryPaging = fileSystem as INfsDirectoryPaging;
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             SpecialFiles = fileSystem as INfsSpecialFiles;
+            AccessControl = fileSystem as INfsAccessControl;
             ServerName = serverName;
             ListenerAddress = listenerAddress;
             ListenerPort = listenerPort;
@@ -355,6 +356,12 @@ namespace OpenNFS.Server
         /// </summary>
         public INfsSpecialFiles? SpecialFiles { get; }
 
+        /// <summary>
+        /// Gets the access-check contract of the configured file system, or <c>null</c> when the file system does not implement
+        /// <see cref="INfsAccessControl"/>, ACCESS grants every right that fits the object, and OPEN is not checked.
+        /// </summary>
+        public INfsAccessControl? AccessControl { get; }
+
         internal INfsObjectIdentity? InstrumentedObjectIdentity => TrackedObjectIdentity;
 
         internal TelemetryNfsObjectIdentity? TrackedObjectIdentity { get; }
@@ -434,6 +441,17 @@ namespace OpenNFS.Server
 
         internal int SessionListenerMinimumRecordLength { get; private set; } = RpcServerLimits.DefaultMaximumRecordLength;
 
+        /// <summary>
+        /// Gets or sets the NFSv4.0 lease time. The application sets it from its options before it starts the NFSv4.0 host, which
+        /// reads it here because the host is started through a contract that carries only the address and the port.
+        /// </summary>
+        internal TimeSpan Nfs40LeaseTime { get; set; } = TimeSpan.FromSeconds(OpenNfsServerApplicationOptions.DefaultNfs40LeaseTimeSeconds);
+
+        /// <summary>
+        /// Raises the session listener minimums to what the lease time and the maximum I/O size need.
+        /// </summary>
+        /// <param name="leaseTime">The NFSv4.1 lease time.</param>
+        /// <param name="maximumIoSize">The largest READ or WRITE.</param>
         internal void SetSessionListenerMinimums(TimeSpan leaseTime, int maximumIoSize)
         {
             // NFSv4.1 and NFSv4.2 clients keep idle connections between lease renewals (RFC 8881 2.10.11), and a session's

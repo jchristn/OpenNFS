@@ -175,6 +175,7 @@ namespace OpenNFS.Server
 
                 try
                 {
+                    _server.Settings.Nfs40LeaseTime = TimeSpan.FromSeconds(_options.Nfs40LeaseTimeSeconds);
                     Nfs41SessionOperationProcessor? sessionProcessor = null;
                     if (_options.EnableNfs41 || _options.EnableNfs42)
                     {

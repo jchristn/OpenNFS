@@ -7,6 +7,7 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 ### Changed
 
 - NLM calls a host fails with an exception get an NLM status (X/Open XNFS Chapter 10) instead of the RPC error `SYSTEM_ERR`, which made a Linux client repeat an `UNLOCK` without end: `NLM4_STALE_FH` for `FileNotFoundException`, `NLM4_FAILED` for other failures of `LOCK`, `TEST` and `SHARE` and for a refused permission. `UNLOCK` and `CANCEL` get `NLM4_DENIED_GRACE_PERIOD` for a failure that may pass, so the client asks again and the lock is not left behind.
+- NFSv4.0 answers the operation with a status when a host callback throws `UnauthorizedAccessException`, `IOException` or `NotSupportedException` and the operation has no mapping of its own (`READ` for one), as NFSv4.1 did. Before, the client got the RPC error `SYSTEM_ERR` for the whole COMPOUND.
 - NSM `SM_MON`, `SM_UNMON`, `SM_UNMON_ALL` and `SM_SIMU_CRASH` are refused for callers on other hosts, as Linux `rpc.statd` does. `SM_SIMU_CRASH` let any host begin a 90 minute grace period.
 - An NFSv4.1 `RECLAIM_COMPLETE` no longer ends a cluster grace period while an NFSv3 client still has lock reclaim records in an `InMemoryNfsStateStore`.
 
@@ -16,9 +17,15 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
   - `INfsStateStore.UpsertMonitoredClientAsync`, `GetMonitoredClientsAsync`, `RemoveMonitoredClientAsync`, `CaptureMonitoredClientsAsync`, `GetClientNotificationsAsync` and `CompleteClientNotificationAsync`, default interface methods that record nothing; `InMemoryNfsStateStore` implements them. `NfsStateMonitoredClient`, `NfsStateClientNotification`, `NfsStatusNotifier`, `NfsStatusNotifierSettings`, `NfsStatusNotificationResult`.
   - `SM_NOTIFY` from a client that restarted releases the locks the client held. `OpenNfsServerApplicationOptions.EnableNsmUdp` (default false) serves NSM over UDP, which Linux `sm-notify` needs.
   - `NfsStateSettings.NlmReclaimPolicy` (`NfsNlmReclaimPolicy.Accept` by default, `RequireGracePeriod`, `RequireNoOtherHolder`) decides which NLM reclaims are granted.
+- `NfsTryAgainLaterException`: thrown from any host callback it makes the operation fail with `NFS3ERR_JUKEBOX` (RFC 1813 Section 2.6), `NFS4ERR_DELAY` (RFC 7530 Section 13.1.1.3) or `NLM4_DENIED_GRACE_PERIOD`, and the client repeats it later. An NFSv3 reply with `NFS3ERR_JUKEBOX` is not kept in the duplicate request cache.
+- `NfsNotPermittedException`: like `UnauthorizedAccessException`, but answered with `NFS3ERR_PERM` or `NFS4ERR_PERM` instead of `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`.
+- `INfsAccessControl.CheckAccessAsync`: a file system that implements it decides what `ACCESS` reports in every version, and whether an NFSv4 `OPEN` of an existing file succeeds. `NfsAccessRights`, `NfsAccessCheckReason`, `NfsCheckAccessRequest`, `NfsCheckAccessResponse`, `OpenNfsServerSettings.AccessControl`.
+- `NfsPathInfo.Uid` and `Gid`: the owner and group in NFSv3 attributes, which were always 0. They stay 0 for a host that sets neither.
+- `NfsCreateSpecialFileRequest.Caller`, which every other request already had.
+- `OpenNfsServerApplicationOptions.Nfs40LeaseTimeSeconds` (10 to 3600, default 300): the NFSv4.0 lease, which was fixed at 300 seconds.
 - `OpenNfsServerApplicationOptions.EnableRpcBind` (default false) and `RpcBindPort` (default 111): the application answers rpcbind versions 2, 3 and 4 over TCP and UDP for the programs it serves. `OpenNfsServerApplication.RpcBindPort` is the bound port. Linux NFSv3 clients need it for locks.
-- `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`.
-- Tests: `StatusMonitorSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
+- `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`; the `opennfs.capability` values `access_control` and `special_files`.
+- Tests: `StatusMonitorSuites`, `HostHooksSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
 
 ## [0.4.0] - 2026-12-25
 

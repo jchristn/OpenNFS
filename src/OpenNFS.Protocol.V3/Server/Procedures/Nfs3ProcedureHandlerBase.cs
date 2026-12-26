@@ -1,10 +1,12 @@
 namespace OpenNFS.Protocol.V3.Server.Procedures
 {
     using System;
+    using System.Buffers.Binary;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Generated;
+    using OpenNFS.Rpc.HostStatus;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
 
@@ -39,6 +41,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                     status: accept_stat.GARBAGE_ARGS);
             }
 
+            using HostStatusScope hostStatus = HostStatusScope.Enter();
             TResult result;
             try
             {
@@ -48,13 +51,30 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             {
                 // A host file-system error the handler did not map itself (no permission, an I/O failure, a path that
                 // vanished) is an NFSv3 status, not SYSTEM_ERR (RFC 1813 Section 2.6).
-                return CreateHostFailureReply(request.Header.xid, exception);
+                return CreateHostFailureReply(request.Header.xid, hostStatus, exception);
             }
 
-            return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, result, WriteResult);
+            RpcMessageEnvelope reply = Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(request.Header.xid, result, WriteResult);
+            if (hostStatus.Kind == HostStatusKind.None)
+            {
+                return reply;
+            }
+
+            // Every NFSv3 result begins with its status, and every status but NFS3_OK has the same body, so the status the
+            // host chose can take the place of the one the handler mapped.
+            byte[] payload = reply.ProcedurePayload.ToArray();
+            nfsstat3 mapped = (nfsstat3)BinaryPrimitives.ReadInt32BigEndian(payload);
+            BinaryPrimitives.WriteInt32BigEndian(payload, (int)Resolve(hostStatus, mapped));
+            return RpcMessageFactory.CreateAcceptedReply(xid: request.Header.xid, status: accept_stat.SUCCESS, procedurePayload: payload);
         }
 
-        private RpcMessageEnvelope CreateHostFailureReply(uint xid, Exception exception)
+        private static nfsstat3 Resolve(HostStatusScope hostStatus, nfsstat3 mapped)
+        {
+            ReadOnlySpan<nfsstat3> refusals = stackalloc nfsstat3[] { nfsstat3.NFS3ERR_ACCES };
+            return hostStatus.Resolve(mapped, nfsstat3.NFS3_OK, nfsstat3.NFS3ERR_JUKEBOX, nfsstat3.NFS3ERR_PERM, refusals);
+        }
+
+        private RpcMessageEnvelope CreateHostFailureReply(uint xid, HostStatusScope hostStatus, Exception exception)
         {
             nfsstat3 status = exception switch
             {
@@ -67,7 +87,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
             // Every NFSv3 result's failure arm is attributes the server may omit: post_op_attr (one FALSE word) or
             // wcc_data (two), so the status and that many FALSE words are a valid encoding (RFC 1813 Section 3.3).
             XdrWriter writer = new XdrWriter();
-            writer.WriteInt32((int)status);
+            writer.WriteInt32((int)Resolve(hostStatus, status));
             for (int index = 0; index < GetFailureBodyWordCount(ProcedureNumber); index++)
             {
                 writer.WriteUInt32(0U);

@@ -4,7 +4,7 @@ The repository [README](../README.md) is the place to start: what OpenNFS is, ho
 
 ## Building on the server
 
-- [hosting-a-custom-filesystem.md](hosting-a-custom-filesystem.md): the `INfsFileSystem` contract, the caller context every host request carries, opaque object identity (`INfsObjectIdentity`), directory paging (`INfsDirectoryPaging`), and a worked example of a database-style host. Read it before you write a file system of your own.
+- [hosting-a-custom-filesystem.md](hosting-a-custom-filesystem.md): the `INfsFileSystem` contract, the caller context every host request carries, the statuses a host can choose (try again later, not permitted), access checks (`INfsAccessControl`), opaque object identity (`INfsObjectIdentity`), directory paging (`INfsDirectoryPaging`), and a worked example of a database-style host. Read it before you write a file system of your own.
 - [filehandles.md](filehandles.md): the three shipped filehandle providers and how to choose one, the server secret that authenticates handles, how every handle is confined to the exports, persistent and volatile handles, and how files removed while open stay usable until the last CLOSE.
 - [clustering.md](clustering.md): several instances behind a load balancer sharing open, lock and grace state through `INfsStateStore`, the `NfsClusterGraceCoordinator` recovery sequence, and grace-period I/O. Read it if more than one process serves the same storage.
 - [server-identity.md](server-identity.md): the NFSv4.1 server owner and scope, and the write verifier, for single servers and for clusters.

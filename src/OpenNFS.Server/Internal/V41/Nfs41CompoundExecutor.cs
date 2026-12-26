@@ -6,6 +6,7 @@ namespace OpenNFS.Server.Internal.V41
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V41.Generated;
+    using OpenNFS.Rpc.HostStatus;
     using OpenNFS.Rpc.Telemetry;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Telemetry;
@@ -338,6 +339,7 @@ namespace OpenNFS.Server.Internal.V41
             string minorVersionName = environment.MinorVersionName;
             long startTimestamp = Stopwatch.GetTimestamp();
             Activity? activity = OpenNfsServerInstrumentation.StartCompoundOperation(minorVersionName, operationNumber);
+            using HostStatusScope hostStatus = HostStatusScope.Enter();
             try
             {
                 Nfs41OperationOutcome result;
@@ -348,6 +350,18 @@ namespace OpenNFS.Server.Internal.V41
                 else
                 {
                     result = Nfs41OperationOutcome.From(await DispatchAsync(operation, environment).ConfigureAwait(false));
+                }
+
+                nfsstat4 resolved = hostStatus.Resolve(
+                    result.Status,
+                    nfsstat4.NFS4_OK,
+                    nfsstat4.NFS4ERR_DELAY,
+                    nfsstat4.NFS4ERR_PERM,
+                    new[] { nfsstat4.NFS4ERR_ACCESS });
+                if (resolved != result.Status)
+                {
+                    // The host said why the operation failed, and the handler mapped the exception to something else.
+                    result = Nfs41OperationOutcome.ForStatus((uint)operation.Operation, resolved);
                 }
 
                 OpenNfsServerInstrumentation.EndCompoundOperation(activity, startTimestamp, minorVersionName, operationNumber, (int)result.Status);

@@ -6,6 +6,7 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
 
     internal sealed class Nfs3AccessProcedureHandler : Nfs3ProcedureHandlerBase<ACCESS3args, ACCESS3res>
     {
@@ -44,6 +45,14 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 // every modifying operation with NFS3ERR_ROFS.
                 grantedAccess &= ~(uint)(Nfs3Constants.ACCESS3_MODIFY | Nfs3Constants.ACCESS3_EXTEND | Nfs3Constants.ACCESS3_DELETE);
             }
+
+            grantedAccess = (uint)await NfsHostExtensionCalls.GetGrantedRightsAsync(
+                _server.Settings,
+                resolution.Target!.SourcePath,
+                resolution.PathInfo.Kind,
+                (NfsAccessRights)grantedAccess,
+                NfsAccessCheckReason.Access,
+                cancellationToken).ConfigureAwait(false);
 
             return new ACCESS3res
             {

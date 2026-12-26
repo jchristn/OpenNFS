@@ -66,6 +66,14 @@ namespace OpenNFS.Server.Internal.V41
                 granted &= ~AccessExecute;
             }
 
+            granted = (uint)await NfsHostExtensionCalls.GetGrantedRightsAsync(
+                _Services.Host.Settings,
+                handle.Target.SourcePath,
+                handle.PathInfo.Kind,
+                (NfsAccessRights)granted,
+                NfsAccessCheckReason.Access,
+                environment.CancellationToken).ConfigureAwait(false);
+
             return new nfs_resop4
             {
                 resop = nfs_opnum4.OP_ACCESS,

@@ -119,6 +119,8 @@ Outside a grace period a reclaim gets `NFS4ERR_NO_GRACE`.
 
 A client whose instance died reconnects through the load balancer to a surviving instance, sends `SETCLIENTID` with the same client id string, and reclaims there. The grace period ends at `EndsUtc`, or earlier when the host calls `EndGraceAsync`, or `CompleteClientReclaimAsync(identity, endGraceWhenAllComplete: true)` once every client with reclaim records is done (for NFSv4.0, the client's `RECLAIM_COMPLETE` equivalent is the host's decision; NFSv4.0 has no such operation).
 
+Give every instance the same leases (`Nfs40LeaseTimeSeconds`, `Nfs41LeaseTimeSeconds`), and a grace period at least as long as the longest.
+
 ## NFSv3 locks
 
 An NFSv4 client learns from the errors it gets that the server lost its state. An NFSv3 client does not: it goes on believing it holds its locks until the server's status monitor sends it `SM_NOTIFY` (NSM, X/Open XNFS Chapter 11). Without that call, a second client gets the same lock after the grace period, and both believe they hold it.

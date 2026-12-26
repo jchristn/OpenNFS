@@ -103,7 +103,7 @@ out a recall; over an hour). nfstest_lock and nfstest_delegation do not run for 
 | `nfs4.1/testserver.py --minorversion=1 all` | `Compliance-NFSv4-1.PynfsNfs41AllAgainstOpenNfs` | Same run and list as the NFSv4.1 section above (`nfs41-expected-failures.txt`). |
 | `nfs4.1/testserver.py --minorversion=2 all` | `Compliance-NFSv4-2.PynfsMinorVersion2AgainstOpenNfs` and `HardeningV42Suites.PynfsMinorVersion2` | 266 tests: 162 passed, 36 failed (all listed in `nfs42-expected-failures.txt` with their RFC citation: no delegations, block and character devices, `CSESS29`, the RFC 8276 `XATT` tests, and `ALLOC1` to `ALLOC3` because ALLOCATE is OPTIONAL and the host has no sparse-file capability), 68 not run. Minor version 2 runs on the NFSv4.1 engine. |
 
-The NFSv4.0 listener advertises a fixed 300 second lease, and the lease tests sleep up to twice that, so the nfs4.0 run
+The NFSv4.0 listener advertises a 300 second lease by default (`Nfs40LeaseTimeSeconds`), and the lease tests sleep up to twice that, so the nfs4.0 run
 takes about an hour (case timeout 120 minutes).
 
 ### pynfs with delegations enabled
