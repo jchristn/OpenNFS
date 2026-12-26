@@ -113,7 +113,7 @@ sealed class AuditingFileSystem : INfsFileSystem
 }
 ```
 
-Every request carries a `Caller` with the transport, the AUTH_SYS or Kerberos identity, the TLS client certificate when there is one, the protocol version and a cancellation token; throw `UnauthorizedAccessException` to refuse a caller. Optional capabilities are separate interfaces that the server discovers on the file system or that you register: here `UseAttributeMutation` lets clients truncate files and change modes and times. `DurableFileHandleProvider` gives handles that survive restarts and renames at any path length, which NFSv3 clients need. [docs/hosting-a-custom-filesystem.md](docs/hosting-a-custom-filesystem.md) has the full contract, including opaque object identity and directory paging.
+Every request carries a `Caller` with the transport, the AUTH_SYS or Kerberos identity, the TLS client certificate when there is one, the protocol version and a cancellation token; throw `UnauthorizedAccessException` to refuse a caller. `NfsNotPermittedException` answers "not permitted" instead of "access denied", and `NfsTryAgainLaterException` makes the client wait and repeat the call. Optional capabilities are separate interfaces that the server discovers on the file system or that you register: here `UseAttributeMutation` lets clients truncate files and change modes and times. `DurableFileHandleProvider` gives handles that survive restarts and renames at any path length, which NFSv3 clients need. [docs/hosting-a-custom-filesystem.md](docs/hosting-a-custom-filesystem.md) has the full contract, including opaque object identity and directory paging.
 
 From a Linux machine. NFSv4 needs nothing but port 2049; NFSv3 names both ports because the server does not register with rpcbind (set `EnableRpcBind` in `OpenNfsServerApplicationOptions` to have it answer rpcbind itself, which NFSv3 locks need):
 
@@ -188,7 +188,7 @@ builder.AddExport(new OpenNfsExportDefinition("/public", "/srv/public", readOnly
 
 Such mounts are recorded under the host name `anonymous`, and `INfsMountAuthorization` still decides whether they are allowed.
 
-Hostile input meets a limit before it meets an allocation. Records, connections, idle and slow peers, NFSv4 clients, owners, opens, locks, sessions and cache sizes all have documented bounds that a host can change ([docs/transport-limits.md](docs/transport-limits.md), [docs/hardening-limits.md](docs/hardening-limits.md)).
+Hostile input meets a limit before it meets an allocation. Records, connections, idle and slow peers, NFSv4 clients, owners, opens, locks, sessions and cache sizes all have documented bounds that a host can change ([docs/transport-limits.md](docs/transport-limits.md), [docs/hardening-limits.md](docs/hardening-limits.md)). Behind a layer 4 load balancer, `UseProxyProtocol` reads the client's address from the PROXY protocol header of the balancers you trust.
 
 ### The client
 
