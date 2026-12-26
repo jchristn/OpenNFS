@@ -21,10 +21,11 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 - `NfsNotPermittedException`: like `UnauthorizedAccessException`, but answered with `NFS3ERR_PERM` or `NFS4ERR_PERM` instead of `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`.
 - `INfsAccessControl.CheckAccessAsync`: a file system that implements it decides what `ACCESS` reports in every version, and whether an NFSv4 `OPEN` of an existing file succeeds. `NfsAccessRights`, `NfsAccessCheckReason`, `NfsCheckAccessRequest`, `NfsCheckAccessResponse`, `OpenNfsServerSettings.AccessControl`.
 - `NfsPathInfo.Uid` and `Gid`: the owner and group in NFSv3 attributes, which were always 0. They stay 0 for a host that sets neither.
+- `INfsSpaceInformation.GetSpaceAsync`: a file system that implements it decides what NFSv3 `FSSTAT` and the NFSv4 `space_*` and `files_*` attributes report. `NfsGetSpaceRequest`, `NfsGetSpaceResponse`, `OpenNfsServerSettings.SpaceInformation`.
 - `NfsCreateSpecialFileRequest.Caller`, which every other request already had.
 - `OpenNfsServerApplicationOptions.Nfs40LeaseTimeSeconds` (10 to 3600, default 300): the NFSv4.0 lease, which was fixed at 300 seconds.
 - `OpenNfsServerApplicationOptions.EnableRpcBind` (default false) and `RpcBindPort` (default 111): the application answers rpcbind versions 2, 3 and 4 over TCP and UDP for the programs it serves. `OpenNfsServerApplication.RpcBindPort` is the bound port. Linux NFSv3 clients need it for locks.
-- `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`; the `opennfs.capability` values `access_control` and `special_files`.
+- `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`; the `opennfs.capability` values `access_control`, `space` and `special_files`.
 - Tests: `StatusMonitorSuites`, `HostHooksSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
 
 ## [0.4.0] - 2026-12-25

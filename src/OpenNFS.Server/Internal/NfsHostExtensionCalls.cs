@@ -79,6 +79,29 @@ namespace OpenNFS.Server.Internal
         }
 
         /// <summary>
+        /// Returns the size and the free space the host reports, or null when it does not implement
+        /// <see cref="INfsSpaceInformation"/>.
+        /// </summary>
+        internal static async Task<NfsGetSpaceResponse?> GetSpaceAsync(OpenNfsServerSettings settings, NfsFileHandleTarget target, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(target);
+            INfsSpaceInformation? information = settings.SpaceInformation;
+            if (information is null)
+            {
+                return null;
+            }
+
+            NfsGetSpaceResponse? response = await OpenNfsServerInstrumentation.TrackBackendAsync(
+                OpenNfsTelemetryNames.CapabilitySpace,
+                "get_space",
+                information,
+                NfsCallerContextScope.Attach(new NfsGetSpaceRequest(target.ExportPath, target.SourcePath, cancellationToken)),
+                static (host, value) => host.GetSpaceAsync(value)).ConfigureAwait(false);
+            return response ?? throw new InvalidOperationException("The host returned null instead of its free space.");
+        }
+
+        /// <summary>
         /// Creates a named pipe, a socket or a device.
         /// </summary>
         internal static Task<NfsCreatePathResponse> CreateSpecialFileAsync(INfsSpecialFiles specialFiles, NfsCreateSpecialFileRequest request)

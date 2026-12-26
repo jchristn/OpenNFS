@@ -42,6 +42,7 @@ namespace Test.Shared
                 Case("V40OpenAsksHost", "NFSv4.0: OPEN of an existing file is refused with ACCESS, and before truncation; a file the OPEN creates is not checked", V40OpenAsksHostAsync),
                 Case("V41OpenAsksHost", "NFSv4.1: OPEN of an existing file is refused with ACCESS, and before truncation; a file the OPEN creates is not checked", V41OpenAsksHostAsync),
                 Case("V3AttributesCarryOwner", "NFSv3 attributes carry the host's uid and gid, and 0 without one", V3AttributesCarryOwnerAsync),
+                Case("SpaceFromHost", "FSSTAT and the NFSv4 space attributes report the host's numbers", SpaceFromHostAsync),
                 Case("SpecialFileNamesCaller", "The request for a special file names the caller", SpecialFileNamesCallerAsync),
                 Case("V40LeaseFromOptions", "Nfs40LeaseTimeSeconds is the lease an NFSv4.0 client reads and is held to", V40LeaseFromOptionsAsync),
             };
@@ -196,7 +197,7 @@ namespace Test.Shared
                         writer.WriteUInt32(8192U);
                     }),
                     static reader => READDIRPLUS3res.ReadFrom(reader)),
-                new HostHooksV3Call("FSSTAT", 18U, "get_path_info", ObjectAnd(directory), static reader => FSSTAT3res.ReadFrom(reader)),
+                new HostHooksV3Call("FSSTAT", 18U, "get_space", ObjectAnd(directory), static reader => FSSTAT3res.ReadFrom(reader)),
                 new HostHooksV3Call("FSINFO", 19U, "get_path_info", ObjectAnd(directory), static reader => FSINFO3res.ReadFrom(reader)),
                 new HostHooksV3Call("PATHCONF", 20U, "get_path_info", ObjectAnd(directory), static reader => PATHCONF3res.ReadFrom(reader)),
                 new HostHooksV3Call(
@@ -547,6 +548,38 @@ namespace Test.Shared
             fixture.FileSystem.Gid = uint.MaxValue - 1U;
             (uid, gid) = await ReadAsync().ConfigureAwait(false);
             Expect(uid == 1234U && gid == uint.MaxValue - 1U, "Expected the host's owner, got " + uid + "/" + gid + ".");
+        }
+
+        private static async Task SpaceFromHostAsync(CancellationToken cancellationToken)
+        {
+            await using HostHooksFixture fixture = await HostHooksFixture.CreateAsync(cancellationToken).ConfigureAwait(false);
+            RpcMessageEnvelope reply = await fixture.CallV3Async(HostHooksFixture.NextXid(), 18U, ObjectAnd(fixture.Directory), cancellationToken).ConfigureAwait(false);
+            FSSTAT3resok v3 = FSSTAT3res.ReadFrom(new XdrReader(reply.ProcedurePayload)).resok!;
+            ulong[] v3Values = new[] { v3.tbytes!.Value!.Value, v3.fbytes!.Value!.Value, v3.abytes!.Value!.Value, v3.tfiles!.Value!.Value, v3.ffiles!.Value!.Value, v3.afiles!.Value!.Value };
+            Expect(v3Values.SequenceEqual(new[] { 100UL << 30, 60UL << 30, 50UL << 30, 1000UL, 600UL, 500UL }) && v3.invarsec!.Value == 7U, "FSSTAT: " + string.Join(" ", v3Values) + ".");
+
+            // files_avail 21, files_free 22, files_total 23, space_avail 42, space_free 43, space_total 44.
+            uint[] words = new[] { (1U << 21) | (1U << 22) | (1U << 23), (1U << 10) | (1U << 11) | (1U << 12) };
+            ulong[] expected = new[] { 500UL, 600UL, 1000UL, 50UL << 30, 60UL << 30, 100UL << 30 };
+            V40.COMPOUND4res v40 = await fixture.CallV40Async(
+                cancellationToken,
+                PutV40(fixture.Directory),
+                new V40.nfs_argop4 { argop = V40.nfs_opnum4.OP_GETATTR, opgetattr = new V40.GETATTR4args { attr_request = new V40.bitmap4 { Value = words } } }).ConfigureAwait(false);
+            ExpectSpace(v40.resarray?[1].opgetattr?.resok4?.obj_attributes?.attr_vals?.Value, expected, "NFSv4.0");
+
+            await using Nfs41WireTestServer server = Nfs41WireTestServer.Start(fixture.Server);
+            await using Nfs41WireTestClient client = await Nfs41WireTestClient.ConnectAsync(server.Port, cancellationToken).ConfigureAwait(false);
+            await client.EstablishAsync("hooks-space", cancellationToken).ConfigureAwait(false);
+            V41.COMPOUND4res v41 = await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutRootFh(), Nfs41WireOps.GetAttr(words)).ConfigureAwait(false);
+            ExpectSpace(v41.resarray?[2].opgetattr?.resok4?.obj_attributes?.attr_vals?.Value, expected, "NFSv4.1");
+        }
+
+        private static void ExpectSpace(byte[]? values, ulong[] expected, string label)
+        {
+            Expect(values?.Length == expected.Length * sizeof(ulong), label + ": expected six values.");
+            XdrReader reader = new XdrReader(values!);
+            ulong[] actual = expected.Select(_ => reader.ReadUInt64()).ToArray();
+            Expect(actual.SequenceEqual(expected), label + ": got " + string.Join(" ", actual) + ".");
         }
 
         private static async Task SpecialFileNamesCallerAsync(CancellationToken cancellationToken)

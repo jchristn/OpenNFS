@@ -6,6 +6,8 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
     using OpenNFS.Protocol.V3.Generated;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Responses;
 
     internal sealed class Nfs3FsStatProcedureHandler : Nfs3ProcedureHandlerBase<FSSTAT3args, FSSTAT3res>
     {
@@ -35,19 +37,22 @@ namespace OpenNFS.Protocol.V3.Server.Procedures
                 };
             }
 
+            NfsGetSpaceResponse space =
+                await NfsHostExtensionCalls.GetSpaceAsync(_server.Settings, resolution.Target!, cancellationToken).ConfigureAwait(false)
+                ?? new NfsGetSpaceResponse();
             return new FSSTAT3res
             {
                 status = nfsstat3.NFS3_OK,
                 resok = new FSSTAT3resok
                 {
                     obj_attributes = resolution.PostOperationAttributes,
-                    tbytes = Nfs3MetadataResolver.CreateSize(0),
-                    fbytes = Nfs3MetadataResolver.CreateSize(0),
-                    abytes = Nfs3MetadataResolver.CreateSize(0),
-                    tfiles = Nfs3MetadataResolver.CreateSize(0),
-                    ffiles = Nfs3MetadataResolver.CreateSize(0),
-                    afiles = Nfs3MetadataResolver.CreateSize(0),
-                    invarsec = Nfs3MetadataResolver.CreateUInt32(0),
+                    tbytes = Nfs3MetadataResolver.CreateSize(space.TotalBytes),
+                    fbytes = Nfs3MetadataResolver.CreateSize(space.FreeBytes),
+                    abytes = Nfs3MetadataResolver.CreateSize(space.AvailableBytes),
+                    tfiles = Nfs3MetadataResolver.CreateSize(space.TotalFiles),
+                    ffiles = Nfs3MetadataResolver.CreateSize(space.FreeFiles),
+                    afiles = Nfs3MetadataResolver.CreateSize(space.AvailableFiles),
+                    invarsec = Nfs3MetadataResolver.CreateUInt32((uint)Math.Clamp(space.Unchanged.TotalSeconds, 0.0, uint.MaxValue)),
                 },
             };
         }

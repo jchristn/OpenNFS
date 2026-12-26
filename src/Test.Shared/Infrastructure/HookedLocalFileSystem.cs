@@ -13,7 +13,7 @@ namespace Test.Shared.Infrastructure
     /// <summary>
     /// A local file system whose calls a test can fail, that answers access checks as the test says, and that reports an owner.
     /// </summary>
-    internal sealed class HookedLocalFileSystem : INfsFileSystem, INfsAttributeMutation, INfsAccessControl, INfsSpecialFiles
+    internal sealed class HookedLocalFileSystem : INfsFileSystem, INfsAttributeMutation, INfsAccessControl, INfsSpecialFiles, INfsSpaceInformation
     {
         private readonly LocalNfsFileSystem _Inner = new LocalNfsFileSystem();
 
@@ -101,6 +101,21 @@ namespace Test.Shared.Infrastructure
         {
             SpecialFileRequest = request;
             return RunAsync("create_special_file", () => _Inner.CreateSpecialFileAsync(request));
+        }
+
+        /// <inheritdoc />
+        public Task<NfsGetSpaceResponse> GetSpaceAsync(NfsGetSpaceRequest request)
+        {
+            return RunAsync("get_space", () => Task.FromResult(new NfsGetSpaceResponse
+            {
+                TotalBytes = 100UL << 30,
+                FreeBytes = 60UL << 30,
+                AvailableBytes = 50UL << 30,
+                TotalFiles = 1000UL,
+                FreeFiles = 600UL,
+                AvailableFiles = 500UL,
+                Unchanged = TimeSpan.FromSeconds(7),
+            }));
         }
 
         private NfsPathInfo WithOwner(NfsPathInfo info)

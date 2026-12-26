@@ -10,8 +10,8 @@ store, or a cluster implements the same interface and, when it needs to, these o
 | Object IDs instead of paths | `INfsObjectIdentity` | The library stops treating source identifiers as paths. |
 | Directories too large to list at once | `INfsDirectoryPaging` | READDIR and READDIRPLUS read one page at a time from the host. |
 | Files removed while a client has them open (path-based hosts) | `INfsRemovedFileRetention` | The host keeps such a file reachable until the last CLOSE, so its handle keeps working; see [filehandles.md](./filehandles.md). |
-
 | Decide what ACCESS reports and which files a caller may open | `INfsAccessControl` | ACCESS and NFSv4 OPEN ask the host; see [below](#access-checks-infsaccesscontrol). |
+| Report size and free space (`df`) | `INfsSpaceInformation` | NFSv3 FSSTAT and the NFSv4 space attributes carry the host's numbers instead of 0 or the local volume's. |
 
 All are additive. A host that implements none of them behaves exactly as before.
 

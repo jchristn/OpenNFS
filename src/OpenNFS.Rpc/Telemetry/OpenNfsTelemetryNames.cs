@@ -520,6 +520,9 @@ namespace OpenNFS.Telemetry
         /// <summary>Capability: access checks (<c>INfsAccessControl</c>).</summary>
         public const string CapabilityAccessControl = "access_control";
 
+        /// <summary>Capability: size and free space (<c>INfsSpaceInformation</c>).</summary>
+        public const string CapabilitySpace = "space";
+
         /// <summary>Capability: special files (<c>INfsSpecialFiles</c>).</summary>
         public const string CapabilitySpecialFiles = "special_files";
 

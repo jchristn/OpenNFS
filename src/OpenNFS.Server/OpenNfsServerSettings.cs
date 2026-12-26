@@ -171,6 +171,7 @@ namespace OpenNFS.Server
             InstrumentedDirectoryPaging = DirectoryPaging is null ? null : new TelemetryNfsDirectoryPaging(DirectoryPaging);
             SpecialFiles = fileSystem as INfsSpecialFiles;
             AccessControl = fileSystem as INfsAccessControl;
+            SpaceInformation = fileSystem as INfsSpaceInformation;
             ServerName = serverName;
             ListenerAddress = listenerAddress;
             ListenerPort = listenerPort;
@@ -361,6 +362,12 @@ namespace OpenNFS.Server
         /// <see cref="INfsAccessControl"/>, ACCESS grants every right that fits the object, and OPEN is not checked.
         /// </summary>
         public INfsAccessControl? AccessControl { get; }
+
+        /// <summary>
+        /// Gets the contract that reports the size and the free space of the configured file system, or <c>null</c> when the file
+        /// system does not implement <see cref="INfsSpaceInformation"/>.
+        /// </summary>
+        public INfsSpaceInformation? SpaceInformation { get; }
 
         internal INfsObjectIdentity? InstrumentedObjectIdentity => TrackedObjectIdentity;
 
