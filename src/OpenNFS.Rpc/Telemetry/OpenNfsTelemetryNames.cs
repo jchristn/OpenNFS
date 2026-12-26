@@ -466,6 +466,9 @@ namespace OpenNFS.Telemetry
         /// <summary>NSM listener value.</summary>
         public const string ListenerNsm = "nsm";
 
+        /// <summary>The <see cref="AttributeListener"/> value of the rpcbind listener.</summary>
+        public const string ListenerRpcBind = "rpcbind";
+
         /// <summary>NFSv4.0 listener value.</summary>
         public const string ListenerNfs40 = "nfs4.0";
 

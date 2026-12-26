@@ -78,6 +78,35 @@ namespace OpenNFS.Server
         public int NsmPort { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether NSM is served over UDP too, on the same port number as over TCP
+        /// (<see cref="NsmPort"/>). A Linux client that restarted says so with SM_NOTIFY over UDP only; the server then
+        /// releases the locks the client held before.
+        /// Default value: <c>false</c>.
+        /// </summary>
+        public bool EnableNsmUdp { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the application answers rpcbind (RFC 1833: portmap version 2, rpcbind
+        /// versions 3 and 4) on <see cref="RpcBindPort"/>, over TCP and UDP, for the programs it serves. Linux NFSv3 clients
+        /// need one: the mount command finds MOUNT through it, and the kernel's lock manager finds NLM through it.
+        /// Leave it off when the machine runs an rpcbind of its own.
+        /// Default value: <c>false</c>.
+        /// </summary>
+        /// <remarks>
+        /// Registration calls (SET and UNSET) are refused. The port is normally privileged: a Linux process needs
+        /// <c>CAP_NET_BIND_SERVICE</c> to open it. An answer over UDP leaves with the address the operating system chooses, so
+        /// on a machine with several addresses clients should use TCP, as they do for a <c>proto=tcp</c> mount.
+        /// </remarks>
+        public bool EnableRpcBind { get; set; }
+
+        /// <summary>
+        /// Gets or sets the rpcbind port, used when <see cref="EnableRpcBind"/> is true. Clients look for it at 111.
+        /// Use <c>0</c> for an ephemeral port.
+        /// Default value: <c>111</c>.
+        /// </summary>
+        public int RpcBindPort { get; set; } = 111;
+
+        /// <summary>
         /// Gets or sets the NFSv4.0 TCP port.
         /// Use <c>0</c> for an ephemeral port.
         /// Default value: <c>3049</c>.
@@ -220,6 +249,9 @@ namespace OpenNFS.Server
                 NfsPort = NfsPort,
                 NlmPort = NlmPort,
                 NsmPort = NsmPort,
+                EnableNsmUdp = EnableNsmUdp,
+                EnableRpcBind = EnableRpcBind,
+                RpcBindPort = RpcBindPort,
                 Nfs40Port = Nfs40Port,
                 Nfs41Port = Nfs41Port,
                 Nfs42Port = Nfs42Port,
@@ -249,6 +281,7 @@ namespace OpenNFS.Server
             ValidatePort(NfsPort, nameof(NfsPort));
             ValidatePort(NlmPort, nameof(NlmPort));
             ValidatePort(NsmPort, nameof(NsmPort));
+            ValidatePort(RpcBindPort, nameof(RpcBindPort));
             ValidatePort(Nfs40Port, nameof(Nfs40Port));
             ValidatePort(Nfs41Port, nameof(Nfs41Port));
             ValidatePort(Nfs42Port, nameof(Nfs42Port));

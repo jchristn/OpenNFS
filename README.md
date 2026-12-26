@@ -115,7 +115,7 @@ sealed class AuditingFileSystem : INfsFileSystem
 
 Every request carries a `Caller` with the transport, the AUTH_SYS or Kerberos identity, the TLS client certificate when there is one, the protocol version and a cancellation token; throw `UnauthorizedAccessException` to refuse a caller. Optional capabilities are separate interfaces that the server discovers on the file system or that you register: here `UseAttributeMutation` lets clients truncate files and change modes and times. `DurableFileHandleProvider` gives handles that survive restarts and renames at any path length, which NFSv3 clients need. [docs/hosting-a-custom-filesystem.md](docs/hosting-a-custom-filesystem.md) has the full contract, including opaque object identity and directory paging.
 
-From a Linux machine. NFSv4 needs nothing but port 2049; NFSv3 names both ports because the server does not register with rpcbind:
+From a Linux machine. NFSv4 needs nothing but port 2049; NFSv3 names both ports because the server does not register with rpcbind (set `EnableRpcBind` in `OpenNfsServerApplicationOptions` to have it answer rpcbind itself, which NFSv3 locks need):
 
 ```bash
 sudo mount -t nfs -o vers=4.2 server:/data /mnt/data

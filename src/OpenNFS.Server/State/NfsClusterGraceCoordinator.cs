@@ -82,7 +82,9 @@ namespace OpenNFS.Server.State
         }
 
         /// <summary>
-        /// Starts (or extends) a cluster grace period, capturing the state of the named instances.
+        /// Starts (or extends) a cluster grace period, capturing the state of the named instances. Their NFSv3 clients become
+        /// pending notifications, which <see cref="NfsStatusNotifier.SendPendingAsync"/> sends once the clients can reach a
+        /// serving instance.
         /// </summary>
         /// <param name="reason">Why grace is starting.</param>
         /// <param name="instanceIds">Instances whose state is lost; may be empty to start grace without capturing.</param>
@@ -102,7 +104,12 @@ namespace OpenNFS.Server.State
             TimeSpan resolvedDuration = duration ?? _DefaultDuration;
             ValidateDuration(resolvedDuration, nameof(duration));
             NfsGraceRequest request = new NfsGraceRequest(reason, instanceIds, _UtcNow(), resolvedDuration);
-            return await _Store.BeginGraceAsync(request, cancellationToken).ConfigureAwait(false);
+            NfsGracePeriod grace = await _Store.BeginGraceAsync(request, cancellationToken).ConfigureAwait(false);
+
+            // The NFSv3 clients of those instances reclaim only when they are told to (SM_NOTIFY). Capturing them here, after
+            // grace began, leaves nothing to do for whoever sends the notifications but NfsStatusNotifier.SendPendingAsync.
+            await _Store.CaptureMonitoredClientsAsync(instanceIds, request.StartsUtc, cancellationToken).ConfigureAwait(false);
+            return grace;
         }
 
         /// <summary>

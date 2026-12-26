@@ -101,5 +101,22 @@ namespace Test.Shared
         public Task<bool> HasReclaimableLockAsync(string identity, string ownerKey, string fileKey, CancellationToken cancellationToken) => _Inner.HasReclaimableLockAsync(identity, ownerKey, fileKey, cancellationToken);
 
         public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken) => _Inner.CompleteReclaimAsync(identity, cancellationToken);
+
+        /// <summary>
+        /// Gets or sets a value indicating whether recording a monitored client fails.
+        /// </summary>
+        public bool FailMonitoredClients { get; set; }
+
+        public Task UpsertMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken) => FailMonitoredClients ? throw new System.IO.IOException("The injected store failure.") : _Inner.UpsertMonitoredClientAsync(client, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateMonitoredClient>> GetMonitoredClientsAsync(string? clientName, CancellationToken cancellationToken) => _Inner.GetMonitoredClientsAsync(clientName, cancellationToken);
+
+        public Task RemoveMonitoredClientAsync(NfsStateMonitoredClient client, CancellationToken cancellationToken) => _Inner.RemoveMonitoredClientAsync(client, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateClientNotification>> CaptureMonitoredClientsAsync(IReadOnlyList<string> instanceIds, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.CaptureMonitoredClientsAsync(instanceIds, now, cancellationToken);
+
+        public Task<IReadOnlyList<NfsStateClientNotification>> GetClientNotificationsAsync(CancellationToken cancellationToken) => _Inner.GetClientNotificationsAsync(cancellationToken);
+
+        public Task CompleteClientNotificationAsync(NfsStateClientNotification notification, CancellationToken cancellationToken) => _Inner.CompleteClientNotificationAsync(notification, cancellationToken);
     }
 }

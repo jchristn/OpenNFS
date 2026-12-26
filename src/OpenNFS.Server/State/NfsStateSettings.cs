@@ -33,6 +33,7 @@ namespace OpenNFS.Server.State
         private string _InstanceId = Guid.NewGuid().ToString("N");
         private TimeSpan _GracePeriod = DefaultGracePeriod;
         private NfsStateConflictScope _LockConflictScope = NfsStateConflictScope.OtherInstances;
+        private NfsNlmReclaimPolicy _NlmReclaimPolicy = NfsNlmReclaimPolicy.Accept;
         private NfsStateLimits _Limits = new NfsStateLimits();
 
         /// <summary>
@@ -113,6 +114,25 @@ namespace OpenNFS.Server.State
                 }
 
                 _LockConflictScope = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets which lock reclaims of NFSv3 clients are granted.
+        /// Default value: <see cref="NfsNlmReclaimPolicy.Accept"/>.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is not a defined policy.</exception>
+        public NfsNlmReclaimPolicy NlmReclaimPolicy
+        {
+            get => _NlmReclaimPolicy;
+            init
+            {
+                if (!Enum.IsDefined(value))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(NlmReclaimPolicy), value, "Unknown reclaim policy.");
+                }
+
+                _NlmReclaimPolicy = value;
             }
         }
 

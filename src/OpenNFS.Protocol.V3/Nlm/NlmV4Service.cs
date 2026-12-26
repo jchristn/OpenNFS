@@ -3,6 +3,7 @@ namespace OpenNFS.Protocol.V3.Nlm
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Net;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Protocol.V3.Generated;
@@ -12,11 +13,13 @@ namespace OpenNFS.Protocol.V3.Nlm
     using OpenNFS.Protocol.V3.Server.Procedures;
     using OpenNFS.Protocol.V3.Telemetry;
     using OpenNFS.Rpc.Generated;
+    using OpenNFS.Rpc.HostStatus;
     using OpenNFS.Rpc.RpcMessages;
     using OpenNFS.Rpc.Xdr;
     using OpenNFS.Server;
     using OpenNFS.Server.Abstractions.Capabilities;
     using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using OpenNFS.Server.State;
@@ -29,6 +32,7 @@ namespace OpenNFS.Protocol.V3.Nlm
         private readonly OpenNfsServer _server;
         private readonly NlmV4ShareSupport _shares;
         private readonly NlmV4HeldLockRegistry _heldLocks;
+        private readonly NlmClientMonitor _clientMonitor;
         private readonly object _syncRoot;
 
         internal NlmV4Service(
@@ -43,6 +47,7 @@ namespace OpenNFS.Protocol.V3.Nlm
             _pendingBlockedLocks = new List<PendingBlockedLock>();
             _shares = new NlmV4ShareSupport(server);
             _heldLocks = new NlmV4HeldLockRegistry();
+            _clientMonitor = new NlmClientMonitor(server);
             _syncRoot = new object();
         }
 
@@ -59,6 +64,8 @@ namespace OpenNFS.Protocol.V3.Nlm
 
             using NfsCallerContextScopeHandle callerScope = NfsCallerContextScope.Enter(
                 NfsCallerContextFactory.Create(request, authenticatedCall: null, protocolVersion: 3, minorVersion: 0, cancellationToken));
+
+            using HostStatusScope hostStatus = HostStatusScope.Enter();
 
             call_body callBody = body.cbody;
             if (callBody.rpcvers != RpcProtocolConstants.RpcVersion)
@@ -172,6 +179,14 @@ namespace OpenNFS.Protocol.V3.Nlm
             {
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
+            catch (Exception exception) when (exception is not OperationCanceledException && exception is not XdrDataException)
+            {
+                NfsLockDisposition disposition = MapHostFailure(unshare ? NfsLockOperation.Unlock : NfsLockOperation.Lock, exception);
+                return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
+                    request.Header.xid,
+                    NlmV4ShareSupport.CreateFailure(arguments, disposition),
+                    static (value, writer) => value.WriteTo(writer));
+            }
         }
 
         private async Task<RpcMessageEnvelope> HandleFreeAllAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
@@ -186,7 +201,60 @@ namespace OpenNFS.Protocol.V3.Nlm
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
 
-            string callerName = arguments.name;
+            await ReleaseLocksOfCallerAsync(arguments.name, cancellationToken).ConfigureAwait(false);
+            return CreateSuccessReply(request.Header.xid);
+        }
+
+        /// <summary>
+        /// Releases what a client held before it restarted, on this instance and in the state store, because its status monitor
+        /// said so (SM_NOTIFY; X/Open XNFS Chapter 11). A notification that names a client this server never locked for, or that
+        /// comes from another address than the client locked from, releases nothing.
+        /// </summary>
+        /// <param name="callerName">The name in the notification.</param>
+        /// <param name="sender">The address the notification came from, or null when it is not known.</param>
+        /// <param name="newState">The client's new state number.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>True when something was released.</returns>
+        internal async Task<bool> ReleaseRestartedClientAsync(string callerName, IPAddress? sender, int newState, CancellationToken cancellationToken)
+        {
+            if (sender is null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<NfsStateMonitoredClient> restarted =
+                await _clientMonitor.FindRestartedAsync(callerName, sender, newState, cancellationToken).ConfigureAwait(false);
+            if (restarted.Count == 0)
+            {
+                return false;
+            }
+
+            string ownInstance = _server.Settings.State.InstanceId;
+            HashSet<string> instances = new HashSet<string>(StringComparer.Ordinal);
+            for (int index = 0; index < restarted.Count; index++)
+            {
+                instances.Add(restarted[index].InstanceId);
+            }
+
+            if (instances.Contains(ownInstance))
+            {
+                // Through the host first, which may hold locks of its own.
+                await ReleaseLocksOfCallerAsync(callerName, cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (string instance in instances)
+            {
+                await _server.Settings.State.ResolvedStore.RemoveClientAsync(
+                    StateStoreNfsLocking.CreateClientKey(instance, callerName),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            await _clientMonitor.ForgetAsync(restarted, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        private async Task ReleaseLocksOfCallerAsync(string callerName, CancellationToken cancellationToken)
+        {
             _shares.ReleaseAll(callerName);
             List<PendingBlockedLock> abandoned = new List<PendingBlockedLock>();
             lock (_syncRoot)
@@ -220,8 +288,51 @@ namespace OpenNFS.Protocol.V3.Nlm
                     await TryWakePendingLocksAsync(locking, cancellationToken).ConfigureAwait(false);
                 }
             }
+        }
 
-            return CreateSuccessReply(request.Header.xid);
+        /// <summary>
+        /// The disposition for a host or state-store failure during an NLM call. A client that gets an RPC error instead of an
+        /// NLM status repeats the call without end.
+        /// </summary>
+        private static NfsLockDisposition MapHostFailure(NfsLockOperation operation, Exception exception)
+        {
+            if (exception is IHostStatusException chosen && chosen.HostStatus == HostStatusKind.TryAgainLater)
+            {
+                // NLM's only status that makes a client wait and ask again (X/Open XNFS Chapter 10).
+                return NfsLockDisposition.DeniedGracePeriod;
+            }
+
+            if (exception is FileNotFoundException || exception is DirectoryNotFoundException)
+            {
+                return NfsLockDisposition.StaleFileHandle;
+            }
+
+            if ((operation == NfsLockOperation.Unlock || operation == NfsLockOperation.Cancel) && exception is not UnauthorizedAccessException)
+            {
+                // The client takes any other answer as done, and the lock would stay behind.
+                return NfsLockDisposition.DeniedGracePeriod;
+            }
+
+            return NfsLockDisposition.Failed;
+        }
+
+        private async Task<bool> TryMonitorClientAsync(
+            RpcMessageEnvelope request,
+            NfsLockOperation operation,
+            PreparedLockRequest prepared,
+            bool reclaim,
+            int state,
+            CancellationToken cancellationToken)
+        {
+            // NM_LOCK is the call of a client that does not monitor and will not reclaim (X/Open XNFS Chapter 10).
+            if (operation != NfsLockOperation.Lock
+                || prepared.Request is null
+                || request.Header.body?.cbody?.proc == (uint)NLM_PROG_Program.Procedure_NLM4_VERS_NLMPROC4_NM_LOCK)
+            {
+                return true;
+            }
+
+            return await _clientMonitor.TryMonitorAsync(request.Connection, prepared.Request.Owner.CallerName, state, reclaim, cancellationToken).ConfigureAwait(false);
         }
 
         private void RecordLockOutcome(NfsLockOperation operation, NfsLockRequest? lockRequest, NfsLockResponse response)
@@ -344,6 +455,13 @@ namespace OpenNFS.Protocol.V3.Nlm
             {
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
+            catch (Exception exception) when (exception is not XdrDataException)
+            {
+                return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
+                    request.Header.xid,
+                    NlmLockingAdapter.CreateTestResult(arguments.cookie?.Value ?? Array.Empty<byte>(), new NfsLockResponse(MapHostFailure(NfsLockOperation.Test, exception))),
+                    static (value, writer) => value.WriteTo(writer));
+            }
         }
 
         private async Task<RpcMessageEnvelope> HandleLockAsync(RpcMessageEnvelope request, CancellationToken cancellationToken)
@@ -360,7 +478,7 @@ namespace OpenNFS.Protocol.V3.Nlm
                 arguments.exclusive,
                 arguments.alock,
                 arguments.reclaim,
-                checked((int)(arguments.state?.Value ?? 0)),
+                unchecked((int)(arguments.state?.Value ?? 0)),
                 NfsLockOperation.Lock,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -474,7 +592,7 @@ namespace OpenNFS.Protocol.V3.Nlm
                 arguments.exclusive,
                 arguments.alock,
                 arguments.reclaim,
-                checked((int)(arguments.state?.Value ?? 0)),
+                unchecked((int)(arguments.state?.Value ?? 0)),
                 NfsLockOperation.Lock,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -591,6 +709,11 @@ namespace OpenNFS.Protocol.V3.Nlm
                     reclaim,
                     state,
                     cancellationToken).ConfigureAwait(false);
+                if (!await TryMonitorClientAsync(request, operation, preparedRequest, reclaim, state, cancellationToken).ConfigureAwait(false))
+                {
+                    preparedRequest = PreparedLockRequest.FromDisposition(NfsLockDisposition.DeniedNoLocks);
+                }
+
                 NfsLockResponse response = preparedRequest.EarlyResponse
                     ?? await locking.ProcessLockAsync(preparedRequest.Request!).ConfigureAwait(false);
                 if (preparedRequest.EarlyResponse is null)
@@ -630,6 +753,13 @@ namespace OpenNFS.Protocol.V3.Nlm
             {
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
+            catch (Exception exception) when (exception is not XdrDataException)
+            {
+                return Nfs3ProcedurePayloadCodec.CreateAcceptedSuccessReply(
+                    request.Header.xid,
+                    NlmLockingAdapter.CreateResult(cookie?.Value ?? Array.Empty<byte>(), new NfsLockResponse(MapHostFailure(operation, exception))),
+                    static (value, writer) => value.WriteTo(writer));
+            }
         }
 
         private async Task<RpcMessageEnvelope> HandleMessageLockCoreAsync(
@@ -667,7 +797,8 @@ namespace OpenNFS.Protocol.V3.Nlm
                     reclaim,
                     state,
                     cancellationToken).ConfigureAwait(false);
-                if (preparedRequest.EarlyResponse is null)
+                if (preparedRequest.EarlyResponse is null
+                    && await TryMonitorClientAsync(request, operation, preparedRequest, reclaim, state, cancellationToken).ConfigureAwait(false))
                 {
                     NfsLockResponse response = await locking.ProcessLockAsync(preparedRequest.Request!).ConfigureAwait(false);
                     RecordLockOutcome(operation, preparedRequest.Request, response);

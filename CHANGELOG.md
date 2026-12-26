@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.0] - Unreleased
+
+Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is optional: a host written for 0.4.0 compiles unchanged, and what it serves changes only as listed under Changed.
+
+### Changed
+
+- NLM calls a host fails with an exception get an NLM status (X/Open XNFS Chapter 10) instead of the RPC error `SYSTEM_ERR`, which made a Linux client repeat an `UNLOCK` without end: `NLM4_STALE_FH` for `FileNotFoundException`, `NLM4_FAILED` for other failures of `LOCK`, `TEST` and `SHARE` and for a refused permission. `UNLOCK` and `CANCEL` get `NLM4_DENIED_GRACE_PERIOD` for a failure that may pass, so the client asks again and the lock is not left behind.
+- NSM `SM_MON`, `SM_UNMON`, `SM_UNMON_ALL` and `SM_SIMU_CRASH` are refused for callers on other hosts, as Linux `rpc.statd` does. `SM_SIMU_CRASH` let any host begin a 90 minute grace period.
+- An NFSv4.1 `RECLAIM_COMPLETE` no longer ends a cluster grace period while an NFSv3 client still has lock reclaim records in an `InMemoryNfsStateStore`.
+
+### Added
+
+- NFSv3 lock recovery (NSM, X/Open XNFS Chapter 11). The server records each client that locks through NLM in the state store, `NfsClusterGraceCoordinator` turns the records of a failed or restarted instance into pending notifications, and `NfsStatusNotifier` sends `SM_NOTIFY`, from any process that shares the store. See "NFSv3 locks" in `docs/clustering.md`.
+  - `INfsStateStore.UpsertMonitoredClientAsync`, `GetMonitoredClientsAsync`, `RemoveMonitoredClientAsync`, `CaptureMonitoredClientsAsync`, `GetClientNotificationsAsync` and `CompleteClientNotificationAsync`, default interface methods that record nothing; `InMemoryNfsStateStore` implements them. `NfsStateMonitoredClient`, `NfsStateClientNotification`, `NfsStatusNotifier`, `NfsStatusNotifierSettings`, `NfsStatusNotificationResult`.
+  - `SM_NOTIFY` from a client that restarted releases the locks the client held. `OpenNfsServerApplicationOptions.EnableNsmUdp` (default false) serves NSM over UDP, which Linux `sm-notify` needs.
+  - `NfsStateSettings.NlmReclaimPolicy` (`NfsNlmReclaimPolicy.Accept` by default, `RequireGracePeriod`, `RequireNoOtherHolder`) decides which NLM reclaims are granted.
+- `OpenNfsServerApplicationOptions.EnableRpcBind` (default false) and `RpcBindPort` (default 111): the application answers rpcbind versions 2, 3 and 4 over TCP and UDP for the programs it serves. `OpenNfsServerApplication.RpcBindPort` is the bound port. Linux NFSv3 clients need it for locks.
+- `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`.
+- Tests: `StatusMonitorSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
+
 ## [0.4.0] - 2026-12-25
 
 Package version `0.4.0` for `OpenNFS.Server` and `OpenNFS.Client`; the libraries are still alpha and the 0.x API can change between releases. The release adds read and write file delegations with their callbacks on NFSv4.0, 4.1 and 4.2, off by default, and a managed RPCSEC_GSS Kerberos V5 acceptor that takes a service key per realm, connection or export from the host. There are no public API removals. One behavior change: two `RpcSecGssMajorStatus` values now carry their RFC 2744 numbers (see Changed). Hosts that implemented `INfsDelegations` on 0.3.x get no NFSv4.0 delegations until they set `NfsDelegationSettings.Enabled` (see Fixed).

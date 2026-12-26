@@ -41,6 +41,11 @@ namespace OpenNFS.Server.Internal.State
             ArgumentNullException.ThrowIfNull(request);
             request.CancellationToken.ThrowIfCancellationRequested();
 
+            if (request.Operation == NfsLockOperation.Lock && request.Reclaim && !await MayReclaimAsync(request).ConfigureAwait(false))
+            {
+                return new NfsLockResponse(NfsLockDisposition.DeniedGracePeriod);
+            }
+
             NfsLockResponse hostResponse = await _Host.ProcessLockAsync(request).ConfigureAwait(false);
             if (hostResponse.Disposition != NfsLockDisposition.Granted)
             {
@@ -112,6 +117,34 @@ namespace OpenNFS.Server.Internal.State
                 default:
                     return hostResponse;
             }
+        }
+
+        private async Task<bool> MayReclaimAsync(NfsLockRequest request)
+        {
+            if (_Settings.NlmReclaimPolicy == NfsNlmReclaimPolicy.Accept || NfsCallerContextScope.Current?.ProtocolVersion == 4)
+            {
+                // The NFSv4.0 state manager checked a reclaim of its own client already.
+                return true;
+            }
+
+            INfsStateStore store = _Settings.ResolvedStore;
+            DateTimeOffset now = _UtcNow();
+            NfsGracePeriod? grace = await store.GetGracePeriodAsync(request.CancellationToken).ConfigureAwait(false);
+            if (grace is null || !grace.IsActive(now))
+            {
+                return false;
+            }
+
+            // An exclusive lock conflicts with what a write would, a shared one with what a read would.
+            return _Settings.NlmReclaimPolicy != NfsNlmReclaimPolicy.RequireNoOtherHolder
+                || !await store.HasReclaimableConflictAsync(
+                    NfsStateFileKeys.Create(request.Target, _OpaqueIdentity),
+                    NfsStateClientIdentities.CreateNlm(request.Owner.CallerName),
+                    request.Exclusive ? NfsStateIoKind.Write : NfsStateIoKind.Read,
+                    request.Range.Offset,
+                    request.Range.Length == ulong.MaxValue ? 0UL : request.Range.Length,
+                    now,
+                    request.CancellationToken).ConfigureAwait(false);
         }
 
         private NfsStateLock CreateRecord(NfsLockRequest request)

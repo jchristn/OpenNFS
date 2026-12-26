@@ -140,6 +140,17 @@ dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --te
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --suite Compliance-NFSv3,Compliance-NFSv4-0,Compliance-NFSv4-1,Compliance-NFSv4-2 --tag interop
 ```
 
+## NFSv3 lock recovery with Linux clients (NSM)
+
+`scripts/interop/nsm/run-nsm-lab.sh` mounts a floating address on two Linux kernel NFSv3 clients (Ubuntu 24.04 nfs-utils, each with its own rpcbind and `rpc.statd`), lets one hold a lock, kills the server container, and starts a server process in another container on the same state journal. Run on 2026-12-25 on Docker Desktop:
+
+| Case | Result |
+| --- | --- |
+| `takeover`: the survivor takes the address, begins grace, and sends `SM_NOTIFY` | Pass: the holder reclaimed within a second; the other client waited out the 40 s grace period and was refused |
+| `early-notify`: `SM_NOTIFY` from the survivor's own address, 10 s before the floating address moves | Pass: the holder reclaimed when the address had moved |
+| `no-notify`: the control, without `SM_NOTIFY` | As expected, the other client was granted the lock the first still believed it held |
+| `client-reboot`: `sm-notify -f` on the holder, over UDP | Pass: the server released its locks at once |
+
 ## Docker names and host ports
 
 Every Docker object a test creates starts with `onfs-`, followed by the area that owns it, so a leftover container

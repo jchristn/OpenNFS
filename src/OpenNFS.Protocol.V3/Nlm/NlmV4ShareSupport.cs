@@ -152,6 +152,17 @@ namespace OpenNFS.Protocol.V3.Nlm
             }
         }
 
+        /// <summary>
+        /// The reply to a SHARE or UNSHARE the host or the state store failed.
+        /// </summary>
+        /// <param name="arguments">The call.</param>
+        /// <param name="disposition">The mapped failure.</param>
+        /// <returns>The reply.</returns>
+        internal static nlm4_shareres CreateFailure(nlm4_shareargs arguments, NfsLockDisposition disposition)
+        {
+            return Result(arguments.cookie?.Value ?? Array.Empty<byte>(), NlmLockingAdapter.MapDisposition(disposition));
+        }
+
         private static nlm4_shareres Result(byte[] cookie, nlm4_stats status)
         {
             return new nlm4_shareres
