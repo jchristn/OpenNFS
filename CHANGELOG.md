@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.5.0] - Unreleased
+## [0.4.0] - 2026-12-26
 
-Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is optional: a host written for 0.4.0 compiles unchanged, and what it serves changes only as listed under Changed.
+Package version `0.4.0` for `OpenNFS.Server` and `OpenNFS.Client`; the libraries are still alpha and the 0.x API can change between releases. The release adds read and write file delegations with their callbacks on NFSv4.0, 4.1 and 4.2, off by default, and a managed RPCSEC_GSS Kerberos V5 acceptor that takes a service key per realm, connection or export from the host. It also adds optional hooks for hosts that wrap OpenNFS around a store of their own: NFSv3 lock recovery after a failover, access checks, "try again later" answers, taking state away from a client, rpcbind and the PROXY protocol. There are no public API removals. Behavior changes, all listed under Changed: two `RpcSecGssMajorStatus` values now carry their RFC 2744 numbers, and several NLM, NSM, MOUNT and NFSv4.0 answers follow the specifications more closely. Hosts that implemented `INfsDelegations` on 0.3.x get no NFSv4.0 delegations until they set `NfsDelegationSettings.Enabled` (see Fixed).
 
 ### Changed
 
@@ -10,12 +10,12 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 - NFSv4.0 answers the operation with a status when a host callback throws `UnauthorizedAccessException`, `IOException` or `NotSupportedException` and the operation has no mapping of its own (`READ` for one), as NFSv4.1 did. Before, the client got the RPC error `SYSTEM_ERR` for the whole COMPOUND.
 - NSM `SM_MON`, `SM_UNMON`, `SM_UNMON_ALL` and `SM_SIMU_CRASH` are refused for callers on other hosts, as Linux `rpc.statd` does. `SM_SIMU_CRASH` let any host begin a 90 minute grace period.
 - An NFSv4.1 `RECLAIM_COMPLETE` no longer ends a cluster grace period while an NFSv3 client still has lock reclaim records in an `InMemoryNfsStateStore`.
-
 - NFSv4.0: a blocking `LOCK` (`WRITEW_LT`, `READW_LT`) that the host or another instance refuses gets `NFS4ERR_DENIED` with the holder (RFC 7530 Section 9.4) instead of `NFS4ERR_DELAY`.
 - NFSv4.0: an `OPEN` that widens an open is checked against other instances and recorded in one step (`INfsStateStore.TryAddOpenAsync` with the same open key, as NFSv4.1 does). Two instances could both widen theirs to conflicting shares.
 - NFSv4.1 `LOCK4denied` names at most 20 bytes of the holder's owner, the length a Linux client uses itself; the Linux NFSv4.1 client turned a longer one into `EIO` instead of `EAGAIN`. NFSv4.1 now splits the client ID off for holders that use NFSv4.1 on another instance, and NFSv4.0 no longer reads one out of an NLM holder's name.
 - MOUNT answers `MNT3ERR_NOENT`, `MNT3ERR_ACCES` or `MNT3ERR_PERM` when the host cannot find or refuses the export's root, instead of `MNT3ERR_SERVERFAULT`.
 - NLM `FREE_ALL` from another address than the client locked from releases nothing. The status monitor records in the state store tell; without them it works as before.
+- **Behavior change:** `RpcSecGssMajorStatus.DefectiveToken` is now `0x00090000` and `DefectiveCredential` `0x000A0000`, the RFC 2744 3.9.1 values of GSS_S_DEFECTIVE_TOKEN (routine error 9) and GSS_S_DEFECTIVE_CREDENTIAL (10). They were `0x000A0000` and `0x000B0000`, so a mechanism returning `DefectiveToken` put GSS_S_DEFECTIVE_CREDENTIAL in `rpc_gss_init_res` (RFC 2203 5.2.3.1), and `DefectiveCredential` put GSS_S_CREDENTIALS_EXPIRED. Code that uses the names needs no change; a host that compared or stored the numbers sees the new values.
 
 ### Added
 
@@ -37,17 +37,6 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 - `OpenNfsServer.RevokeOpenAsync`, `RevokeLocksAsync` and `RevokeClientAsync` take state away from an NFSv4 client, in memory, in the state store and with the host's lock manager, and return `NfsStateRevocationResult`. The client gets `NFS4ERR_ADMIN_REVOKED`, and over NFSv4.1 and 4.2 `SEQ4_STATUS_ADMIN_STATE_REVOKED` until `FREE_STATEID`. `NfsStateSettings.ReportRevokedState` (default true) turns that flag off, which hosts with Linux clients should do; see "Taking state away from an NFSv4 client" in `docs/clustering.md`.
 - `OpenNfsTcpServerHost.NsmRequestHandler`, and the `opennfs.listener` value `rpcbind`; the `opennfs.capability` values `access_control`, `space` and `special_files`.
 - Tests: `StatusMonitorSuites`, `HostHooksSuites`, `StateRevocationSuites`, `ProxyProtocolSuites`, and `scripts/interop/nsm/run-nsm-lab.sh`, which kills a server under two Linux kernel NFSv3 clients and proves that the lock holder gets its lock back.
-
-## [0.4.0] - 2026-12-25
-
-Package version `0.4.0` for `OpenNFS.Server` and `OpenNFS.Client`; the libraries are still alpha and the 0.x API can change between releases. The release adds read and write file delegations with their callbacks on NFSv4.0, 4.1 and 4.2, off by default, and a managed RPCSEC_GSS Kerberos V5 acceptor that takes a service key per realm, connection or export from the host. There are no public API removals. One behavior change: two `RpcSecGssMajorStatus` values now carry their RFC 2744 numbers (see Changed). Hosts that implemented `INfsDelegations` on 0.3.x get no NFSv4.0 delegations until they set `NfsDelegationSettings.Enabled` (see Fixed).
-
-### Changed
-
-- **Behavior change:** `RpcSecGssMajorStatus.DefectiveToken` is now `0x00090000` and `DefectiveCredential` `0x000A0000`, the RFC 2744 3.9.1 values of GSS_S_DEFECTIVE_TOKEN (routine error 9) and GSS_S_DEFECTIVE_CREDENTIAL (10). They were `0x000A0000` and `0x000B0000`, so a mechanism returning `DefectiveToken` put GSS_S_DEFECTIVE_CREDENTIAL in `rpc_gss_init_res` (RFC 2203 5.2.3.1), and `DefectiveCredential` put GSS_S_CREDENTIALS_EXPIRED. Code that uses the names needs no change; a host that compared or stored the numbers sees the new values.
-
-### Added
-
 - Read and write file delegations over NFSv4.0 (RFC 7530 10.2 to 10.4), NFSv4.1 (RFC 8881 10.2 to 10.4) and NFSv4.2 (RFC 7862 13), off by default. A host turns them on with `OpenNfsServerBuilder.UseDelegationSettings(NfsDelegationSettings)` (`OpenNfsServerSettings.Delegations`). `NfsDelegationSettings` validates each value against its documented range: `Enabled`, `AllowReadDelegations`, `AllowWriteDelegations`, `UseCallbackGetAttributes`, `CallbackTimeout` (100 ms to 5 min), `RecallRetryInterval` (100 ms to 5 min), `RecallTimeout` (never less than the lease), `RemoteRecallPollInterval` (50 ms to 5 min), `MaximumDelegations` and `MaximumDelegationsPerClient`. See [docs/delegations.md](./docs/delegations.md).
 - Callbacks: NFSv4.0 `CB_NULL`, `CB_RECALL` and `CB_GETATTR` over a connection to the `SETCLIENTID` callback address, probed before `SETCLIENTID_CONFIRM` answers; NFSv4.1 and NFSv4.2 `CB_NULL`, `CB_SEQUENCE`, `CB_RECALL`, `CB_GETATTR` and `CB_RECALL_ANY` over the session backchannel (`CREATE_SESSION4_FLAG_CONN_BACK_CHAN`, `BIND_CONN_TO_SESSION`, `BACKCHANNEL_CTL`). A callback without a reply marks the path down: NFSv4.0 `RENEW` answers `NFS4ERR_CB_PATH_DOWN`, NFSv4.1 `SEQUENCE` sets `SEQ4_STATUS_CB_PATH_DOWN_SESSION` and `SEQ4_STATUS_CB_PATH_DOWN`.
 - Recall on a conflicting `OPEN`, `WRITE`, `SETATTR`, `REMOVE`, `RENAME`, `LINK` or special-stateid `READ` from another client, including a client of another listener of the same server or of another instance sharing the state store; the operation gets `NFS4ERR_DELAY` while the recall is outstanding. Unreturned delegations are revoked no sooner than one lease after the recall (NFSv4.1: `NFS4ERR_DELEG_REVOKED` and `SEQ4_STATUS_RECALLABLE_STATE_REVOKED` until `FREE_STATEID`).
