@@ -9,7 +9,7 @@ namespace OpenNFS.Server.Internal
     internal static class NfsLockHolderDescription
     {
         /// <summary>
-        /// The most owner bytes named. The Linux client reserves reply space for an owner of the length it uses itself, 20 bytes,
+        /// The most owner bytes named over NFSv4.1. The Linux NFSv4.1 client reserves reply space for an owner of the length it uses itself, 20 bytes,
         /// and turns a refusal with a longer one into EIO instead of EAGAIN. The field only informs, so a longer owner is cut.
         /// </summary>
         internal const int MaximumOwnerBytes = 20;
@@ -32,11 +32,11 @@ namespace OpenNFS.Server.Internal
                 handle = handle[ClientIdBytes..];
             }
 
-            return (clientId, Shorten(handle));
+            return (clientId, handle.ToArray());
         }
 
         /// <summary>
-        /// Cuts an owner to the length every client can read.
+        /// Cuts an owner to the length every NFSv4.1 client can read. The NFSv4.0 client of Linux reads a longer one.
         /// </summary>
         internal static byte[] Shorten(ReadOnlySpan<byte> owner)
         {

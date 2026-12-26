@@ -42,7 +42,7 @@ namespace Test.Shared
                 new TestCaseDescriptor(
                     suiteId: "ClusterStateSuites",
                     caseId: "LockHolderDescription",
-                    displayName: "LOCK4denied names NFSv4.0 and 4.1 holders by client ID, NLM holders without one, and no owner longer than a Linux client reads",
+                    displayName: "LOCK4denied names NFSv4.0 and 4.1 holders by client ID, NLM holders without one, and over NFSv4.1 no owner longer than a Linux client reads",
                     tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
                     executeAsync: LockHolderDescriptionAsync),
                 new TestCaseDescriptor(
@@ -385,7 +385,8 @@ namespace Test.Shared
             }
 
             (ulong nlmClientId, byte[] nlmOwner) = OpenNFS.Server.Internal.NfsLockHolderDescription.Create(new OpenNFS.Server.NfsLockOwner("host-a", Encoding.UTF8.GetBytes("12345@a-host-with-a-long-name"), 7));
-            Expect(nlmClientId == 0UL && Encoding.UTF8.GetString(nlmOwner) == "12345@a-host-with-a-", "An NLM holder has no client ID and at most 20 owner bytes.");
+            nlmOwner = OpenNFS.Server.Internal.NfsLockHolderDescription.Shorten(nlmOwner);
+            Expect(nlmClientId == 0UL && Encoding.UTF8.GetString(nlmOwner) == "12345@a-host-with-a-", "An NLM holder has no client ID and over NFSv4.1 at most 20 owner bytes.");
             return Task.CompletedTask;
         }
 

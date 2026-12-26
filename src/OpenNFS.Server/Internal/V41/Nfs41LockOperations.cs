@@ -417,6 +417,7 @@ namespace OpenNFS.Server.Internal.V41
             if (conflict is not null)
             {
                 (clientId, owner) = NfsLockHolderDescription.Create(conflict.Owner);
+                owner = NfsLockHolderDescription.Shorten(owner);
                 offset = conflict.Range.Offset;
                 length = conflict.Range.Length;
                 exclusive = conflict.Exclusive;

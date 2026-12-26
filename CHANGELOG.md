@@ -13,7 +13,7 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 
 - NFSv4.0: a blocking `LOCK` (`WRITEW_LT`, `READW_LT`) that the host or another instance refuses gets `NFS4ERR_DENIED` with the holder (RFC 7530 Section 9.4) instead of `NFS4ERR_DELAY`.
 - NFSv4.0: an `OPEN` that widens an open is checked against other instances and recorded in one step (`INfsStateStore.TryAddOpenAsync` with the same open key, as NFSv4.1 does). Two instances could both widen theirs to conflicting shares.
-- `LOCK4denied` names at most 20 bytes of the holder's owner, the length a Linux client uses itself; Linux turned a longer one into `EIO` instead of `EAGAIN`. NFSv4.1 now splits the client ID off for holders that use NFSv4.1 on another instance, and NFSv4.0 no longer reads one out of an NLM holder's name.
+- NFSv4.1 `LOCK4denied` names at most 20 bytes of the holder's owner, the length a Linux client uses itself; the Linux NFSv4.1 client turned a longer one into `EIO` instead of `EAGAIN`. NFSv4.1 now splits the client ID off for holders that use NFSv4.1 on another instance, and NFSv4.0 no longer reads one out of an NLM holder's name.
 - MOUNT answers `MNT3ERR_NOENT`, `MNT3ERR_ACCES` or `MNT3ERR_PERM` when the host cannot find or refuses the export's root, instead of `MNT3ERR_SERVERFAULT`.
 - NLM `FREE_ALL` from another address than the client locked from releases nothing. The status monitor records in the state store tell; without them it works as before.
 
