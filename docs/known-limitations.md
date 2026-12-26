@@ -25,6 +25,13 @@ OpenNFS 0.4.0 is alpha. This page lists what it does not do, and what has not be
 - A host that reports neither `NfsPathInfo.FileId` nor a stable identity (`INfsObjectIdentity`) gets fileids hashed from the source path, so a rename changes them, which RFC 1813 2.5 and RFC 7530 5.8.2.21 do not allow. With either one, the fileid survives renames and is the same over NFSv3, NFSv4.0, NFSv4.1 and NFSv4.2. `LocalNfsFileSystem` reports `FileId` on Linux, macOS and Windows.
 - MOUNT v3 `MNT`, `UMNT` and `UMNTALL` with AUTH_NONE get `AUTH_ERROR` `AUTH_TOOWEAK` (RFC 1813 5.1.1 and 5.2), so a client that mounts with AUTH_NONE fails unless the export sets `OpenNfsExportDefinition.AllowAuthNoneMount`. `NULL`, `DUMP` and `EXPORT` answer AUTH_NONE. NFSv3 calls with AUTH_NONE are still served on any filehandle, and the `MNT` reply lists AUTH_NONE among the flavors.
 - Kerberos: the system-GSSAPI mechanism (`OpenNfsKerberosMechanism`) has one keytab per process. Several realms or per-tenant keytabs need the managed acceptor (`UseManagedKerberos`), which supports the AES encryption types only, asserts no acceptor subkey, ignores authorization data (no PAC) and accepts raw Kerberos V5 tokens, not SPNEGO. Its replay cache is in memory per process unless the host supplies a shared one. Keys can be chosen per export only when the client names the export (MNT, SECINFO) before it creates its context on that connection, which the Linux kernel client does not do; choose by realm, service principal or local address instead. The two-realm kernel interop case runs aes256-cts-hmac-sha1-96 and aes128-cts-hmac-sha1-96 only, because the Docker Desktop kernel offers no RFC 8009 types; those are tested in process. See [hardening-gss.md](hardening-gss.md).
+- NLM and NSM (NFSv3 locks):
+  - A client is known by the caller name in its calls. Two clients with one host name, for example of two tenants, share their locks' owner; `SM_NOTIFY` and `FREE_ALL` are only accepted from an address that name locked from.
+  - A blocked lock is not announced with `NLM_GRANTED`; the Linux client asks again by itself, after up to 30 seconds. `NLM_SHARE` reservations are held in memory by the instance that granted them.
+  - A client that takes a new lock after a server restart, before `SM_NOTIFY` reaches it, does not reclaim its earlier ones. Send the notifications as soon as the grace period began.
+  - `SM_NOTIFY` over UDP does not pass a TCP load balancer, so a client's own restart is not noticed through one.
+- NFSv4 clients are told apart by their owner string and principal. A TLS client certificate is not part of either; a host that serves several tenants on one listener must check `NfsCallerContext.ClientCertificate` itself.
+- Exports are not joined under an NFSv4 pseudo-filesystem. A host that wants one root over several exports provides that directory itself.
 - Calls on one TCP connection are processed one at a time, in order. Clients get concurrency from several connections.
 
 ## The client
@@ -38,6 +45,7 @@ The built-in file system is a reference host over local directories. It acts wit
 
 - It enforces no AUTH_SYS permissions beyond what the host operating system enforces for the server process. `ACCESS` reports the server process's rights, files are created owned by the server process, and the caller's uid and gid are not applied.
 - It reports no owner of its own: NFSv3 attributes carry uid 0 for every object, and NFSv4 clients without an id mapper show the owner as `nobody`. Because uid 0 is the owner a client sees, an AUTH_SYS caller with uid 0 keeps reading and writing a file after its mode forbids it (the owner override of RFC 1813 4.4).
+- It implements neither `INfsAccessControl` nor `INfsSpaceInformation`: an NFSv4 `OPEN` of a file the server cannot read succeeds until the first `READ` (pynfs `OPEN20`), and `FSSTAT` reports no sizes.
 - It implements neither `INfsSparse` nor `INfsCopyClone`, so `ALLOCATE`, `DEALLOCATE`, `READ_PLUS`, `SEEK`, `COPY` and `CLONE` are `NFS4ERR_NOTSUPP` on it. ALLOCATE is OPTIONAL (RFC 7862 13, 15.1); pynfs `ALLOC1` to `ALLOC3` are listed for that reason.
 - It cannot create block or character devices unless the server process may, so `CREATE` of those types is `NFS4ERR_BADTYPE` and the pynfs device variants are listed.
 - On Windows:

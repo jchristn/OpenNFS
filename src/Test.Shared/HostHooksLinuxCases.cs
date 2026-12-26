@@ -3,10 +3,15 @@ namespace Test.Shared
     using System;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.IO;
     using System.Linq;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
+    using OpenNFS.Server.Internal;
+    using OpenNFS.Server.Internal.State;
+    using OpenNFS.Server.State;
     using Test.Shared.Infrastructure;
     using Touchstone.Core;
     using static Test.Shared.ClusterStateSupport;
@@ -29,6 +34,13 @@ namespace Test.Shared
                     tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
                     skipReason: probe.SkipReason,
                     executeAsync: token => ExecuteAsync(version, token)))
+                .Concat(new[] { "4.0", "4.1" }.Select(version => new TestCaseDescriptor(
+                    suiteId: suiteId,
+                    caseId: "LinuxLockHeldElsewhereV" + version.Replace(".", string.Empty, StringComparison.Ordinal),
+                    displayName: "Linux kernel NFSv" + version + " client: a lock held by an NLM client with a long owner is busy, not an I/O error, and a blocking lock is granted after its release",
+                    tags: new List<string> { TestCategories.Interop, TestCategories.Privileged, TestCategories.Automated },
+                    skipReason: probe.SkipReason,
+                    executeAsync: token => LockHeldElsewhereAsync(version, token))))
                 .ToArray();
         }
 
@@ -107,6 +119,75 @@ namespace Test.Shared
             else
             {
                 Expect(host.AccessChecks.Any(static check => check.Reason == NfsAccessCheckReason.Open && check.Caller?.Uid is not null), "OPEN must ask the host." + details);
+            }
+        }
+
+        private static async Task LockHeldElsewhereAsync(string version, CancellationToken cancellationToken)
+        {
+            InMemoryNfsStateStore store = new InMemoryNfsStateStore();
+            await using HostHooksFixture fixture = await HostHooksFixture.CreateAsync(
+                cancellationToken,
+                builder => builder.UseStateSettings(new NfsStateSettings { Store = store, InstanceId = "this-node" }).UseStateStoreLocking()).ConfigureAwait(false);
+            NfsStateLock held = new NfsStateLock(
+                NfsStateFileKeys.Create(new NfsFileHandleTarget("/", Path.Combine(fixture.Root, "file.txt")), fixture.Server.Settings.UsesOpaqueIdentity),
+                "other-node|a-host",
+                "other-node",
+                new NfsLockOwner("a-host", Encoding.UTF8.GetBytes("12345@" + new string('h', 58)), 12345),
+                new NfsLockRange(0UL, ulong.MaxValue),
+                exclusive: true);
+            Expect((await store.TryAcquireLockAsync(held, NfsStateConflictScope.AllInstances, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false)).Granted, "Setup lock.");
+            int port = NfsSeamSupport.ReservePort();
+            await using OpenNfsServerApplication application = new OpenNfsServerApplication(
+                fixture.Server,
+                new OpenNfsServerApplicationOptions
+                {
+                    ListenerAddress = "0.0.0.0",
+                    EnableNfsV3 = false,
+                    EnableNfs40 = version == "4.0",
+                    EnableNfs41 = version == "4.1",
+                    MountPort = NfsSeamSupport.ReservePort(),
+                    Nfs40Port = version == "4.0" ? port : 0,
+                    Nfs41Port = version == "4.1" ? port : 0,
+                    Nfs41GracePeriodSeconds = 0,
+                });
+            await application.StartAsync(cancellationToken).ConfigureAwait(false);
+            string script = string.Join(
+                "\n",
+                "mkdir -p /mnt/s",
+                "mount -t nfs -o vers=" + version + ",port=" + port + " host.docker.internal:/ /mnt/s || { echo MOUNT_FAILED; exit 2; }",
+                "flock -n /mnt/s/file.txt echo WRONG 2>&1; echo TRY=$?",
+                "touch /mnt/s/waiting",
+                "S=$(date +%s); flock /mnt/s/file.txt echo LOCKED 2>&1; echo WAIT=$? after $(($(date +%s) - S)) s",
+                "umount /mnt/s || umount -l /mnt/s",
+                "echo SCRIPT_DONE");
+            using CancellationTokenSource finished = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task<bool> release = ReleaseLaterAsync(store, held, Path.Combine(fixture.Root, "waiting"), finished.Token);
+            DockerCommandResult result = await RunScriptAsync(script, cancellationToken).ConfigureAwait(false);
+            await finished.CancelAsync().ConfigureAwait(false);
+            string output = result.StandardOutput;
+            string details = Environment.NewLine + output + result.StandardError;
+            Expect(await release.ConfigureAwait(false), "The client must get as far as the blocking lock." + details);
+            Expect(output.Contains("SCRIPT_DONE", StringComparison.Ordinal), "The script did not complete." + details);
+            Expect(output.Contains("TRY=1", StringComparison.Ordinal) && !output.Contains("rror", StringComparison.Ordinal), "A busy lock must be reported as busy." + details);
+            Expect(output.Contains("LOCKED", StringComparison.Ordinal) && output.Contains("WAIT=0", StringComparison.Ordinal) && !output.Contains("after 0 s", StringComparison.Ordinal), "The blocking lock must wait and then be granted." + details);
+        }
+
+        private static async Task<bool> ReleaseLaterAsync(InMemoryNfsStateStore store, NfsStateLock held, string marker, CancellationToken cancellationToken)
+        {
+            try
+            {
+                while (!File.Exists(marker))
+                {
+                    await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
+                await store.ReleaseLockAsync(held, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
             }
         }
 

@@ -140,6 +140,16 @@ dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --te
 dotnet run --project src/Test.Automated -c Release -f net10.0 --no-build -- --suite Compliance-NFSv3,Compliance-NFSv4-0,Compliance-NFSv4-1,Compliance-NFSv4-2 --tag interop
 ```
 
+## Host hooks and load balancers with Linux clients
+
+Run on 2026-12-26 with the Alpine client image on the Docker Desktop kernel (linuxkit, arm64).
+
+| Case | Versions | Result |
+|---|---|---|
+| `HostHooksSuites.LinuxKernelClientV3`, `V40`, `V41`: try again later, `EPERM` and `EACCES`, access checks, owner | 3, 4.0, 4.1 | Pass. The NFSv3 client repeats after 5 seconds, the NFSv4 clients within a second |
+| `HostHooksSuites.LinuxLockHeldElsewhereV40`, `V41`: a lock held through another instance by an NLM client with a 64 byte owner | 4.0, 4.1 | Pass. With the whole owner in `LOCK4denied` the NFSv4.1 client reported an I/O error |
+| `ProxyProtocolSuites.LinuxClientsThroughHaproxy`: haproxy 3.2 with `send-proxy-v2` to NFS and `send-proxy` to MOUNT | 3, 4.0, 4.1 | Pass. The host sees the client's addresses |
+
 ## NFSv3 lock recovery with Linux clients (NSM)
 
 `scripts/interop/nsm/run-nsm-lab.sh` mounts a floating address on two Linux kernel NFSv3 clients (Ubuntu 24.04 nfs-utils, each with its own rpcbind and `rpc.statd`), lets one hold a lock, kills the server container, and starts a server process in another container on the same state journal. Run on 2026-12-25 on Docker Desktop:
