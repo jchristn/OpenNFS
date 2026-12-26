@@ -10,6 +10,7 @@ namespace OpenNFS.Server.Internal.State
     internal sealed class StateStoreNfsLocking : INfsLocking
     {
         private readonly INfsLocking _Host;
+        private readonly bool _StoreDecides;
         private readonly NfsStateSettings _Settings;
         private readonly bool _OpaqueIdentity;
         private readonly Func<DateTimeOffset> _UtcNow;
@@ -26,6 +27,7 @@ namespace OpenNFS.Server.Internal.State
             ArgumentNullException.ThrowIfNull(host);
             ArgumentNullException.ThrowIfNull(settings);
             _Host = host;
+            _StoreDecides = ReferenceEquals(host, GrantAllNfsLocking.Instance);
             _Settings = settings;
             _OpaqueIdentity = opaqueIdentity;
             _UtcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
@@ -60,7 +62,7 @@ namespace OpenNFS.Server.Internal.State
                 {
                     NfsStateLockResult result = await store.TryAcquireLockAsync(
                         record,
-                        _Settings.LockConflictScope,
+                        ConflictScope,
                         _UtcNow(),
                         request.CancellationToken).ConfigureAwait(false);
                     if (result.Granted)
@@ -93,7 +95,7 @@ namespace OpenNFS.Server.Internal.State
                 {
                     NfsStateLockResult result = await store.TestLockAsync(
                         record,
-                        _Settings.LockConflictScope,
+                        ConflictScope,
                         _UtcNow(),
                         request.CancellationToken).ConfigureAwait(false);
                     if (result.Granted || result.Conflict is null)
@@ -118,6 +120,8 @@ namespace OpenNFS.Server.Internal.State
                     return hostResponse;
             }
         }
+
+        private NfsStateConflictScope ConflictScope => _StoreDecides ? NfsStateConflictScope.AllInstances : _Settings.LockConflictScope;
 
         private async Task<bool> MayReclaimAsync(NfsLockRequest request)
         {

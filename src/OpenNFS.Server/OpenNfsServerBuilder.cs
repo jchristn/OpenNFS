@@ -16,6 +16,7 @@ namespace OpenNFS.Server
     using OpenNFS.Server.Internal;
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
+    using OpenNFS.Server.Internal.State;
     using OpenNFS.Server.State;
     using OpenNFS.Server.WriteVerifiers;
 
@@ -298,6 +299,19 @@ namespace OpenNFS.Server
         {
             ArgumentNullException.ThrowIfNull(locking);
             _Locking = locking;
+            return this;
+        }
+
+        /// <summary>
+        /// Lets the state store alone decide on byte-range locks, for a host without a lock manager of its own. NLM, which is
+        /// served only with a locking capability, and NFSv4 then share one set of locks, across every instance that shares
+        /// the store (see <see cref="UseStateSettings"/>); <see cref="NfsStateSettings.LockConflictScope"/> is not used.
+        /// Use <see cref="UseLocking"/> instead when locks must also hold against other users of the storage.
+        /// </summary>
+        /// <returns>The current builder instance.</returns>
+        public OpenNfsServerBuilder UseStateStoreLocking()
+        {
+            _Locking = GrantAllNfsLocking.Instance;
             return this;
         }
 

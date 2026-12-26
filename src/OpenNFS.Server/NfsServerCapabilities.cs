@@ -122,7 +122,7 @@ namespace OpenNFS.Server
             ? null
             : StateSettings is null
                 ? new TelemetryNfsLocking(Locking)
-                : new StateStoreNfsLocking(new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity, RemovedFiles);
+                : new StateStoreNfsLocking(Locking is GrantAllNfsLocking ? Locking : new TelemetryNfsLocking(Locking), StateSettings, UsesOpaqueIdentity, RemovedFiles);
 
         /// <summary>
         /// Gets the locking the NFSv4.0 server uses: the host's (<see cref="TrackedLocking"/>) when it implements

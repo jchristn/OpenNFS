@@ -125,6 +125,8 @@ Give every instance the same leases (`Nfs40LeaseTimeSeconds`, `Nfs41LeaseTimeSec
 
 An NFSv4 client learns from the errors it gets that the server lost its state. An NFSv3 client does not: it goes on believing it holds its locks until the server's status monitor sends it `SM_NOTIFY` (NSM, X/Open XNFS Chapter 11). Without that call, a second client gets the same lock after the grace period, and both believe they hold it.
 
+NLM is served only when the server has a locking capability. A host without a lock manager calls `UseStateStoreLocking()`: the store then arbitrates the locks of every instance and of both protocols.
+
 OpenNFS splits the work so that any process can send the call, also when the one that granted the locks is dead:
 
 1. Before a server grants an NLM `LOCK`, it records the client in the store (`UpsertMonitoredClientAsync`): the NLM caller name, the address the client called from, the address of the server the client used, and the client's NSM state number. When the store throws, the lock is refused with `NLM4_DENIED_NOLOCKS`. The record is written again about once a minute while the client goes on locking.

@@ -49,6 +49,7 @@ namespace Test.Shared
                 Case("HostFailuresGetNlmStatus", "Host exceptions during NLM calls get an NLM status: try again later, not permitted, I/O error on LOCK and on UNLOCK", HostFailuresGetNlmStatusAsync),
                 Case("ReclaimPolicy", "NfsNlmReclaimPolicy refuses reclaims outside grace, and reclaims of another client's lock", ReclaimPolicyAsync),
                 Case("ReclaimCompleteWaitsForNlmClients", "A finished NFSv4.1 client does not end grace while an NLM client may still reclaim", ReclaimCompleteWaitsForNlmClientsAsync),
+                Case("StateStoreLocking", "UseStateStoreLocking serves NLM without a host lock manager: conflicts on one instance and between two, with NFSv4.0, and unlock", StateStoreLockingAsync),
             };
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "NSM Status Monitor", cases: cases);
         }
@@ -315,6 +316,25 @@ namespace Test.Shared
                     locked == lockStatus && tested == lockStatus && unlocked == unlockStatus,
                     failure.GetType().Name + " gave LOCK " + locked + ", TEST " + tested + ", UNLOCK " + unlocked + ".");
             }
+        }
+
+        private static async Task StateStoreLockingAsync(CancellationToken cancellationToken)
+        {
+            InMemoryNfsStateStore store = new InMemoryNfsStateStore();
+            ClusterStateNode node1 = await CreateNodeAsync(store, "node-1", cancellationToken, stateStoreLocking: true).ConfigureAwait(false);
+            ClusterStateNode node2 = await CreateNodeAsync(store, "node-2", cancellationToken, stateStoreLocking: true).ConfigureAwait(false);
+            Expect(await LockAsync(node1, "host-a", "192.0.2.1", cancellationToken).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted, "The first lock must be granted.");
+            Expect(await LockAsync(node1, "host-b", "192.0.2.2", cancellationToken).ConfigureAwait(false) == OpenNfsNlmV4Status.Denied, "A conflict on one instance must be denied.");
+            Expect(await LockAsync(node2, "host-b", "192.0.2.2", cancellationToken).ConfigureAwait(false) == OpenNfsNlmV4Status.Denied, "A conflict on another instance must be denied.");
+            Expect(await LockAsync(node1, "host-a", "192.0.2.1", cancellationToken).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted, "The holder may lock again.");
+
+            ClusterStateV40Client client = new ClusterStateV40Client(node2, "v40-client", new byte[8]);
+            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome open = await client.OpenAsync("owner", 3U, 0U, cancellationToken).ConfigureAwait(false);
+            ClusterStateLockOutcome denied = await client.LockAsync("owner", open.StateId!, "lock-owner", OpenNFS.Protocol.V40.Generated.nfs_lock_type4.WRITE_LT, 0UL, 5UL, cancellationToken).ConfigureAwait(false);
+            Expect(denied.Status == OpenNFS.Protocol.V40.Generated.nfsstat4.NFS4ERR_DENIED, "An NFSv4.0 lock must conflict with an NLM lock, got " + denied.Status + ".");
+            Expect(await NlmUnlockAsync(node1, 4, "host-a", 7, 0UL, 10UL, cancellationToken).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted, "Unlock.");
+            Expect(store.LockCount == 0, "Nothing may be left, found " + store.LockCount + " locks.");
         }
 
         private static async Task ReclaimPolicyAsync(CancellationToken cancellationToken)
