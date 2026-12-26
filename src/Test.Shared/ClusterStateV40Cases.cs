@@ -29,6 +29,24 @@ namespace Test.Shared
             {
                 new TestCaseDescriptor(
                     suiteId: "ClusterStateSuites",
+                    caseId: "OpenUpgradeRace",
+                    displayName: "RFC 7530 9.9: when two instances upgrade opens to conflicting shares at the same time, one is refused and its open stays as it was",
+                    tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
+                    executeAsync: OpenUpgradeRaceAsync),
+                new TestCaseDescriptor(
+                    suiteId: "ClusterStateSuites",
+                    caseId: "BlockingLockDenied",
+                    displayName: "RFC 7530 9.4: a blocking LOCK that conflicts on another instance gets NFS4ERR_DENIED with the holder, not NFS4ERR_DELAY",
+                    tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
+                    executeAsync: BlockingLockDeniedAsync),
+                new TestCaseDescriptor(
+                    suiteId: "ClusterStateSuites",
+                    caseId: "LockHolderDescription",
+                    displayName: "LOCK4denied names NFSv4.0 and 4.1 holders by client ID, NLM holders without one, and no owner longer than a Linux client reads",
+                    tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
+                    executeAsync: LockHolderDescriptionAsync),
+                new TestCaseDescriptor(
+                    suiteId: "ClusterStateSuites",
                     caseId: "ShareDenyAcrossInstances",
                     displayName: "RFC 7530 9.9: an OPEN share deny held through one instance refuses a conflicting OPEN on another instance",
                     tags: new List<string> { TestCategories.Unit, TestCategories.Automated },
@@ -307,6 +325,68 @@ namespace Test.Shared
             await clientA.FailOverAsync(node2, cancellationToken).ConfigureAwait(false);
             ClusterStateOpenOutcome staleReclaim = await clientA.ReclaimOpenAsync("a-open", AccessRead, DenyNone, cancellationToken).ConfigureAwait(false);
             Expect(staleReclaim.Status == nfsstat4.NFS4ERR_RECLAIM_BAD, "State not reclaimed during the previous grace period must get NFS4ERR_RECLAIM_BAD, got " + staleReclaim.Status + ".");
+        }
+
+        private static async Task OpenUpgradeRaceAsync(CancellationToken cancellationToken)
+        {
+            FaultInjectingNfsStateStore store = new FaultInjectingNfsStateStore(new InMemoryNfsStateStore());
+            ClusterStateNode node1 = await CreateNodeAsync(store, "node-1", cancellationToken).ConfigureAwait(false);
+            ClusterStateNode node2 = await CreateNodeAsync(store, "node-2", cancellationToken).ConfigureAwait(false);
+            ClusterStateV40Client clientA = new ClusterStateV40Client(node1, "cluster-upgrade-a", new byte[8]);
+            ClusterStateV40Client clientB = new ClusterStateV40Client(node2, "cluster-upgrade-b", new byte[8]);
+            await clientA.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await clientB.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome openA = await clientA.OpenAsync("a-open", AccessRead, DenyNone, cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome openB = await clientB.OpenAsync("b-open", AccessRead, DenyNone, cancellationToken).ConfigureAwait(false);
+            Expect(openA.Status == nfsstat4.NFS4_OK && openB.Status == nfsstat4.NFS4_OK, "Setup OPENs should succeed.");
+
+            // B upgrades between the check and the recording of A's upgrade.
+            ClusterStateOpenOutcome? upgradeB = null;
+            store.AfterNextOpenCheck = async () => upgradeB = await clientB.OpenAsync("b-open", AccessRead, DenyWrite, cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome upgradeA = await clientA.OpenAsync("a-open", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            Expect(upgradeB?.Status == nfsstat4.NFS4_OK, "B's upgrade must succeed, got " + upgradeB?.Status + ".");
+            Expect(upgradeA.Status == nfsstat4.NFS4ERR_SHARE_DENIED, "A's upgrade to write must be refused, got " + upgradeA.Status + ".");
+
+            Expect(await clientA.ReadAsync(openA.StateId!, 0UL, 1U, cancellationToken).ConfigureAwait(false) == nfsstat4.NFS4_OK, "A's open must stay usable with its stateid.");
+            Expect(await clientA.WriteAsync(openA.StateId!, 0UL, new byte[1], cancellationToken).ConfigureAwait(false) == nfsstat4.NFS4ERR_OPENMODE, "A's open must not have gained write access.");
+            Expect(await clientB.CloseAsync("b-open", upgradeB!.StateId!, cancellationToken).ConfigureAwait(false) == nfsstat4.NFS4_OK, "B's CLOSE.");
+            ClusterStateOpenOutcome again = await clientA.OpenAsync("a-open", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            Expect(again.Status == nfsstat4.NFS4_OK, "A's upgrade must succeed once B closed, got " + again.Status + ".");
+            Expect(again.StateId!.other!.AsSpan().SequenceEqual(openA.StateId!.other), "An upgrade keeps the stateid.");
+            Expect(await clientA.CloseAsync("a-open", again.StateId!, cancellationToken).ConfigureAwait(false) == nfsstat4.NFS4_OK, "A's CLOSE.");
+        }
+
+        private static async Task BlockingLockDeniedAsync(CancellationToken cancellationToken)
+        {
+            InMemoryNfsStateStore store = new InMemoryNfsStateStore();
+            ClusterStateNode node1 = await CreateNodeAsync(store, "node-1", cancellationToken).ConfigureAwait(false);
+            ClusterStateNode node2 = await CreateNodeAsync(store, "node-2", cancellationToken).ConfigureAwait(false);
+            ClusterStateV40Client clientA = new ClusterStateV40Client(node1, "cluster-blocking-a", new byte[8]);
+            ClusterStateV40Client clientB = new ClusterStateV40Client(node2, "cluster-blocking-b", new byte[8]);
+            await clientA.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await clientB.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome openA = await clientA.OpenAsync("a-open", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            ClusterStateOpenOutcome openB = await clientB.OpenAsync("b-open", AccessBoth, DenyNone, cancellationToken).ConfigureAwait(false);
+            _ = await clientA.LockAsync("a-open", openA.StateId!, "a-lock", nfs_lock_type4.WRITE_LT, 5UL, 10UL, cancellationToken).ConfigureAwait(false);
+            ClusterStateLockOutcome blocked = await clientB.LockAsync("b-open", openB.StateId!, "b-lock", nfs_lock_type4.WRITEW_LT, 0UL, 20UL, cancellationToken).ConfigureAwait(false);
+            Expect(blocked.Status == nfsstat4.NFS4ERR_DENIED, "Expected NFS4ERR_DENIED, got " + blocked.Status + ".");
+            Expect(
+                blocked.Denied!.offset!.Value == 5UL && blocked.Denied.length!.Value == 10UL && blocked.Denied.owner!.clientid!.Value == clientA.ClientId,
+                "The refusal must name the lock in the way.");
+        }
+
+        private static Task LockHolderDescriptionAsync(CancellationToken cancellationToken)
+        {
+            byte[] handle = new byte[] { 0, 0, 0, 0, 0, 0, 0, 9, 1, 2, 3 };
+            foreach (string caller in new[] { "nfs4:9", "nfs41:9" })
+            {
+                (ulong clientId, byte[] owner) = OpenNFS.Server.Internal.NfsLockHolderDescription.Create(new OpenNFS.Server.NfsLockOwner(caller, handle, 0));
+                Expect(clientId == 9UL && owner.AsSpan().SequenceEqual(new byte[] { 1, 2, 3 }), caller + " gave client " + clientId + " and an owner of " + owner.Length + " bytes.");
+            }
+
+            (ulong nlmClientId, byte[] nlmOwner) = OpenNFS.Server.Internal.NfsLockHolderDescription.Create(new OpenNFS.Server.NfsLockOwner("host-a", Encoding.UTF8.GetBytes("12345@a-host-with-a-long-name"), 7));
+            Expect(nlmClientId == 0UL && Encoding.UTF8.GetString(nlmOwner) == "12345@a-host-with-a-", "An NLM holder has no client ID and at most 20 owner bytes.");
+            return Task.CompletedTask;
         }
 
         private static async Task StoreRecordsClientOwnershipAsync(CancellationToken cancellationToken)

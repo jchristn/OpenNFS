@@ -87,7 +87,7 @@ namespace OpenNFS.Server.Internal.State
                     }
 
                     return request.Block
-                        ? new NfsLockResponse(NfsLockDisposition.Blocked)
+                        ? new NfsLockResponse(NfsLockDisposition.Blocked, ToConflict(result.Conflict!))
                         : new NfsLockResponse(NfsLockDisposition.Denied, ToConflict(result.Conflict!));
                 }
 

@@ -2083,9 +2083,7 @@ namespace OpenNFS.Protocol.V40.Compound
             _stateManager.CommitLockRefused(preparation.PendingOperation);
             return CreateLockResult(
                 MapLockDisposition(response.Disposition),
-                deniedPayload: response.Disposition == NfsLockDisposition.Denied
-                    ? CreateDeniedLock(response.Conflict, protocolLockType)
-                    : null);
+                deniedPayload: CreateDeniedLock(response.Conflict, arguments.offset.Value, arguments.length.Value, protocolLockType));
         }
 
         private async Task<Nfs40CompoundOperationResult> HandleLockTestAsync(
@@ -2153,9 +2151,7 @@ namespace OpenNFS.Protocol.V40.Compound
                 await _server.Capabilities.ProtocolLocking!.ProcessLockAsync(request).ConfigureAwait(false);
             return CreateLockTestResult(
                 MapLockDisposition(response.Disposition),
-                deniedPayload: response.Disposition == NfsLockDisposition.Denied
-                    ? CreateDeniedLock(response.Conflict, protocolLockType)
-                    : null);
+                deniedPayload: CreateDeniedLock(response.Conflict, arguments.offset.Value, arguments.length.Value, protocolLockType));
         }
 
         private async Task<Nfs40CompoundOperationResult> HandleLockUnlockAsync(
@@ -4385,21 +4381,6 @@ namespace OpenNFS.Protocol.V40.Compound
             return handle;
         }
 
-        private static bool TryDecodeHostLockOwnerHandle(byte[] ownerHandle, out ulong clientId, out byte[] ownerBytes)
-        {
-            clientId = 0UL;
-            ownerBytes = Array.Empty<byte>();
-
-            if (ownerHandle.Length < 9)
-            {
-                return false;
-            }
-
-            clientId = BinaryPrimitives.ReadUInt64BigEndian(ownerHandle.AsSpan(0, 8));
-            ownerBytes = ownerHandle.AsSpan(8).ToArray();
-            return ownerBytes.Length > 0;
-        }
-
         private static nfsstat4 MapLockDisposition(NfsLockDisposition disposition)
         {
             return disposition switch
@@ -4407,7 +4388,8 @@ namespace OpenNFS.Protocol.V40.Compound
                 NfsLockDisposition.Granted => nfsstat4.NFS4_OK,
                 NfsLockDisposition.Denied => nfsstat4.NFS4ERR_DENIED,
                 NfsLockDisposition.DeniedNoLocks => nfsstat4.NFS4ERR_RESOURCE,
-                NfsLockDisposition.Blocked => nfsstat4.NFS4ERR_DELAY,
+                // RFC 7530 9.4: a blocking request that cannot be granted is refused like any other; the client polls.
+                NfsLockDisposition.Blocked => nfsstat4.NFS4ERR_DENIED,
                 NfsLockDisposition.DeniedGracePeriod => nfsstat4.NFS4ERR_GRACE,
                 NfsLockDisposition.ReadOnlyFileSystem => nfsstat4.NFS4ERR_ROFS,
                 NfsLockDisposition.StaleFileHandle => nfsstat4.NFS4ERR_STALE,
@@ -4416,20 +4398,21 @@ namespace OpenNFS.Protocol.V40.Compound
             };
         }
 
-        private static LOCK4denied? CreateDeniedLock(NfsLockConflict? conflict, nfs_lock_type4 protocolLockType)
+        private static LOCK4denied CreateDeniedLock(NfsLockConflict? conflict, ulong offset, ulong length, nfs_lock_type4 protocolLockType)
         {
             if (conflict is null)
             {
-                return null;
+                // RFC 7530 16.10.4: without exact conflict details, echo the requested range.
+                return new LOCK4denied
+                {
+                    offset = new offset4 { Value = offset },
+                    length = new length4 { Value = length },
+                    locktype = protocolLockType,
+                    owner = new lock_owner4 { clientid = new clientid4(), owner = Array.Empty<byte>() },
+                };
             }
 
-            ulong clientId = 0UL;
-            byte[] ownerBytes = conflict.Owner.ToArray();
-            if (TryDecodeHostLockOwnerHandle(ownerBytes, out ulong decodedClientId, out byte[] decodedOwnerBytes))
-            {
-                clientId = decodedClientId;
-                ownerBytes = decodedOwnerBytes;
-            }
+            (ulong clientId, byte[] ownerBytes) = NfsLockHolderDescription.Create(conflict.Owner);
 
             return new LOCK4denied
             {

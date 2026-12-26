@@ -26,6 +26,11 @@ namespace Test.Shared
         /// </summary>
         internal bool ForgeReclaimRecords { get; set; }
 
+        /// <summary>
+        /// Runs once after the next open check, before its answer reaches the server: what another instance does in between.
+        /// </summary>
+        internal Func<Task>? AfterNextOpenCheck { get; set; }
+
         internal int InjectedOpenConflicts { get; private set; }
 
         internal void InjectOpenConflicts(int count)
@@ -64,7 +69,17 @@ namespace Test.Shared
             return _Inner.TryAddOpenAsync(open, scope, now, cancellationToken);
         }
 
-        public Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken) => _Inner.CheckOpenAsync(open, scope, now, cancellationToken);
+        public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            NfsStateOpenResult result = await _Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            if (AfterNextOpenCheck is Func<Task> after)
+            {
+                AfterNextOpenCheck = null;
+                await after().ConfigureAwait(false);
+            }
+
+            return result;
+        }
 
         public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken) => _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, cancellationToken);
 

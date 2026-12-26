@@ -372,6 +372,11 @@ namespace OpenNFS.Protocol.V40.State
         internal DateTimeOffset LastUsedUtc { get; set; }
     }
 
+    /// <summary>
+    /// What an open was before an upgrade, to go back to when the state store refuses it.
+    /// </summary>
+    internal sealed record OpenUpgrade(uint ShareAccess, uint ShareDeny, uint OpenModes);
+
     internal sealed class OpenStateRecord
     {
         internal OpenStateRecord(

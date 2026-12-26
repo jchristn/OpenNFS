@@ -404,7 +404,7 @@ namespace OpenNFS.Server.Internal.V41
                 locktype = conflict.Exclusive ? nfs_lock_type4.WRITE_LT : nfs_lock_type4.READ_LT,
                 owner = new lock_owner4
                 {
-                    Value = new state_owner4 { clientid = new clientid4 { Value = conflict.ClientId }, owner = conflict.Owner },
+                    Value = new state_owner4 { clientid = new clientid4 { Value = conflict.ClientId }, owner = NfsLockHolderDescription.Shorten(conflict.Owner) },
                 },
             };
         }
@@ -416,17 +416,7 @@ namespace OpenNFS.Server.Internal.V41
             byte[] owner = Array.Empty<byte>();
             if (conflict is not null)
             {
-                byte[] handle = conflict.Owner.ToArray();
-                if (handle.Length >= 8 && conflict.Owner.CallerName.StartsWith("nfs4:", StringComparison.Ordinal))
-                {
-                    clientId = BinaryPrimitives.ReadUInt64BigEndian(handle.AsSpan(0, 8));
-                    owner = handle.AsSpan(8).ToArray();
-                }
-                else
-                {
-                    owner = handle;
-                }
-
+                (clientId, owner) = NfsLockHolderDescription.Create(conflict.Owner);
                 offset = conflict.Range.Offset;
                 length = conflict.Range.Length;
                 exclusive = conflict.Exclusive;

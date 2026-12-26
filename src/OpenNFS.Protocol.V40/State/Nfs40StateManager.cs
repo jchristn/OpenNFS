@@ -855,6 +855,7 @@ namespace OpenNFS.Protocol.V40.State
             await RefreshGraceAsync(cancellationToken).ConfigureAwait(false);
             DateTimeOffset now = GetUtcNow();
             OpenStateRecord stateRecord;
+            OpenUpgrade? upgrade = null;
 
             lock (_syncRoot)
             {
@@ -883,23 +884,23 @@ namespace OpenNFS.Protocol.V40.State
                 OpenStateRecord? existingRecord = FindConfirmedOpenUnlocked(ownerRecord, fileKey);
                 if (existingRecord is not null)
                 {
-                    uint unionAccess = existingRecord.ShareAccess | shareAccess;
-                    uint unionDeny = existingRecord.ShareDeny | shareDeny;
-                    existingRecord.ShareAccess = unionAccess;
-                    existingRecord.ShareDeny = unionDeny;
+                    upgrade = new OpenUpgrade(existingRecord.ShareAccess, existingRecord.ShareDeny, existingRecord.OpenModes);
+                    existingRecord.ShareAccess |= shareAccess;
+                    existingRecord.ShareDeny |= shareDeny;
                     existingRecord.OpenModes |= CreateOpenModeBit(shareAccess, shareDeny);
                     existingRecord.StateSequenceId++;
                     ownerRecord.NextExpectedSequenceId++;
                     clientRecord.LastRenewUtc = now;
-                    string openKey = CreateOpenStoreKey(existingRecord.TokenKey);
-                    EnqueueStoreWorkUnlocked(token => _store.UpdateOpenAsync(openKey, unionAccess, unionDeny, token));
-                    return new Nfs40OpenStateTransitionResult(nfsstat4.NFS4_OK, existingRecord.CreateStateId());
+                    stateRecord = existingRecord;
                 }
-
-                stateRecord = ReserveOpenStateUnlocked(clientRecord, ownerRecord, fileKey, shareAccess, shareDeny, requiresConfirmation: true, now);
+                else
+                {
+                    stateRecord = ReserveOpenStateUnlocked(clientRecord, ownerRecord, fileKey, shareAccess, shareDeny, requiresConfirmation: true, now);
+                }
             }
 
-            NfsStateConflictKind conflict = await PublishOpenAsync(stateRecord, now, cancellationToken).ConfigureAwait(false);
+            // An upgrade is checked and recorded in one step like a new open, or two instances could both widen theirs.
+            NfsStateConflictKind conflict = await PublishOpenAsync(stateRecord, now, cancellationToken, upgrade).ConfigureAwait(false);
             if (conflict != NfsStateConflictKind.None)
             {
                 return new Nfs40OpenStateTransitionResult(
@@ -911,7 +912,7 @@ namespace OpenNFS.Protocol.V40.State
             return new Nfs40OpenStateTransitionResult(
                 nfsstat4.NFS4_OK,
                 stateRecord.CreateStateId(),
-                requiresConfirmation: true);
+                requiresConfirmation: upgrade is null);
         }
 
         internal async Task<nfsstat4> ValidateOpenAsync(
@@ -2176,7 +2177,11 @@ namespace OpenNFS.Protocol.V40.State
             return stateRecord;
         }
 
-        private async Task<NfsStateConflictKind> PublishOpenAsync(OpenStateRecord stateRecord, DateTimeOffset now, CancellationToken cancellationToken)
+        private async Task<NfsStateConflictKind> PublishOpenAsync(
+            OpenStateRecord stateRecord,
+            DateTimeOffset now,
+            CancellationToken cancellationToken,
+            OpenUpgrade? upgrade = null)
         {
             ClientRecord client = stateRecord.Owner.Client;
             NfsStateOpenResult result;
@@ -2198,13 +2203,13 @@ namespace OpenNFS.Protocol.V40.State
             }
             catch
             {
-                WithdrawReservedOpen(stateRecord);
+                WithdrawReservedOpen(stateRecord, upgrade);
                 throw;
             }
 
             if (!result.Succeeded)
             {
-                WithdrawReservedOpen(stateRecord);
+                WithdrawReservedOpen(stateRecord, upgrade);
                 return result.ConflictKind;
             }
 
@@ -2223,13 +2228,23 @@ namespace OpenNFS.Protocol.V40.State
             return NfsStateConflictKind.None;
         }
 
-        private void WithdrawReservedOpen(OpenStateRecord stateRecord)
+        private void WithdrawReservedOpen(OpenStateRecord stateRecord, OpenUpgrade? upgrade)
         {
             lock (_syncRoot)
             {
                 if (_statesByToken.TryGetValue(stateRecord.TokenKey, out OpenStateRecord? current)
                     && ReferenceEquals(current, stateRecord))
                 {
+                    if (upgrade is not null)
+                    {
+                        // The open stays as it was before the refused upgrade.
+                        stateRecord.ShareAccess = upgrade.ShareAccess;
+                        stateRecord.ShareDeny = upgrade.ShareDeny;
+                        stateRecord.OpenModes = upgrade.OpenModes;
+                        stateRecord.StateSequenceId--;
+                        return;
+                    }
+
                     _statesByToken.Remove(stateRecord.TokenKey);
                     _openStateRemovalGeneration++;
                     stateRecord.Owner.Client.StateKeys.Remove(stateRecord.TokenKey);
