@@ -91,6 +91,34 @@ namespace OpenNFS.Rpc.Transport
 
                 try
                 {
+                    if (options.ProxyProtocol is not null && options.ProxyProtocol.Trusts(remoteIpEndPoint?.Address))
+                    {
+                        try
+                        {
+                            (IPEndPoint? proxiedRemote, IPEndPoint? proxiedLocal) =
+                                await RpcProxyProtocolReader.ReadAsync(client.Client, options.ProxyProtocol, cancellationToken).ConfigureAwait(false);
+                            if (proxiedRemote is not null)
+                            {
+                                // From here on the connection is the client's: for the host, for state and in logs.
+                                remoteIpEndPoint = proxiedRemote;
+                                localIpEndPoint = proxiedLocal;
+                                remoteEndpoint = proxiedRemote.ToString();
+                                connectionIdentity = remoteEndpoint;
+                                connection = new RpcConnectionInfo(RpcTransportProtocol.Tcp, remoteIpEndPoint, localIpEndPoint, security);
+                            }
+                        }
+                        catch (Exception exception) when (exception is EndOfStreamException or SocketException)
+                        {
+                            closeReason = OpenNfsTelemetryNames.ReasonClientClosed;
+                            return;
+                        }
+                        catch (Exception exception) when (exception is InvalidDataException or TimeoutException)
+                        {
+                            closeReason = OpenNfsTelemetryNames.ReasonProxyHeader;
+                            return;
+                        }
+                    }
+
                     RpcTcpTransport transport = new RpcTcpTransport(networkStream, options.TransportOptions);
                     channel = new RpcServerConnectionChannel(connectionIdentity, transport);
                     RpcServerConnectionChannel.SetCurrent(channel);

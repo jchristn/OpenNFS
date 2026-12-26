@@ -14,7 +14,7 @@ The repository [README](../README.md) is the place to start: what OpenNFS is, ho
 
 ## Running it safely
 
-- [transport-limits.md](transport-limits.md): record, connection, idle and write limits on every listener, replies to malformed call headers, and the RPC fuzz cases.
+- [transport-limits.md](transport-limits.md): record, connection, idle and write limits on every listener, the PROXY protocol behind a load balancer, replies to malformed call headers, and the RPC fuzz cases.
 - [hardening-limits.md](hardening-limits.md): bounds on NFSv4 clients, owners, opens, locks, sessions and the duplicate request caches, and what a client sees at each bound.
 - [hardening-decode.md](hardening-decode.md): replies to procedure arguments that do not decode or name nothing, and the argument fuzz cases.
 - [hardening-gss.md](hardening-gss.md): RPCSEC_GSS on every listener, the Kerberos mechanism, what is advertised, and how each request is answered.

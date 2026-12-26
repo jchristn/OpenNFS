@@ -431,6 +431,12 @@ namespace OpenNFS.Server
             }
         }
 
+        /// <summary>
+        /// Gets the settings for reading PROXY protocol headers on every TCP listener, or <c>null</c>, the default, when the
+        /// server reads none.
+        /// </summary>
+        public RpcProxyProtocolOptions? ProxyProtocol { get; init; }
+
         internal RpcConnectionGate ConnectionGate
         {
             get
@@ -491,7 +497,8 @@ namespace OpenNFS.Server
                 ConnectionGate,
                 minimumIdleTimeout,
                 minimumRecordLength,
-                _RpcSecGssFilter);
+                _RpcSecGssFilter,
+                ProxyProtocol);
         }
 
         /// <summary>

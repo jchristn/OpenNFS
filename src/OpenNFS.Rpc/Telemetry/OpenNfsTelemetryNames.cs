@@ -577,6 +577,9 @@ namespace OpenNFS.Telemetry
         /// <summary>Connection close reason: the host is shutting down.</summary>
         public const string ReasonShutdown = "shutdown";
 
+        /// <summary>Connection close reason: a trusted proxy sent no valid PROXY header in time.</summary>
+        public const string ReasonProxyHeader = "proxy_header";
+
         /// <summary>Connection close reason: the RPC-with-TLS handshake after the STARTTLS reply failed.</summary>
         public const string ReasonTlsHandshakeFailed = "tls_handshake_failed";
 

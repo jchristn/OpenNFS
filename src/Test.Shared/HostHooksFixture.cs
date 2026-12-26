@@ -45,7 +45,7 @@ namespace Test.Shared
 
         internal NfsFileHandle Link { get; private set; } = null!;
 
-        internal static async Task<HostHooksFixture> CreateAsync(CancellationToken cancellationToken)
+        internal static async Task<HostHooksFixture> CreateAsync(CancellationToken cancellationToken, Action<OpenNfsServerBuilder>? configure = null)
         {
             string root = Path.Combine(Path.GetTempPath(), "OpenNFS.HostHooks", Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(Path.Combine(root, "dir"));
@@ -53,12 +53,13 @@ namespace Test.Shared
             await System.IO.File.WriteAllTextAsync(Path.Combine(root, "other.txt"), "other", cancellationToken).ConfigureAwait(false);
             System.IO.File.CreateSymbolicLink(Path.Combine(root, "link"), "file.txt");
             HookedLocalFileSystem fileSystem = new HookedLocalFileSystem();
-            OpenNfsServer server = new OpenNfsServerBuilder()
+            OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
                 .UseFileSystem(fileSystem)
                 .UseAttributeMutation(fileSystem)
                 .UseStateSettings(new NfsStateSettings { GracePeriod = TimeSpan.FromSeconds(30) })
-                .AddExport("/", root)
-                .Build();
+                .AddExport("/", root);
+            configure?.Invoke(builder);
+            OpenNfsServer server = builder.Build();
             HostHooksFixture fixture = new HostHooksFixture(root, fileSystem, server);
             fixture.Directory = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/", root), cancellationToken).ConfigureAwait(false);
             fixture.File = await server.CreateFileHandleAsync(new NfsFileHandleTarget("/", Path.Combine(root, "file.txt")), cancellationToken).ConfigureAwait(false);

@@ -95,7 +95,8 @@ namespace OpenNFS.Server.Internal.RpcBind
                     settings.TransportLimits,
                     settings.ConnectionGate,
                     TimeSpan.Zero,
-                    0);
+                    0,
+                    proxyProtocol: settings.ProxyProtocol);
                 return new RpcBindServerHost(connectionOptions, listener, datagrams, mappings, dispatch);
             }
             catch (Exception)

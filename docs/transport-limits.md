@@ -33,6 +33,24 @@ connection holds is bounded by `MaximumRecordLength` and by what the peer actual
 length. Clients and other users of `RpcTcpTransport` get the same protection from `RpcTransportOptions.MaximumRecordLength`
 (default 16 MiB + 64 KiB) and the optional `RpcTransportOptions.RecordTimeout`.
 
+## Behind a load balancer (PROXY protocol)
+
+A layer 4 load balancer hides the client's address. When it sends the PROXY protocol (`send-proxy` or `send-proxy-v2` in
+haproxy), name it and every TCP listener, rpcbind included, reads the header:
+
+```csharp
+.UseProxyProtocol(new RpcProxyProtocolOptions { TrustedNetworks = new[] { IPNetwork.Parse("10.0.0.5/32") } })
+```
+
+- `NfsCallerContext.RemoteEndPoint` is then the client and `LocalEndPoint` the address the client connected to. Mount
+  authorization, NLM lock owners, NSM records and logs use them.
+- Trust only the load balancers. A trusted peer chooses the address it is seen under.
+- A trusted peer must send the header within `HeaderTimeout` (5 seconds, at most 1 minute); without a valid one the connection
+  is closed (`proxy_header`). `AllowMissingHeader` serves a trusted peer that sends none, for example a health check.
+- A header that names no TCP address (`UNKNOWN`, `LOCAL`) leaves the load balancer's own address.
+- RPC-with-TLS starts after the header and works through the load balancer.
+- UDP has no such header. Clients that send `SM_NOTIFY` over UDP through a load balancer are not recognized by their address.
+
 ## Replies to malformed call headers
 
 | Input | Reply | Reference |

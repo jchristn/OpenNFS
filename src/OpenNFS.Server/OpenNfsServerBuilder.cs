@@ -41,6 +41,7 @@ namespace OpenNFS.Server
         private RpcSecGssServerOptions? _RpcSecGssOptions;
         private NfsStateSettings? _StateSettings;
         private NfsDelegationSettings? _DelegationSettings;
+        private RpcProxyProtocolOptions? _ProxyProtocol;
         private RpcServerLimits? _TransportLimits;
         private OpenNfsServerIdentity? _ServerIdentity;
         private RpcTlsServerOptions? _Tls;
@@ -154,6 +155,21 @@ namespace OpenNFS.Server
             }
 
             _MaximumIoSize = maximumIoSize;
+            return this;
+        }
+
+        /// <summary>
+        /// Reads PROXY protocol headers (versions 1 and 2) from trusted load balancers on every TCP listener, so that
+        /// <see cref="NfsCallerContext.RemoteEndPoint"/>, mount authorization, locks and logs see the client's address, and
+        /// <see cref="NfsCallerContext.LocalEndPoint"/> the address the client connected to.
+        /// </summary>
+        /// <param name="options">The settings. Name the load balancers in <see cref="RpcProxyProtocolOptions.TrustedNetworks"/>.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
+        public OpenNfsServerBuilder UseProxyProtocol(RpcProxyProtocolOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            _ProxyProtocol = options;
             return this;
         }
 
@@ -608,6 +624,7 @@ namespace OpenNFS.Server
                 State = _StateSettings ?? new NfsStateSettings(),
                 Delegations = _DelegationSettings ?? new NfsDelegationSettings(),
                 MaximumIoSize = _MaximumIoSize,
+                ProxyProtocol = _ProxyProtocol,
                 TransportLimits = _TransportLimits ?? new RpcServerLimits(),
                 RpcSecGssOptions = _RpcSecGssOptions ?? new RpcSecGssServerOptions(),
             }
