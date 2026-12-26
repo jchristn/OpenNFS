@@ -18,5 +18,11 @@ namespace OpenNFS.Server
         /// allowed before the restart; refusing it now takes the file away from a running program.
         /// </summary>
         ReclaimOpen = 2,
+
+        /// <summary>
+        /// The client mounts an export over the MOUNT protocol (NFSv3), and the object is the export's root. The mount is
+        /// refused when no right is granted. Clients mount as root, whoever uses the mount later.
+        /// </summary>
+        Mount = 3,
     }
 }

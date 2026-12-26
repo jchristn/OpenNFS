@@ -475,13 +475,28 @@ namespace OpenNFS.Protocol.V3.Mount
                 NfsFileHandleTarget rootTarget = new NfsFileHandleTarget(
                     matchingExport.ExportPath,
                     matchingExport.SourcePath);
-                if (_server.Settings.UsesOpaqueIdentity)
+                if (_server.Settings.UsesOpaqueIdentity || _server.Settings.AccessControl is not null)
                 {
-                    // Mint the root handle with the host's stable identity so it matches handles minted from LOOKUP answers.
                     NfsGetPathInfoResponse rootPathInfo =
                         await _server.Settings.InstrumentedFileSystem.GetPathInfoAsync(
                             new NfsGetPathInfoRequest(matchingExport.SourcePath, cancellationToken)).ConfigureAwait(false);
-                    rootTarget = NfsObjectIdentitySupport.WithIdentity(rootTarget, rootPathInfo.PathInfo);
+                    if (_server.Settings.UsesOpaqueIdentity)
+                    {
+                        // Mint the root handle with the host's stable identity so it matches handles minted from LOOKUP answers.
+                        rootTarget = NfsObjectIdentitySupport.WithIdentity(rootTarget, rootPathInfo.PathInfo);
+                    }
+
+                    if (_server.Settings.AccessControl is not null
+                        && await NfsHostExtensionCalls.GetGrantedRightsAsync(
+                            _server.Settings,
+                            matchingExport.SourcePath,
+                            rootPathInfo.PathInfo.Kind,
+                            rootPathInfo.PathInfo.Kind == NfsPathKind.Directory ? NfsAccessRights.Read | NfsAccessRights.Lookup : NfsAccessRights.Read,
+                            NfsAccessCheckReason.Mount,
+                            cancellationToken).ConfigureAwait(false) == NfsAccessRights.None)
+                    {
+                        return CreateMountResponse(request.Header.xid, new mountres3 { fhs_status = mountstat3.MNT3ERR_ACCES });
+                    }
                 }
 
                 NfsFileHandle rootHandle =
@@ -523,13 +538,19 @@ namespace OpenNFS.Protocol.V3.Mount
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception exception)
             {
                 return CreateMountResponse(
                     request.Header.xid,
                     new mountres3
                     {
-                        fhs_status = mountstat3.MNT3ERR_SERVERFAULT,
+                        fhs_status = exception switch
+                        {
+                            NfsNotPermittedException => mountstat3.MNT3ERR_PERM,
+                            UnauthorizedAccessException => mountstat3.MNT3ERR_ACCES,
+                            FileNotFoundException or DirectoryNotFoundException => mountstat3.MNT3ERR_NOENT,
+                            _ => mountstat3.MNT3ERR_SERVERFAULT,
+                        },
                     });
             }
         }

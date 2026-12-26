@@ -201,7 +201,12 @@ namespace OpenNFS.Protocol.V3.Nlm
                 return CreateGarbageArgumentsReply(request.Header.xid);
             }
 
-            await ReleaseLocksOfCallerAsync(arguments.name, cancellationToken).ConfigureAwait(false);
+            IPAddress? sender = request.Connection?.RemoteEndPoint?.Address;
+            if (sender is null || await _clientMonitor.MayFreeAsync(arguments.name, sender, cancellationToken).ConfigureAwait(false))
+            {
+                await ReleaseLocksOfCallerAsync(arguments.name, cancellationToken).ConfigureAwait(false);
+            }
+
             return CreateSuccessReply(request.Header.xid);
         }
 

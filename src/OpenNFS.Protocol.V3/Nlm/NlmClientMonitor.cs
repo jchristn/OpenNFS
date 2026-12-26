@@ -118,6 +118,30 @@ namespace OpenNFS.Protocol.V3.Nlm
         }
 
         /// <summary>
+        /// Returns whether FREE_ALL from an address may release the locks of a client: not when the store knows the client, and
+        /// only from other addresses. The procedure has no reply to say so (RFC 1813 6.2, it returns void).
+        /// </summary>
+        /// <param name="callerName">The name in the call.</param>
+        /// <param name="sender">The address the call came from.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>True when the locks may be released; also when the store keeps no such records.</returns>
+        internal async Task<bool> MayFreeAsync(string callerName, IPAddress sender, CancellationToken cancellationToken)
+        {
+            string address = NfsStateMonitoredClient.Format(sender);
+            IReadOnlyList<NfsStateMonitoredClient> known =
+                await _Server.Settings.State.ResolvedStore.GetMonitoredClientsAsync(callerName, cancellationToken).ConfigureAwait(false);
+            for (int index = 0; index < known.Count; index++)
+            {
+                if (string.Equals(known[index].ClientAddress, address, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return known.Count == 0;
+        }
+
+        /// <summary>
         /// Finds the records a restart notification is about: the client's own name, sent from the address the client locked
         /// from, with another state number than the client had when it locked.
         /// </summary>

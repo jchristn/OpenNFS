@@ -49,6 +49,7 @@ namespace Test.Shared
                 Case("HostFailuresGetNlmStatus", "Host exceptions during NLM calls get an NLM status: try again later, not permitted, I/O error on LOCK and on UNLOCK", HostFailuresGetNlmStatusAsync),
                 Case("ReclaimPolicy", "NfsNlmReclaimPolicy refuses reclaims outside grace, and reclaims of another client's lock", ReclaimPolicyAsync),
                 Case("ReclaimCompleteWaitsForNlmClients", "A finished NFSv4.1 client does not end grace while an NLM client may still reclaim", ReclaimCompleteWaitsForNlmClientsAsync),
+                Case("FreeAllFromElsewhere", "FREE_ALL from another address than the client locked from releases nothing, and the store can read the caller", FreeAllFromElsewhereAsync),
                 Case("StateStoreLocking", "UseStateStoreLocking serves NLM without a host lock manager: conflicts on one instance and between two, with NFSv4.0, and unlock", StateStoreLockingAsync),
             };
             return new TestSuiteDescriptor(suiteId: SuiteId, displayName: "NSM Status Monitor", cases: cases);
@@ -315,6 +316,30 @@ namespace Test.Shared
                 Expect(
                     locked == lockStatus && tested == lockStatus && unlocked == unlockStatus,
                     failure.GetType().Name + " gave LOCK " + locked + ", TEST " + tested + ", UNLOCK " + unlocked + ".");
+            }
+        }
+
+        private static async Task FreeAllFromElsewhereAsync(CancellationToken cancellationToken)
+        {
+            InMemoryNfsStateStore store = new InMemoryNfsStateStore();
+            string? seen = null;
+            ClusterStateNode node = await CreateNodeAsync(
+                store,
+                "node-1",
+                cancellationToken,
+                wrapLocking: inner =>
+                {
+                    seen = null;
+                    return new ObservingNfsLocking(inner, () => seen = NfsCallerContext.Current?.RemoteEndPoint?.Address.ToString());
+                }).ConfigureAwait(false);
+            _ = await LockAsync(node, "host-a", "192.0.2.1", cancellationToken).ConfigureAwait(false);
+            Expect(seen == "192.0.2.1", "NfsCallerContext.Current must name the caller, got " + seen + ".");
+            XdrWriter writer = new XdrWriter();
+            new nlm4_notify { name = "host-a", state = new int32 { Value = 3 } }.WriteTo(writer);
+            foreach ((string address, int left) in new[] { ("192.0.2.9", 1), ("192.0.2.1", 0) })
+            {
+                RpcMessageEnvelope reply = await node.NlmService.DispatchAsync(From(RpcMessageFactory.CreateCall(9, 100021U, 4U, 23U, procedurePayload: writer.ToArray()), address), cancellationToken).ConfigureAwait(false);
+                Expect(reply.ProcedurePayload.Length == 0 && store.LockCount == left, "FREE_ALL from " + address + " must leave " + left + " locks, left " + store.LockCount + ".");
             }
         }
 

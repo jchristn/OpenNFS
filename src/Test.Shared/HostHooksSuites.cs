@@ -44,6 +44,7 @@ namespace Test.Shared
                 Case("V3AttributesCarryOwner", "NFSv3 attributes carry the host's uid and gid, and 0 without one", V3AttributesCarryOwnerAsync),
                 Case("SpaceFromHost", "FSSTAT and the NFSv4 space attributes report the host's numbers", SpaceFromHostAsync),
                 Case("SpecialFileNamesCaller", "The request for a special file names the caller", SpecialFileNamesCallerAsync),
+                Case("MountAsksHost", "MNT of an export asks the host about its root and answers ACCES, PERM and NOENT", MountAsksHostAsync),
                 Case("V40LeaseFromOptions", "Nfs40LeaseTimeSeconds is the lease an NFSv4.0 client reads and is held to", V40LeaseFromOptionsAsync),
             };
             cases.AddRange(HostHooksLinuxCases.CreateCases(SuiteId, DockerInteropEnvironmentProbe.Current));
@@ -449,6 +450,43 @@ namespace Test.Shared
                 Expect((int)v40 == expected, "NFSv4.0 READ: expected " + expected + ", got " + v40 + ".");
                 V41.COMPOUND4res v41 = await client.SendInSessionAsync(cancellationToken, Nfs41WireOps.PutRootFh(), Nfs41WireOps.Lookup("file.txt"), Nfs41WireOps.Read(Nfs41WireOps.Anonymous(), 0UL, 4U)).ConfigureAwait(false);
                 Nfs41WireAssert.Final(v41, (V41.nfsstat4)expected, "NFSv4.1 READ");
+            }
+        }
+
+        private static async Task MountAsksHostAsync(CancellationToken cancellationToken)
+        {
+            await using HostHooksFixture fixture = await HostHooksFixture.CreateAsync(cancellationToken).ConfigureAwait(false);
+            HookedLocalFileSystem host = fixture.FileSystem;
+            OpenNFS.Protocol.V3.Mount.MountV3Service mount = new OpenNFS.Protocol.V3.Mount.MountV3Service(fixture.Server);
+            async Task<mountstat3> MountAsync()
+            {
+                XdrWriter writer = new XdrWriter();
+                new dirpath { Value = "/" }.WriteTo(writer);
+                RpcMessageEnvelope reply = await mount.DispatchAsync(
+                    RpcMessageFactory.CreateCall(HostHooksFixture.NextXid(), 100005U, 3U, 1U, HardeningDecodeHarness.CreateAuthSys(), procedurePayload: writer.ToArray()),
+                    cancellationToken).ConfigureAwait(false);
+                return mountres3.ReadFrom(new XdrReader(reply.ProcedurePayload)).fhs_status!.Value;
+            }
+
+            Expect(await MountAsync().ConfigureAwait(false) == mountstat3.MNT3_OK, "The mount must succeed when the host grants rights.");
+            OpenNFS.Server.Requests.NfsCheckAccessRequest check = host.AccessChecks.Single();
+            Expect(NfsCallerContext.Current is null, "No caller outside a call.");
+            Expect(check.Reason == NfsAccessCheckReason.Mount && check.SourcePath == fixture.Root && check.Caller?.ProtocolVersion == 3, "The host must be asked about the root, with the caller.");
+            host.RightsOf = static _ => NfsAccessRights.Lookup;
+            Expect(await MountAsync().ConfigureAwait(false) == mountstat3.MNT3_OK, "One right is enough.");
+            host.RightsOf = static _ => NfsAccessRights.None;
+            Expect(await MountAsync().ConfigureAwait(false) == mountstat3.MNT3ERR_ACCES, "No right means ACCES.");
+            foreach ((Exception failure, mountstat3 expected) in new (Exception, mountstat3)[]
+            {
+                (new NfsNotPermittedException(), mountstat3.MNT3ERR_PERM),
+                (new UnauthorizedAccessException(), mountstat3.MNT3ERR_ACCES),
+                (new DirectoryNotFoundException(), mountstat3.MNT3ERR_NOENT),
+                (new IOException(), mountstat3.MNT3ERR_SERVERFAULT),
+            })
+            {
+                host.Fail = _ => failure;
+                mountstat3 status = await MountAsync().ConfigureAwait(false);
+                Expect(status == expected, failure.GetType().Name + " gave " + status + ".");
             }
         }
 

@@ -22,6 +22,14 @@ namespace OpenNFS.Server
         private readonly byte[]? _SessionId;
 
         /// <summary>
+        /// Gets the caller of the request being served on the current asynchronous flow, or <c>null</c> outside a request. For host
+        /// code that is not handed a caller, such as an <see cref="State.INfsStateStore"/>. A store call that records the end
+        /// of an open or a lock can come from background work (no caller), or be made at the end of another client's request;
+        /// its arguments, not this property, say whose state it is.
+        /// </summary>
+        public static NfsCallerContext? Current => Internal.NfsCallerContextScope.Current;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="NfsCallerContext"/> class.
         /// </summary>
         /// <param name="transport">Transport the call arrived on.</param>

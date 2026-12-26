@@ -87,7 +87,9 @@ read; the refusal comes with the first `READ` or `WRITE`. With it, the server as
 - before an NFSv4 `OPEN` of an existing file takes effect (`Open`), with `Read`, `Modify` or both. If the host does not grant all of
   them, the `OPEN` gets `NFS4ERR_ACCESS` and nothing is truncated or created. A file the `OPEN` creates is not checked;
 - for an `OPEN` that reclaims after a restart (`ReclaimOpen`). It was allowed before the restart, so refuse it only if the
-  caller must lose the file.
+  caller must lose the file;
+- for an NFSv3 mount (`Mount`), about the export's root, with `Read` and `Lookup`. The mount is refused when neither is granted. Linux
+  mounts as root whoever uses the mount later, so refuse only callers who must not see the export at all.
 
 ```csharp
 public Task<NfsCheckAccessResponse> CheckAccessAsync(NfsCheckAccessRequest request)

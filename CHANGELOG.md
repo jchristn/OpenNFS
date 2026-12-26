@@ -11,6 +11,12 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
 - NSM `SM_MON`, `SM_UNMON`, `SM_UNMON_ALL` and `SM_SIMU_CRASH` are refused for callers on other hosts, as Linux `rpc.statd` does. `SM_SIMU_CRASH` let any host begin a 90 minute grace period.
 - An NFSv4.1 `RECLAIM_COMPLETE` no longer ends a cluster grace period while an NFSv3 client still has lock reclaim records in an `InMemoryNfsStateStore`.
 
+- NFSv4.0: a blocking `LOCK` (`WRITEW_LT`, `READW_LT`) that the host or another instance refuses gets `NFS4ERR_DENIED` with the holder (RFC 7530 Section 9.4) instead of `NFS4ERR_DELAY`.
+- NFSv4.0: an `OPEN` that widens an open is checked against other instances and recorded in one step (`INfsStateStore.TryAddOpenAsync` with the same open key, as NFSv4.1 does). Two instances could both widen theirs to conflicting shares.
+- `LOCK4denied` names at most 20 bytes of the holder's owner, the length a Linux client uses itself; Linux turned a longer one into `EIO` instead of `EAGAIN`. NFSv4.1 now splits the client ID off for holders that use NFSv4.1 on another instance, and NFSv4.0 no longer reads one out of an NLM holder's name.
+- MOUNT answers `MNT3ERR_NOENT`, `MNT3ERR_ACCES` or `MNT3ERR_PERM` when the host cannot find or refuses the export's root, instead of `MNT3ERR_SERVERFAULT`.
+- NLM `FREE_ALL` from another address than the client locked from releases nothing. The status monitor records in the state store tell; without them it works as before.
+
 ### Added
 
 - NFSv3 lock recovery (NSM, X/Open XNFS Chapter 11). The server records each client that locks through NLM in the state store, `NfsClusterGraceCoordinator` turns the records of a failed or restarted instance into pending notifications, and `NfsStatusNotifier` sends `SM_NOTIFY`, from any process that shares the store. See "NFSv3 locks" in `docs/clustering.md`.
@@ -19,9 +25,10 @@ Hooks for hosts that wrap OpenNFS around a store of their own. Every hook is opt
   - `NfsStateSettings.NlmReclaimPolicy` (`NfsNlmReclaimPolicy.Accept` by default, `RequireGracePeriod`, `RequireNoOtherHolder`) decides which NLM reclaims are granted.
 - `NfsTryAgainLaterException`: thrown from any host callback it makes the operation fail with `NFS3ERR_JUKEBOX` (RFC 1813 Section 2.6), `NFS4ERR_DELAY` (RFC 7530 Section 13.1.1.3) or `NLM4_DENIED_GRACE_PERIOD`, and the client repeats it later. An NFSv3 reply with `NFS3ERR_JUKEBOX` is not kept in the duplicate request cache.
 - `NfsNotPermittedException`: like `UnauthorizedAccessException`, but answered with `NFS3ERR_PERM` or `NFS4ERR_PERM` instead of `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`.
-- `INfsAccessControl.CheckAccessAsync`: a file system that implements it decides what `ACCESS` reports in every version, and whether an NFSv4 `OPEN` of an existing file succeeds. `NfsAccessRights`, `NfsAccessCheckReason`, `NfsCheckAccessRequest`, `NfsCheckAccessResponse`, `OpenNfsServerSettings.AccessControl`.
+- `INfsAccessControl.CheckAccessAsync`: a file system that implements it decides what `ACCESS` reports in every version, whether an NFSv4 `OPEN` of an existing file succeeds, and whether an NFSv3 client may mount an export. `NfsAccessRights`, `NfsAccessCheckReason`, `NfsCheckAccessRequest`, `NfsCheckAccessResponse`, `OpenNfsServerSettings.AccessControl`.
 - `NfsPathInfo.Uid` and `Gid`: the owner and group in NFSv3 attributes, which were always 0. They stay 0 for a host that sets neither.
 - `INfsSpaceInformation.GetSpaceAsync`: a file system that implements it decides what NFSv3 `FSSTAT` and the NFSv4 `space_*` and `files_*` attributes report. `NfsGetSpaceRequest`, `NfsGetSpaceResponse`, `OpenNfsServerSettings.SpaceInformation`.
+- `NfsCallerContext.Current`: the caller of the request being served, for host code that is not handed one, such as a state store.
 - `NfsCreateSpecialFileRequest.Caller`, which every other request already had.
 - `OpenNfsServerApplicationOptions.Nfs40LeaseTimeSeconds` (10 to 3600, default 300): the NFSv4.0 lease, which was fixed at 300 seconds.
 - `OpenNfsServerApplicationOptions.EnableRpcBind` (default false) and `RpcBindPort` (default 111): the application answers rpcbind versions 2, 3 and 4 over TCP and UDP for the programs it serves. `OpenNfsServerApplication.RpcBindPort` is the bound port. Linux NFSv3 clients need it for locks.
